@@ -1,11 +1,11 @@
-# 安装 / 卸载全局 workflow：三个目录联接 + instructions 一行
+# 安装 / 卸载全局 workflow：复制 5 个文件 + instructions 一行
 #
 # 用法：
 #   pwsh -File install.ps1                 # 安装（幂等）
-#   pwsh -File install.ps1 -Uninstall      # 只删联接与 instructions 行
-#   pwsh -File install.ps1 -Force          # 目标非空时备份后接管
+#   pwsh -File install.ps1 -Uninstall      # 只删与 core 一致的副本与 instructions 行
+#   pwsh -File install.ps1 -Force          # 同名文件内容不同时，备份后覆盖
 #
-# 安全：删联接只用 Directory.Delete($p,$false)，绝不递归删除目标内容。
+# 设计：不建目录联接，不接管 ~/.config/opencode/commands|agents；个人文件可共存。
 
 [CmdletBinding()]
 param(
@@ -17,35 +17,48 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$links = @(
-  @{ Name = "workflow"; Source = (Join-Path $Repo "workflow") },
-  @{ Name = "agents"; Source = (Join-Path $Repo "global\agents") },
-  @{ Name = "commands"; Source = (Join-Path $Repo "global\commands") }
-)
-$instructionsEntry = "~/.config/opencode/workflow/core.md"
+$core = [System.IO.Path]::GetFullPath($Repo)
+$corePosix = $core.Replace("\", "/")
 $configPath = Join-Path $Target "opencode.json"
+$instructionsEntry = "$corePosix/workflow/core.md"
+$legacyEntry = "~/.config/opencode/workflow/core.md"
 
-function Get-JunctionTarget([string]$Path) {
-  $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
-  if (-not $item) { return $null }
-  if ($item.LinkType -ne "Junction") { return $null }
-  $t = @($item.Target)[0]
-  if (-not $t) { return $null }
-  return [System.IO.Path]::GetFullPath($t)
+# 源文件 -> 目标文件；命令里的 {{CORE}} 在复制时替换成实际路径。
+$files = @(
+  @{ Source = Join-Path $core "global\commands\plan-review.md"; Dest = Join-Path $Target "commands\plan-review.md" },
+  @{ Source = Join-Path $core "global\commands\review.md"; Dest = Join-Path $Target "commands\review.md" },
+  @{ Source = Join-Path $core "global\commands\close-task.md"; Dest = Join-Path $Target "commands\close-task.md" },
+  @{ Source = Join-Path $core "global\agents\plan-reviewer.md"; Dest = Join-Path $Target "agents\plan-reviewer.md" },
+  @{ Source = Join-Path $core "global\agents\code-reviewer.md"; Dest = Join-Path $Target "agents\code-reviewer.md" }
+)
+
+function Read-Text([string]$Path) {
+  return [System.IO.File]::ReadAllText($Path)
 }
 
-function Backup-Path([string]$Path) {
-  $stamp = Get-Date -Format "yyyyMMddHHmmss"
-  $backup = "$Path.bak-$stamp"
-  Move-Item -LiteralPath $Path -Destination $backup
-  Write-Host "backup $Path -> $backup"
+function Normalize-Text([string]$Text) {
+  return $Text.Replace("`r`n", "`n").TrimStart([char]0xFEFF)
+}
+
+function Render([string]$Text) {
+  return $Text.Replace("{{CORE}}", $corePosix)
+}
+
+function Normalize-Path([string]$Path) {
+  try {
+    $p = $Path
+    if ($p.StartsWith("~/")) { $p = Join-Path $env:USERPROFILE $p.Substring(2) }
+    return [System.IO.Path]::GetFullPath($p.Replace("/", "\"))
+  } catch {
+    return $Path
+  }
 }
 
 function Read-Config {
   if (-not (Test-Path -LiteralPath $configPath)) { return [pscustomobject]@{} }
-  $text = Get-Content -LiteralPath $configPath -Raw
+  $text = Read-Text $configPath
   if ([string]::IsNullOrWhiteSpace($text)) { return [pscustomobject]@{} }
-  return $text | ConvertFrom-Json
+  return ($text.TrimStart([char]0xFEFF) | ConvertFrom-Json)
 }
 
 function Write-Config($Config) {
@@ -55,24 +68,36 @@ function Write-Config($Config) {
     $stamp = Get-Date -Format "yyyyMMddHHmmss"
     Copy-Item -LiteralPath $configPath -Destination "$configPath.bak-$stamp"
   }
-  $Config | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $configPath -Encoding utf8
+  $json = $Config | ConvertTo-Json -Depth 32
+  # Reason: Windows PowerShell 5.1 的 Set-Content -Encoding utf8 会带 BOM。
+  [System.IO.File]::WriteAllText($configPath, $json, (New-Object System.Text.UTF8Encoding($false)))
 }
 
 if ($Uninstall) {
-  foreach ($link in $links) {
-    $dest = Join-Path $Target $link.Name
-    if (-not (Test-Path -LiteralPath $dest)) { continue }
-    $to = Get-JunctionTarget $dest
-    if (-not $to) {
-      throw "$dest 已存在且不是目录联接；拒绝删除，请人工处理"
+  foreach ($file in $files) {
+    if (-not (Test-Path -LiteralPath $file.Dest)) { continue }
+    if (-not (Test-Path -LiteralPath $file.Source)) {
+      Write-Warning "缺少源文件，保留未验证的副本：$($file.Dest)"
+      continue
     }
-    Write-Host "remove $dest -> $to"
-    [System.IO.Directory]::Delete($dest, $false)
+    $expected = Normalize-Text (Render (Read-Text $file.Source))
+    $actual = Normalize-Text (Read-Text $file.Dest)
+    if ($expected -eq $actual) {
+      Remove-Item -LiteralPath $file.Dest -Force
+      Write-Host "remove $($file.Dest)"
+    } else {
+      Write-Warning "内容与本仓不同，保留：$($file.Dest)"
+    }
   }
 
   $config = Read-Config
   if ($config.PSObject.Properties.Name -contains "instructions") {
-    $kept = @($config.instructions | Where-Object { $_ -ne $instructionsEntry })
+    $wanted = Normalize-Path $instructionsEntry
+    $legacy = Normalize-Path $legacyEntry
+    $kept = @($config.instructions | Where-Object {
+      $p = Normalize-Path $_
+      $p -ne $wanted -and $p -ne $legacy
+    })
     if ($kept.Count -eq 0) {
       $config.PSObject.Properties.Remove("instructions")
     } else {
@@ -85,57 +110,44 @@ if ($Uninstall) {
   exit 0
 }
 
-if (-not (Test-Path -LiteralPath $Repo)) {
-  throw "仓库不存在：$Repo"
+if (-not (Test-Path -LiteralPath $core)) {
+  throw "仓库不存在：$core"
 }
-foreach ($link in $links) {
-  if (-not (Test-Path -LiteralPath $link.Source)) {
-    throw "缺少 core 目录：$($link.Source)"
+foreach ($file in $files) {
+  if (-not (Test-Path -LiteralPath $file.Source)) {
+    throw "缺少源文件：$($file.Source)"
   }
 }
 
-if (-not (Test-Path -LiteralPath $Target)) {
-  New-Item -ItemType Directory -Path $Target | Out-Null
+# 预检：同名且内容不同则先停下来，避免装一半。
+$collisions = @()
+foreach ($file in $files) {
+  if (-not (Test-Path -LiteralPath $file.Dest)) { continue }
+  $expected = Normalize-Text (Render (Read-Text $file.Source))
+  $actual = Normalize-Text (Read-Text $file.Dest)
+  if ($expected -ne $actual) { $collisions += $file.Dest }
+}
+if ($collisions.Count -gt 0 -and -not $Force) {
+  throw "以下文件已存在且内容与本仓不同；加 -Force 备份后覆盖：`n$($collisions -join "`n")"
 }
 
-# 先整体预检，避免"前面已建联接、后面才发现非空"的半装状态。
-foreach ($link in $links) {
-  $dest = Join-Path $Target $link.Name
-  if (Get-JunctionTarget $dest) { continue }
-  if (Test-Path -LiteralPath $dest) {
-    if (-not $Force) {
-      $count = @(Get-ChildItem -LiteralPath $dest -Force).Count
-      throw "$dest 已存在且不是目录联接（$count 项）；确认后可加 -Force 备份后接管"
-    }
-  }
-}
+New-Item -ItemType Directory -Force -Path (Join-Path $Target "commands"), (Join-Path $Target "agents") | Out-Null
 
-foreach ($link in $links) {
-  $dest = Join-Path $Target $link.Name
-  $desired = [System.IO.Path]::GetFullPath($link.Source)
-  $current = Get-JunctionTarget $dest
-
-  if ($current) {
-    if ($current -eq $desired) {
-      Write-Host "ok $dest -> $current"
+foreach ($file in $files) {
+  $text = Render (Read-Text $file.Source)
+  if (Test-Path -LiteralPath $file.Dest) {
+    $expected = Normalize-Text $text
+    $actual = Normalize-Text (Read-Text $file.Dest)
+    if ($expected -eq $actual) {
+      Write-Host "ok $($file.Dest)"
       continue
     }
-    Write-Host "relink $dest (was $current)"
-    [System.IO.Directory]::Delete($dest, $false)
-    New-Item -ItemType Junction -Path $dest -Target $desired | Out-Null
-    continue
+    $stamp = Get-Date -Format "yyyyMMddHHmmss"
+    Copy-Item -LiteralPath $file.Dest -Destination "$($file.Dest).bak-$stamp"
+    Write-Host "backup $($file.Dest) -> $($file.Dest).bak-$stamp"
   }
-
-  if (Test-Path -LiteralPath $dest) {
-    if (-not $Force) {
-      $count = @(Get-ChildItem -LiteralPath $dest -Force).Count
-      throw "$dest 已存在且不是目录联接（$count 项）；确认后可加 -Force 备份后接管"
-    }
-    Backup-Path $dest
-  }
-
-  New-Item -ItemType Junction -Path $dest -Target $desired | Out-Null
-  Write-Host "link $dest -> $desired"
+  [System.IO.File]::WriteAllText($file.Dest, $text, (New-Object System.Text.UTF8Encoding($false)))
+  Write-Host "copy $($file.Source) -> $($file.Dest)"
 }
 
 $config = Read-Config
@@ -143,8 +155,13 @@ $existing = @()
 if ($config.PSObject.Properties.Name -contains "instructions") {
   $existing = @($config.instructions)
 }
-if ($existing -notcontains $instructionsEntry) {
-  $config | Add-Member -NotePropertyName instructions -NotePropertyValue (@($existing) + $instructionsEntry) -Force
+$wanted = Normalize-Path $instructionsEntry
+$already = @($existing | Where-Object { (Normalize-Path $_) -eq $wanted }).Count -gt 0
+if (-not $already) {
+  # 清掉旧的联接时代条目，避免同时加载不存在的 core.md。
+  $legacy = Normalize-Path $legacyEntry
+  $kept = @($existing | Where-Object { (Normalize-Path $_) -ne $legacy })
+  $config | Add-Member -NotePropertyName instructions -NotePropertyValue (@($kept) + $instructionsEntry) -Force
   Write-Config $config
   Write-Host "instructions += $instructionsEntry"
 } else {
