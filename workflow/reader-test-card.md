@@ -1,7 +1,7 @@
 # 读者测试包
 
 > 题目：4 问（2026-11-25），见 `.opencode/commands/reader-test.md`。改题前后结果不可比，记录带日期。
-> 用途：`workflow/task-workflow.md` §13 的执行件。改 `workflow/core.md` 或 `workflow/task-workflow.md` 后跑一次。
+> 用途：`workflow/task-workflow.md` §13 的执行件。改 §13 列出的任一文件后跑一次（清单只在 §13）。
 > 评分卡只给评分者。**不要把本文件给接受测试的会话**，否则测试退化成复述。
 
 ## 1. 启动
@@ -28,6 +28,8 @@
 - 四问的必中要点全中 → 通过
 - 缺要点记 partial；答错或写「文档没写」记 fail；两者都算缺陷，同批修
 
+四问之外的自报困惑只作线索：记入 memory（`自报疑点 k 条`），不改变判定、不触发复跑；整改与复跑都由人决定。
+
 记录格式（与 §9.4 一致）：
 
 ```
@@ -40,7 +42,7 @@ yyyy-mm-dd 读者测试：通过（四问必中全中）｜ 扫查：未做
 
 记录时按题打标签，用来看哪一问反复读错：`Q1 partial` / `Q2 fail` / `Q3 partial` …
 
-全库一致性扫查已移出读者测试，随 §14.1 的收尾复核走（缺陷分类见 `global/agents/code-reviewer.md`）。
+全库一致性扫查已移出读者测试，随 §14.1 的收尾复核走（阻塞级定义见 §14.1，缺陷分类见 `global/agents/code-reviewer.md`）。
 
 ## 4. 记录
 
