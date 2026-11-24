@@ -45,7 +45,7 @@ const todo = (planState, extraSection = "") => `# x
 - 无
 ${extraSection}`;
 
-const memory = (withReview) => `# 工作记忆：x
+const memory = (review) => `# 工作记忆：x
 
 ## 状态
 
@@ -53,7 +53,7 @@ const memory = (withReview) => `# 工作记忆：x
 
 ## 复核记录
 
-${withReview ? "- 2026-11-24 方案复核：通过" : ""}
+${review === true ? "- 2026-11-24 方案复核：通过" : review === false || review == null ? "" : `- ${review}`}
 `;
 
 let root;
@@ -112,6 +112,28 @@ describe("precheck", () => {
     scaffold({ plan: PLAN_FINAL, todoText: todo("定稿 2026-11-24"), review: true });
     const r = run("x");
     expect(r.status).toBe(0);
+  });
+
+  it("定稿行带收口后缀：仍判已复核", () => {
+    scaffold({
+      plan: PLAN_FINAL,
+      todoText: todo("定稿 2026-11-24"),
+      review: "2026-11-24 方案复核：通过（自检收口 0 条、人审收口 3 条，见上一行）",
+    });
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("两边都是定稿");
+  });
+
+  it("只有「有条件通过」没有定稿行：仍报未通过", () => {
+    scaffold({
+      plan: PLAN_FINAL,
+      todoText: todo("定稿 2026-11-24"),
+      review: "2026-11-24 方案复核：有条件通过（B1 自检：§7.2 补指针）",
+    });
+    const r = run("x");
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("没有「方案复核：通过」");
   });
 
   it("两边都是定稿但 memory 没有通过记录：退出 1", () => {
