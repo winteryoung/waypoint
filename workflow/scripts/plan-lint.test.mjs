@@ -170,6 +170,13 @@ describe("plan-lint", () => {
     expect(r.stdout).toContain("missing.md");
   });
 
+  it("P2：物件仍是占位 → 建议，不静默", () => {
+    setup(plan({ changes: "| `<路径>` | 文件 | <做什么> | A |" }));
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("物件未填");
+  });
+
   // ---- P3 ----
   it("P3：复核前命中属预期，不报", () => {
     setup();
@@ -263,8 +270,8 @@ describe("plan-lint", () => {
     expect(r.stdout).toContain("TBD");
   });
 
-  it("P5：指向待办的指针不算占位", () => {
-    setup(plan({ decision: "| R1 | 见 todo 后续待办 | 因为 | 不做 | 低 |" }));
+  it("P5：指向 todo 的指针不算占位", () => {
+    setup(plan({ decision: "| R1 | 见 `todo-x.md` 的记录 | 因为 | 不做 | 低 |" }));
     const r = run("x");
     expect(r.status).toBe(0);
   });
@@ -290,6 +297,28 @@ describe("plan-lint", () => {
     const r = run("x");
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("全部通过");
+  });
+
+  it("块在但表格不可解析：警告，不静默", () => {
+    const text = plan().replace(
+      /## 变更清单\n\n[\s\S]*?\n\n## 旧 token/,
+      "## 变更清单\n\n一段说明。\n\n## 旧 token",
+    );
+    setup(text);
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("没有可解析的表格");
+  });
+
+  it("块写「无」：不警告没有表格", () => {
+    const text = plan().replace(
+      /## 变更清单\n\n[\s\S]*?\n\n## 旧 token/,
+      "## 变更清单\n\n- 无\n\n## 旧 token",
+    );
+    setup(text);
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).not.toContain("「变更清单」没有可解析的表格");
   });
 
   it("缺「决策」：警告，P5 不静默", () => {

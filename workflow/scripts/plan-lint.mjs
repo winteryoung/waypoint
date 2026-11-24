@@ -118,6 +118,24 @@ const batchIds = batchTable
   ? new Set(batchTable.body.map((r) => (r[0] ?? "").trim()).filter(Boolean))
   : null;
 
+// 块在、表格不在：不能静默跳过，否则文字顶替表格也会全绿。
+const bodyOf = (s) => (s == null ? null : s.replace(/<!--[\s\S]*?-->/g, "").trim());
+const isNone = (s) => {
+  const b = bodyOf(s);
+  return b === "" || /^(?:-\s*)?无$/.test(b);
+};
+for (const [name, t] of [
+  ["变更清单", changeTable],
+  ["旧 token", tokenTable],
+  ["未验证假设", assumptionTable],
+]) {
+  if (sections[name] != null && !t && !isNone(sections[name])) {
+    add("suggest", "表格形状", `「${name}」没有可解析的表格`);
+  }
+}
+if (sections["批次"] != null && !batchTable) add("suggest", "表格形状", "「批次」没有可解析的表格");
+if (sections["决策"] != null && !decisionTable) add("suggest", "表格形状", "「决策」没有可解析的表格");
+
 const splitBatches = (cell) => (cell ?? "").split(/[、,，/\s]+/).map((b) => b.trim()).filter(Boolean);
 
 // ---- P1 批次闭环 ----
@@ -167,7 +185,10 @@ if (changeTable) {
       }
       if (kind !== "文件") return;
       let cell = (r[oi] ?? "").replace(/`/g, "").trim();
-      if (!cell || /[<>…]/.test(cell)) return;
+      if (!cell || /[<>…]/.test(cell)) {
+        add("suggest", "P2 物件存在", `第 ${i + 1} 行物件未填或仍是占位：${cell || "（空）"}`);
+        return;
+      }
       const marker = cell.match(/\((new|deleted-by:[^)]+)\)\s*$/);
       if (marker) cell = cell.slice(0, marker.index).trim();
       const exists = existsSync(isAbsolute(cell) ? cell : join(root, cell));
@@ -315,7 +336,7 @@ if (batchTable) {
 
 // ---- P5 禁止占位 ----
 const PLACEHOLDERS = [/TBD/i, /待定/, /见后批/, /以后处理/];
-const POINTER = /(?:→|->|详见|见)?\s*`?todo-[^\s，。；;`]+`?|后续待办/g;
+const POINTER = /(?:→|->|详见|见)?\s*`?todo-[^\s，。；;`]+`?/g;
 const scanCells = [];
 if (decisionTable) {
   decisionTable.body.forEach((r, i) =>

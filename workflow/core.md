@@ -6,7 +6,7 @@
 - 骨架同名列：`todo-<task>.md`、`docs/memory/<task>.md`，达标时再加 `docs/plan/<task>.md`；收尾一起删，删前确认已入库（未入库删掉不可恢复）。
 - 决策理由进 plan，执行状态进 memory，todo 只留头部四行（方案 / 记忆 / 状态 / 下一步）与三个区块（`## 待决策` / `## 批次` / `## 任务级验收`，逐字见 `D:/code/agent-workflow/workflow/task-workflow.md` §4.1）。
 - plan 只在要人拍板、跨 ≥2 批、触碰契约或数据、或有 ≥2 个真实备选时建（判据见 `D:/code/agent-workflow/workflow/task-workflow.md` §6.1）；定稿后要改结论就改回草案、重新复核再提交。
-- 复核两段都由人发起，但效力不同：**方案复核是 plan 定稿的硬前提**（没复核不能标定稿）；产出复核可选，批次收尾按 `D:/code/agent-workflow/workflow/task-workflow.md` §9.2 在汇报里给一行建议（是 / 否 + 理由），没做就写"复核：未做"。产出复核不得重开已定稿的决策。
+- 复核两段都由人发起，但效力不同：**方案复核是 plan 定稿的硬前提**（没复核不能标定稿；提交前先跑 `plan-lint` 到阻塞 0）；产出复核可选，批次收尾按 `D:/code/agent-workflow/workflow/task-workflow.md` §9.2 在汇报里给一行建议（是 / 否 + 理由），没做就写"复核：未做"。产出复核不得重开已定稿的决策。
 - 文档更新用增量编辑，不整篇重写；写新规则时先想清楚"谁执行它"。
 
 - 开始动代码前，先说明：本次执行哪一步、涉及哪些文件。
