@@ -3,7 +3,7 @@
  * 文档度量 + 示例一致性。
  *
  * 度量只报数，不设限（防止"精简"退化成"压行数"）。
- * 示例一致性会失败：todo 骨架里的标题必须逐字是 §4.1 的三个。
+ * 示例一致性会失败：todo 骨架里的标题必须逐字是 §4.1 的四个。
  *
  * 用法：node workflow/scripts/doc-lint.mjs [--root <消费仓>] [--core <core 仓的 workflow/>]
  *   --root  消费仓根（缺省为当前目录）；只读 todo / plan / memory / AGENTS.md。
@@ -13,6 +13,7 @@
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { TODO_SECTIONS } from "./allowed-sections.mjs";
 
 const argv = process.argv.slice(2);
 const argOf = (name, fallback) => {
@@ -42,7 +43,7 @@ for (const rel of ["templates/todo.md", "task-workflow.md"]) {
   }
 }
 
-const ALLOWED = ["## 待决策", "## 批次", "## 任务级验收"];
+const ALLOWED = TODO_SECTIONS.map((h) => `## ${h}`);
 
 const list = (dir, match) => {
   const full = join(root, dir);

@@ -10,6 +10,7 @@
  */
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { TODO_SECTIONS, REQUIRED_TODO_SECTIONS } from "./allowed-sections.mjs";
 
 const argv = process.argv.slice(2);
 let root = process.cwd();
@@ -128,15 +129,22 @@ if (!plan || !todo) {
   }
 }
 
-// 3. todo 的区块白名单：只允许 待决策 / 批次 / 任务级验收
+// 3. todo 的区块白名单：多出即失败；`## 后续待办` 强制存在（空着写 `- 无`）
 if (!todo) {
   skip("todo 区块", "缺 todo，跳过");
 } else {
   const headings = [...todo.matchAll(/^## (.+)$/gm)].map((m) => m[1].trim());
-  const allowed = ["待决策", "批次", "任务级验收"];
-  const extra = headings.filter((h) => !allowed.includes(h));
+  const extra = headings.filter((h) => !TODO_SECTIONS.includes(h));
+  const absent = REQUIRED_TODO_SECTIONS.filter((h) => !headings.includes(h));
+  const problems = [];
   if (extra.length) {
-    fail("todo 区块", `多出 ${extra.map((h) => `「${h}」`).join("、")} —— 方案内容该归 plan §7.2`);
+    problems.push(`多出 ${extra.map((h) => `「${h}」`).join("、")} —— 方案内容该归 plan §7.2`);
+  }
+  if (absent.length) {
+    problems.push(`缺 ${absent.map((h) => `「${h}」`).join("、")} —— 空着写 - 无（§7.3）`);
+  }
+  if (problems.length) {
+    fail("todo 区块", problems.join("；"));
   } else {
     pass("todo 区块", headings.join(" / "));
   }

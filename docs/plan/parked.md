@@ -62,7 +62,7 @@
 | `workflow/task-workflow.md` | 文件 | §1.1 与 §4.1 的块数、§7.1「第五块」措辞；§7.2 表加一行；新增 §7.3（语义 + 准入 + 条目形态：一行一条、用 `-`、空写 `- 无` + 与 memory 待办区分）；§14.1 加收尾处置与「未处置即停」 | A |
 | `workflow/core.md` | 文件 | 「三个区块」→「四个区块」，并把括号里的区块名补到四个 | A |
 | `workflow/templates/todo.md` | 文件 | 末尾加 `## 后续待办` 与注释：一行一条、用 `-`、空写 `- 无` | A |
-| `workflow/scripts/allowed-sections.mjs` (new) | 文件 | 白名单单一来源，导出四个区块名 | A |
+| `workflow/scripts/allowed-sections.mjs` | 文件 | 白名单单一来源，导出四个区块名 | A |
 | `workflow/scripts/precheck.mjs` | 文件 | 改用共享白名单；加「缺 `## 后续待办` 即失败」；同步注释 | A |
 | `workflow/scripts/doc-lint.mjs` | 文件 | 改用共享白名单；同步注释 | A |
 | `workflow/scripts/precheck.test.mjs` | 文件 | 四个 `##` 节齐全通过；缺节失败；`## 待办` 失败；原「多出第四个区块」用例改名去掉计数词 | A |

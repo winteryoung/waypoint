@@ -39,6 +39,10 @@ const todo = (planState, extraSection = "") => `# x
 ## 任务级验收
 
 - 一条
+
+## 后续待办
+
+- 无
 ${extraSection}`;
 
 const memory = (withReview) => `# 工作记忆：x
@@ -117,12 +121,27 @@ describe("precheck", () => {
     expect(r.stdout).toContain("没有「方案复核：通过」");
   });
 
-  it("todo 多出第四个区块：退出 1 并点名", () => {
+  it("todo 多出白名单外的区块：退出 1 并点名", () => {
     scaffold({ todoText: todo("草案", "\n## 方案\n\n- 决策\n") });
     const r = run("x");
     expect(r.status).toBe(1);
     expect(r.stdout).toContain("多出");
     expect(r.stdout).toContain("方案");
+  });
+
+  it("todo 缺 `## 后续待办`：退出 1 并点名", () => {
+    scaffold({ todoText: todo("草案").replace(/\n## 后续待办[\s\S]*$/, "\n") });
+    const r = run("x");
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("缺");
+    expect(r.stdout).toContain("后续待办");
+  });
+
+  it("todo 把 `## 后续待办` 写成 `## 待办`：退出 1", () => {
+    scaffold({ todoText: todo("草案").replace("## 后续待办", "## 待办") });
+    const r = run("x");
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("「待办」");
   });
 
   it("todo 没指向 plan：指针闭环失败", () => {

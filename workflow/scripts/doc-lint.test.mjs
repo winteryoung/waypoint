@@ -14,6 +14,8 @@ const TODO_TEMPLATE = `# todo
 ## 批次
 
 ## 任务级验收
+
+## 后续待办
 `;
 
 const workflowDoc = (fences) => `# 流程
@@ -72,11 +74,20 @@ describe("doc-lint", () => {
   it("todo 示例里有正确标题：通过", () => {
     writeCore(
       "task-workflow.md",
-      workflowDoc("```markdown\n## 待决策\n\n## 批次\n\n## 任务级验收\n```"),
+      workflowDoc(
+        "```markdown\n## 待决策\n\n## 批次\n\n## 任务级验收\n\n## 后续待办\n```",
+      ),
     );
     const r = run();
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("无违规");
+  });
+
+  it("示例标题写成「后续待办（下一轮）」：指到那一行并失败", () => {
+    writeCore("task-workflow.md", workflowDoc("```markdown\n## 后续待办（下一轮）\n```"));
+    const r = run();
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("不在白名单");
   });
 
   it("示例标题带后缀：指到那一行并失败", () => {
