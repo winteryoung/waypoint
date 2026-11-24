@@ -291,6 +291,28 @@ describe("plan-lint", () => {
     expect(r.stdout).toContain("验证方式");
   });
 
+  // ---- 单元格里的竖线 ----
+  it("转义竖线：不拆列，按一个单元格解析", () => {
+    setup(plan({ changes: "| `a.md` | 文件 | 说明含 A\\|B | A |" }));
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("全部通过");
+  });
+
+  it("双反斜杠后的竖线：按反斜杠 + 分隔符处理", () => {
+    setup(plan({ changes: "| `a.md` | 文件 | 反斜杠\\\\|A | A |" }));
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("表格宽度");
+  });
+
+  it("多列行：只出 suggest，退出码仍 0", () => {
+    setup(plan({ assumptions: "| 假设1 | `npm test` | A | 多余 |" }));
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("表格宽度");
+  });
+
   // ---- 缺块 ----
   it("空 plan（表体全空）：0 阻塞", () => {
     setup(plan({ decision: "", changes: "", tokens: "", assumptions: "", batches: "" }));

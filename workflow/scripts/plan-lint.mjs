@@ -77,13 +77,36 @@ const section = (text, name) => {
   return next < 0 ? body : body.slice(0, next);
 };
 
-const splitRow = (line) =>
-  line
-    .trim()
-    .replace(/^\|/, "")
-    .replace(/\|$/, "")
-    .split("|")
-    .map((c) => c.trim());
+// Reason: GFM 先按未转义竖线切列、再解析单元格内容，所以 `\|` 是内容里的竖线，裸写竖线就是分隔符。
+const splitRow = (line) => {
+  const s = line.trim();
+  const cells = [];
+  let cur = "";
+  let sep = false; // 上一个字符是不是未转义的分隔竖线
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch !== "|") {
+      cur += ch;
+      sep = false;
+      continue;
+    }
+    const n = (cur.match(/\\+$/) ?? [""])[0].length;
+    if (n % 2 === 1) {
+      // 奇数个反斜杠：最后一个转义了竖线，属于单元格内容
+      cur = `${cur.slice(0, -1)}|`;
+      sep = false;
+      continue;
+    }
+    if (n >= 2) cur = cur.slice(0, -1); // `\\|`：反斜杠 + 分隔符
+    cells.push(cur.trim());
+    cur = "";
+    sep = true;
+  }
+  cells.push(cur.trim());
+  if (s.startsWith("|") && cells.length > 1) cells.shift();
+  if (sep) cells.pop();
+  return cells;
+};
 const isSeparator = (line) => /^\|?[\s:|-]+\|?$/.test(line.trim()) && line.includes("-");
 const table = (s) => {
   if (s == null) return null;
@@ -113,6 +136,26 @@ const changeTable = table(sections["变更清单"]);
 const tokenTable = table(sections["旧 token"]);
 const assumptionTable = table(sections["未验证假设"]);
 const decisionTable = table(sections["决策"]);
+
+// 列数多于表头通常是裸写竖线：只提示，不改退出码（真多列与写错无法区分）。
+for (const [name, t] of [
+  ["决策", decisionTable],
+  ["批次", batchTable],
+  ["变更清单", changeTable],
+  ["旧 token", tokenTable],
+  ["未验证假设", assumptionTable],
+]) {
+  if (!t) continue;
+  t.body.forEach((r, i) => {
+    if (r.length > t.header.length) {
+      add(
+        "suggest",
+        "表格宽度",
+        `「${name}」第 ${i + 1} 行有 ${r.length} 列，多于表头 ${t.header.length} 列（单元格里可能有未转义的竖线）`,
+      );
+    }
+  });
+}
 
 const batchIds = batchTable
   ? new Set(batchTable.body.map((r) => (r[0] ?? "").trim()).filter(Boolean))
