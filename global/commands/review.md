@@ -8,7 +8,7 @@ subagent: true
 
 任务、基点、diff 已经由下面的输入包算好（基点来自 task memory 里最后一条「基点 <sha>」，没有就用 HEAD）。**若输入包说"无法确定任务"，直接列出候选并停，不要猜。**
 
-!`node scripts/review-bundle.mjs`
+!`node "{{CORE}}/workflow/scripts/review-bundle.mjs" --root .`
 
 先读该任务的 `docs/plan/<task>.md`（决策表与批次两节）和 `docs/memory/<task>.md`（状态段与复核记录）。未跟踪文件必须逐个 read 全文。
 

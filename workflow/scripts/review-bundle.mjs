@@ -5,20 +5,23 @@
  * 为什么需要它：code-reviewer 没有 shell，diff 必须在命令展开时算好注入；
  * 而"基点"要看任务 memory 里的「基点 <sha>」记录，不能靠 diff 自己判断。
  *
- * 用法：node scripts/review-bundle.mjs [task] [--root <dir>]
+ * 用法：node workflow/scripts/review-bundle.mjs [task] [--root <dir>]
+ *   --root  消费仓根（缺省为当前目录）。
  * 退出码：0 正常（即使 diff 为空）；1 无法确定任务且没有唯一 todo。
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+const scriptPath = fileURLToPath(import.meta.url);
 
 const argv = process.argv.slice(2);
 const rootIndex = argv.indexOf("--root");
 const root =
   rootIndex >= 0 && argv[rootIndex + 1]
     ? argv[rootIndex + 1]
-    : join(dirname(fileURLToPath(import.meta.url)), "..");
+    : process.cwd();
 const rest =
   rootIndex >= 0 ? argv.filter((_, i) => i !== rootIndex && i !== rootIndex + 1) : argv;
 const gitRaw = (args) => {
@@ -56,7 +59,7 @@ if (!task) {
 if (!task) {
   console.log("任务：无法确定（改动涉及多个任务）");
   console.log(`候选：${stems.join("、") || "（无）"}`);
-  console.log("请改用 `node scripts/review-bundle.mjs <task>`，或在命令里指定。");
+  console.log(`请改用 \`node "${scriptPath}" <task> --root .\`，或在命令里指定。`);
   process.exit(1);
 }
 

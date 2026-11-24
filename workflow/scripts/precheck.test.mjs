@@ -164,4 +164,12 @@ describe("precheck", () => {
     expect(r.stderr).toContain("x");
     expect(r.stderr).toContain("y");
   });
+
+  it("--root 指向不像仓的子目录：报错退出 1", () => {
+    const sub = join(root, "sub");
+    mkdirSync(sub);
+    const r = spawnSync(process.execPath, [script, "--root", sub], { encoding: "utf8" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("不像仓根");
+  });
 });

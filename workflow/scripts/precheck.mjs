@@ -4,15 +4,15 @@
  *
  * 只查可数的一致性；判断类问题（设计是否成立、验收是否可证伪）不归这里管。
  *
- * 用法：node scripts/precheck.mjs [task] [--root <dir>]
+ * 用法：node workflow/scripts/precheck.mjs [task] [--root <dir>]
+ *   --root  消费仓根（缺省为当前目录）；脚本从 core 仓全局调用时必须显式传。
  * 退出码：0 全部通过；1 有失败项。
  */
 import { readFileSync, readdirSync, existsSync } from "node:fs";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 
 const argv = process.argv.slice(2);
-let root = join(dirname(fileURLToPath(import.meta.url)), "..");
+let root = process.cwd();
 const rest = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === "--root") {
@@ -21,6 +21,21 @@ for (let i = 0; i < argv.length; i++) {
   }
   rest.push(argv[i]);
 }
+
+// Reason: --root 打错（例如指向子目录）时会把"缺骨架"误报成通过，先确认它像个仓根。
+if (!existsSync(root)) {
+  console.error(`✗ --root 不存在：${root}`);
+  process.exit(1);
+}
+const looksLikeRepo =
+  existsSync(join(root, ".git")) ||
+  existsSync(join(root, "docs")) ||
+  readdirSync(root).some((f) => /^todo-.*\.md$/.test(f));
+if (!looksLikeRepo) {
+  console.error(`✗ --root 不像仓根（无 .git / docs / todo-*.md）：${root}`);
+  process.exit(1);
+}
+
 let task = rest[0] ?? null;
 if (!task) {
   const todos = readdirSync(root)
