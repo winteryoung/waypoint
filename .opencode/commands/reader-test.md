@@ -1,10 +1,10 @@
 ---
-description: 读者测试：让无上下文的新会话只读两文回答四问
+description: 读者测试：让无上下文的新会话只读 core 两文回答问题
 agent: explore
 subagent: true
 ---
 
-你是一个刚接手本项目的新会话。工作区就是仓库根目录。只读 `AGENTS.md` 和 `docs/task-workflow.md`。其它文件一律不读——包括 `docs/` 下的其它文档、`templates/`、`.opencode/`。
+版本：v1（4 问）。你是一个刚接手 core 仓的新会话。工作区就是 core 仓的根目录。只读 `workflow/core.md` 和 `workflow/task-workflow.md`。其它文件一律不读。
 
 用自己的话回答下面四个问题，每条注明依据的文件与章节；文档没写的就写「文档没写」，不要推测、不要补齐。
 
