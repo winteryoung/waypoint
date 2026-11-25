@@ -53,7 +53,7 @@ workflow/core.md              全局流程核（instructions 加载）
 workflow/templates/           骨架：todo / plan / memory
 workflow/scripts/             precheck / doc-lint / plan-lint / review-bundle（含测试）
 workflow/reader-test-card.md  读者测试评分卡
-global/agents/*.md            复核者：plan-reviewer / code-reviewer
+global/agents/*.md            执行者与复核者：implementer / plan-reviewer / code-reviewer
 global/commands/*.md          一键入口：/plan-review、/review、/close-task
 .opencode/commands/reader-test.md  读者测试入口
 
@@ -251,6 +251,16 @@ plan 是给人读的，只留结论 + 一句理由 + 一屏能读完的论证。
 - 横切改动（日志、requestId、错误模型、鉴权）单独成批。
 - 依赖单向：只依赖前面已验收的产物；要改公共接口就回到那批补验收。
 - 一批内不写下一批才用的代码。
+
+### 8.4 执行者分工与交接面
+
+- 实现与测试默认交 `implementer` 子代理；主代理只定批次、发指令、跑验收、更新脚手架。小改或需要来回对话的批次自己做，不为分工而分工。
+- 交接面就是 plan：该批的批次行 + 变更清单里该批的物件。不另写 brief，也不把 diff 文本塞进 prompt；diff 走 git。
+- 批次要写"本批不做"。plan 没有就在派单时补一句（不改结论），否则子代理会把下一阶段的清理顺手做掉——试跑时真发生过（`ssrapi` 选项被提前删）。
+- 子代理只改变更清单里该批的物件；测试文件算实现的一部分。清单外的删除与重构一律不做，写进「阻塞」。
+- 子代理不改 todo / plan / memory、不 commit。失败报告落 memory 的「批次失败」（命令、输出、diff 范围）；需要人拍板的一句进 todo 待决策。
+- 止损：同批 2 次验收不过即停，不试第三次；连续 2 批触发 → 停用该做法，不回滚已完成的工作。
+- 阶段边界不强制换会话：按剩余轮数判（≥100 轮就压缩或换，<100 继续）；autopilot 下由 driver 每批新开会话，天然满足。
 
 ## 9. 复核
 
