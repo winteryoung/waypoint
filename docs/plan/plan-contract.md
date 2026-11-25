@@ -48,14 +48,14 @@
 
 | 批 | 目标 | 验收标准（可证伪） | 预估 |
 |---|---|---|---|
-| A | 模板与正文：新增节、§6.2 增行、§7.2 改分流、§8.4 交接面改读全文、§10/§11 列举补项、implementer 输入同步、本 plan 自身填一条契约 | `precheck plan-contract --root .` 退出 0；`plan-lint plan-contract` 与 `plan-lint subagent` 都 0 阻塞；`grep -c "编号 / 面 / 变更前 / 变更后 / 消费者 / 兼容性 / 批次" workflow/task-workflow.md` ≥1，模板注释里同一串 ≥1；`grep -c "该批的批次行" workflow/task-workflow.md` =0、`grep -c "清单」里该批的物件" global/agents/implementer.md` =0、`grep -n "读 plan 全文" workflow/task-workflow.md global/agents/implementer.md` 各 1 行；读者测试四问全中（core 仓适用） | 约 4 文件 / 65 行 |
+| A | 模板与正文：新增节、§6.2 增行、§7.2 改分流、§8.4 交接面改读全文、§10/§11 列举补项、implementer 输入同步、本 plan 自身填一条契约 | `precheck plan-contract --root .` 退出 0；`plan-lint plan-contract` 与 `plan-lint subagent` 都 0 阻塞；`grep -c "编号 / 面 / 变更前 / 变更后 / 消费者 / 兼容性 / 批次" workflow/task-workflow.md` ≥1，模板注释里同一串 ≥1；`grep -c "该批的批次行" workflow/task-workflow.md` =0、`grep -c "清单」里该批的物件" global/agents/implementer.md` =0、`grep -c "子代理读 plan 全文" workflow/task-workflow.md` =1、`grep -c "先读 plan 全文" global/agents/implementer.md` =1；读者测试四问全中（core 仓适用） | 约 4 文件 / 65 行 |
 | B | `plan-lint` P7 与单测 | `npm test` 通过；新增用例覆盖缺节、批次悬空、兼容性非法、面未知值、破坏行无去向（建议级不拦退出码）、表形不符；两个 open plan 仍 0 阻塞 | 约 2 文件 / 80 行 |
 
 ## 对外契约
 
 | 编号 | 面 | 变更前 | 变更后 | 消费者 | 兼容性 | 批次 |
 |---|---|---|---|---|---|---|
-| C1 | 工具·CLI | `plan-lint` 只查 P1–P6（批次闭环、物件、旧 token、验收、占位、假设），无契约节概念 | 新增 P7：缺节 / 表形 / 未知枚举 / 破坏行无去向给建议；批次悬空、占位为阻塞。退出码只在后两类变红 | 在消费仓按 §10 跑 `plan-lint` 的 agent、写 plan 的人 | 兼容（旧 plan 不因缺节变红；新增阻塞只覆盖本来就写错的行） | B |
+| C1 | 工具·CLI | `plan-lint` 只查 P1–P6（批次闭环、物件、旧 token、验收、占位、假设），无契约节概念 | 新增 P7：缺节 / 表形 / 未知枚举 / 破坏行无去向给建议；批次悬空、占位为阻塞。退出码只在后两类变红，旧 plan 不因缺节变红 | 在消费仓按 §10 跑 `plan-lint` 的 agent、写 plan 的人 | 兼容 | B |
 
 ## 变更清单
 

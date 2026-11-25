@@ -122,12 +122,11 @@ const norm = (s) => s.replace(/\s+/g, "");
 const findCol = (header, ...names) =>
   header.findIndex((h) => names.some((n) => norm(h).startsWith(norm(n))));
 
-const sections = Object.fromEntries(
-  ["决策", "变更清单", "旧 token", "未验证假设", "批次"].map((n) => [n, section(planText, n)]),
-);
+const SECTIONS = ["决策", "变更清单", "旧 token", "未验证假设", "批次", "对外契约"];
+const sections = Object.fromEntries(SECTIONS.map((n) => [n, section(planText, n)]));
 
 // 缺块是警告，不是跳过：模板里有，删了要补。
-for (const name of ["决策", "变更清单", "旧 token", "未验证假设", "批次"]) {
+for (const name of SECTIONS) {
   if (sections[name] == null) add("suggest", "缺块", `缺「${name}」块（模板里有，删了要补）`);
 }
 
@@ -136,6 +135,7 @@ const changeTable = table(sections["变更清单"]);
 const tokenTable = table(sections["旧 token"]);
 const assumptionTable = table(sections["未验证假设"]);
 const decisionTable = table(sections["决策"]);
+const contractTable = table(sections["对外契约"]);
 
 // 列数多于表头通常是裸写竖线：只提示，不改退出码（真多列与写错无法区分）。
 for (const [name, t] of [
@@ -427,6 +427,75 @@ if (assumptionTable) {
       if (missing.length) add("suggest", "P6 假设有形", `第 ${i + 1} 行缺${missing.join("、")}`);
     });
     if (results.length === before) add("pass", "P6 假设有形", "每行都有验证方式与触发批");
+  }
+}
+
+// ---- P7 对外契约 ----
+// 严重度：批次悬空与占位是阻塞（程序能证实的矛盾），其余（表形 / 编号 / 面 / 兼容性 / 破坏行去向）只建议。
+const CONTRACT_HEADER = ["编号", "面", "变更前", "变更后", "消费者", "兼容性", "批次"];
+const CONTRACT_FACES = ["API", "页面", "数据", "外部资源", "工具·CLI", "配置"];
+const CONTRACT_COMPATS = ["兼容", "新增", "破坏"];
+const CONTRACT_PLACEHOLDERS = [/TBD/i, /待定/, /以后处理/, /<[^<>]*>/, /…/];
+if (sections["对外契约"] != null && !isNone(sections["对外契约"])) {
+  const before = results.length;
+  if (!contractTable) {
+    add("suggest", "P7 对外契约", "「对外契约」没有可解析的表格");
+  } else {
+    const headerOk =
+      contractTable.header.length === CONTRACT_HEADER.length &&
+      contractTable.header.every((h, k) => h === CONTRACT_HEADER[k]);
+    if (!headerOk) {
+      // 表头不符只报一条：列位不可信，后面依赖列的检查全跳过，免得级联误报。
+      add(
+        "suggest",
+        "P7 对外契约",
+        `表头须逐字是 ${CONTRACT_HEADER.join(" / ")}，实际是 ${contractTable.header.join(" / ")}`,
+      );
+    }
+    const seenIds = new Set();
+    contractTable.body.forEach((r, i) => {
+      const at = `第 ${i + 1} 行`;
+      if (r.every((cell) => !(cell ?? "").trim())) return; // 空行不报
+      for (const cell of r) {
+        const v = (cell ?? "").trim();
+        if (CONTRACT_PLACEHOLDERS.some((re) => re.test(v))) {
+          add("block", "P7 对外契约", `${at}仍是占位：${v}`);
+          break;
+        }
+      }
+      if (!headerOk) return;
+      if (r.length !== contractTable.header.length) {
+        add("suggest", "P7 对外契约", `${at}有 ${r.length} 列，与表头 ${contractTable.header.length} 列不一致`);
+        return;
+      }
+      const id = (r[0] ?? "").replace(/`/g, "").trim();
+      if (!id) add("suggest", "P7 对外契约", `${at}编号为空`);
+      else if (seenIds.has(id)) add("suggest", "P7 对外契约", `${at}编号「${id}」重复`);
+      else seenIds.add(id);
+      const face = (r[1] ?? "").trim();
+      if (!CONTRACT_FACES.includes(face)) {
+        add("suggest", "P7 对外契约", `${at}面「${face}」不在 ${CONTRACT_FACES.join(" / ")} 内`);
+      }
+      const compat = (r[5] ?? "").trim();
+      if (!CONTRACT_COMPATS.includes(compat)) {
+        const hint = /[（(]/.test(compat) ? "（带括号的写法按逐字取值）" : "";
+        add(
+          "suggest",
+          "P7 对外契约",
+          `${at}兼容性「${compat}」不在 ${CONTRACT_COMPATS.join(" / ")} 内${hint}`,
+        );
+      } else if (compat === "破坏" && !/迁移|回退/.test(`${r[3] ?? ""} ${r[4] ?? ""}`)) {
+        add("suggest", "P7 对外契约", `${at}兼容性是「破坏」，「变更后」与「消费者」都没写迁移或回退去向`);
+      }
+      if (batchIds) {
+        for (const b of splitBatches(r[6])) {
+          if (!batchIds.has(b)) add("block", "P7 对外契约", `${at}批号「${b}」不在批次表`);
+        }
+      }
+    });
+  }
+  if (results.length === before) {
+    add("pass", "P7 对外契约", `${contractTable ? contractTable.body.length : 0} 项契约自洽`);
   }
 }
 

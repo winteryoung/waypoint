@@ -18,6 +18,8 @@ const write = (rel, text) => {
 const run = (...args) =>
   spawnSync(process.execPath, [script, "--root", root, ...args], { encoding: "utf8" });
 
+const CONTRACT_HEADER = ["编号", "面", "变更前", "变更后", "消费者", "兼容性", "批次"];
+
 const plan = (opts = {}) => {
   const {
     decision = "| R1 | 做 | 因为 | 不做 | 低 |",
@@ -25,7 +27,24 @@ const plan = (opts = {}) => {
     tokens = "| `oldName` | `newName` | B |",
     assumptions = "| 假设1 | `npm test` | A |",
     batches = "| A | 做 | `npm test` 通过 | 1 文件 |\n| B | 清 | 旧 token 为 0 | 1 文件 |",
+    contracts = "- 无",
+    contractHeader = CONTRACT_HEADER,
   } = opts;
+  const contractBlock =
+    contracts == null
+      ? []
+      : [
+          "## 对外契约",
+          "",
+          ...(Array.isArray(contracts)
+            ? [
+                `| ${contractHeader.join(" | ")} |`,
+                `|${contractHeader.map(() => "---").join("|")}|`,
+                ...contracts,
+              ]
+            : [contracts]),
+          "",
+        ];
   return [
     "# 方案：x",
     "",
@@ -62,6 +81,7 @@ const plan = (opts = {}) => {
     "|---|---|---|---|",
     batches,
     "",
+    ...contractBlock,
   ].join("\n");
 };
 
@@ -357,5 +377,135 @@ describe("plan-lint", () => {
     const r = run("x");
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("缺「变更清单」");
+  });
+
+  // ---- P7 对外契约 ----
+  it("P7：缺「对外契约」节 → 建议，退出 0", () => {
+    setup(plan({ contracts: null }));
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("缺「对外契约」");
+  });
+
+  it("P7：正常表（兼容 / 新增）→ 无问题", () => {
+    setup(
+      plan({
+        contracts: [
+          "| C1 | API | `GET /x` 无 `status` | 加 `status` | 调用方 | 新增 | A |",
+          "| C2 | 配置 | `a=1` | 加 `b=2` | 运维 | 兼容 | A |",
+        ],
+      }),
+    );
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("✓ P7 对外契约");
+    expect(r.stdout).not.toContain("! P7 对外契约");
+    expect(r.stdout).not.toContain("✗ P7 对外契约");
+  });
+
+  it("P7：写「- 无」→ 不查表、不提示", () => {
+    setup(plan({ contracts: "- 无" }));
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).not.toContain("P7");
+  });
+
+  it("P7：批号不在批次表 → 阻塞", () => {
+    setup(plan({ contracts: ["| C1 | API | a | b | c | 兼容 | D |"] }));
+    const r = run("x");
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("✗ P7 对外契约");
+    expect(r.stdout).toContain("「D」不在批次表");
+  });
+
+  it("P7：兼容性带括号 → 建议逐字取值，退出 0", () => {
+    setup(plan({ contracts: ["| C1 | API | a | b | c | 兼容（新增字段） | A |"] }));
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("P7 对外契约");
+    expect(r.stdout).toContain("逐字");
+  });
+
+  it("P7：面是未知值 → 建议，退出 0", () => {
+    setup(plan({ contracts: ["| C1 | 接口 | a | b | c | 兼容 | A |"] }));
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("面「接口」不在");
+  });
+
+  it("P7：破坏行没写迁移 / 回退 → 建议，退出 0", () => {
+    setup(plan({ contracts: ["| C1 | API | a | b | c | 破坏 | A |"] }));
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("迁移或回退");
+  });
+
+  it("P7：破坏行在「变更后」写迁移 → 不报", () => {
+    setup(plan({ contracts: ["| C1 | API | `GET /x` | 迁移：改用 `state` | 调用方 | 破坏 | A |"] }));
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("✓ P7 对外契约");
+  });
+
+  it("P7：表头列名不符 → 只报一条建议，退出 0", () => {
+    setup(
+      plan({
+        contracts: ["| C1 | API | a | b | c | 兼容 | A |"],
+        contractHeader: ["编号", "面", "变更前", "变更后", "使用者", "兼容性", "批次"],
+      }),
+    );
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("表头须逐字是");
+    expect(r.stdout.match(/表头须逐字是/g)).toHaveLength(1);
+  });
+
+  it("P7：行少一列 → 建议，退出 0", () => {
+    setup(plan({ contracts: ["| C1 | API | a | b | c | 兼容 |"] }));
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("与表头 7 列不一致");
+  });
+
+  it("P7：编号为空 → 建议，退出 0", () => {
+    setup(
+      plan({
+        contracts: [
+          "|  | API | a | b | c | 兼容 | A |",
+          "| C2 | API | a | b | c | 兼容 | A |",
+        ],
+      }),
+    );
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("编号为空");
+  });
+
+  it("P7：编号重复 → 建议，退出 0", () => {
+    setup(
+      plan({
+        contracts: [
+          "| C1 | API | a | b | c | 兼容 | A |",
+          "| C1 | 数据 | a | b | c | 兼容 | A |",
+        ],
+      }),
+    );
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("编号「C1」重复");
+  });
+
+  it("P7：单元格是 `<旧行为>` → 阻塞", () => {
+    setup(plan({ contracts: ["| C1 | API | <旧行为> | b | c | 兼容 | A |"] }));
+    const r = run("x");
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("仍是占位");
+  });
+
+  it("P7：单元格是 TBD → 阻塞", () => {
+    setup(plan({ contracts: ["| C1 | API | a | TBD | c | 兼容 | A |"] }));
+    const r = run("x");
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("✗ P7 对外契约");
   });
 });
