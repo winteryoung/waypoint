@@ -10,7 +10,7 @@ subagent: true
 
 !`node "{{CORE}}/workflow/scripts/review-bundle.mjs" --root .`
 
-先读该任务的 `docs/plan/<task>.md`（决策表与批次两节）和 `docs/memory/<task>.md`（状态段与复核记录）。未跟踪文件必须逐个 read 全文。
+先读该任务的 `docs/plan/<task>.md` 全文（决策、批次、对外契约是本批判读的三节）和 `docs/memory/<task>.md`（状态段与复核记录）。未跟踪文件必须逐个 read 全文。
 
 模式看 todo 的 `## 批次` 与 §14.1 第 7 条：
 

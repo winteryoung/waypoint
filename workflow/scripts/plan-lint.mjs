@@ -435,7 +435,9 @@ if (assumptionTable) {
 const CONTRACT_HEADER = ["编号", "面", "变更前", "变更后", "消费者", "兼容性", "批次"];
 const CONTRACT_FACES = ["API", "页面", "数据", "外部资源", "工具·CLI", "配置"];
 const CONTRACT_COMPATS = ["兼容", "新增", "破坏"];
-const CONTRACT_PLACEHOLDERS = [/TBD/i, /待定/, /以后处理/, /<[^<>]*>/, /…/];
+const CONTRACT_PLACEHOLDERS = [/TBD/i, /待定/, /以后处理/];
+// Reason: 泛型（Map<string, Item>）与行内省略号是正常写法，只有「整格就是占位符」才算没填。
+const CONTRACT_WHOLE_PLACEHOLDER = /^(?:<[^<>]*>|…+|\.\.\.)$/;
 if (sections["对外契约"] != null && !isNone(sections["对外契约"])) {
   const before = results.length;
   if (!contractTable) {
@@ -453,12 +455,18 @@ if (sections["对外契约"] != null && !isNone(sections["对外契约"])) {
       );
     }
     const seenIds = new Set();
+    if (contractTable.body.length === 0) {
+      add("suggest", "P7 对外契约", "只有表头没有数据行；没有就写「- 无」");
+    }
     contractTable.body.forEach((r, i) => {
       const at = `第 ${i + 1} 行`;
       if (r.every((cell) => !(cell ?? "").trim())) return; // 空行不报
       for (const cell of r) {
         const v = (cell ?? "").trim();
-        if (CONTRACT_PLACEHOLDERS.some((re) => re.test(v))) {
+        if (
+          CONTRACT_PLACEHOLDERS.some((re) => re.test(v)) ||
+          CONTRACT_WHOLE_PLACEHOLDER.test(v)
+        ) {
           add("block", "P7 对外契约", `${at}仍是占位：${v}`);
           break;
         }

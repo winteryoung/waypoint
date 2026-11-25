@@ -508,4 +508,24 @@ describe("plan-lint", () => {
     expect(r.status).toBe(1);
     expect(r.stdout).toContain("✗ P7 对外契约");
   });
+
+  it("P7：泛型与行内省略号不算占位，退出 0", () => {
+    setup(
+      plan({
+        contracts: [
+          "| C1 | API | `Map<string, Item>` | `Promise<void>`，其余字段略… | 调用方 | 兼容 | A |",
+        ],
+      }),
+    );
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).not.toContain("仍是占位");
+  });
+
+  it("P7：只有表头没有数据行 → 建议写「- 无」，退出 0", () => {
+    setup(plan({ contracts: [] }));
+    const r = run("x");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("只有表头没有数据行");
+  });
 });

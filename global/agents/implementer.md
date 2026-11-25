@@ -1,5 +1,5 @@
 ---
-description: 实现批次的执行者：按 plan 的批次行与变更清单改代码、跑验收，只回报结果
+description: 实现批次的执行者：按 plan 全文（批次行 + 该批物件 + 契约行）改代码、跑验收，只回报结果
 mode: subagent
 permissions:
   - action: edit
