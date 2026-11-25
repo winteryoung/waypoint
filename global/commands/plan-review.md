@@ -15,6 +15,6 @@ subagent: true
 
 ## 2. 复核
 
-把任务 id 与 `docs/plan/<task>.md` 路径写进派单：plan-reviewer 按给定路径读全文（传文件，不要让它自己推断任务），再读该任务的 `todo-<task>.md`（存在则读）与 `docs/memory/<task>.md` 的状态段与复核记录。
+你自己按 `docs/plan/<task>.md` 读全文，再读该任务的 `todo-<task>.md`（存在则读）与 `docs/memory/<task>.md` 的状态段与复核记录；不要自己推断任务。
 
 按你的判断清单挑战决策；复核规则与输出契约读 `{{CORE}}/workflow/task-workflow.md` §9.1 / §9.4。按 §9.4 出结论：通过 / 有条件通过 / 打回；每条阻塞与每个条件都标 `关闭方式：自检 / 人审`，`自检` 类附验证方式；`人审` 类给更好的具体选项与成本差。不要改文件。

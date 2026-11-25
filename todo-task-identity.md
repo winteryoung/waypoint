@@ -14,7 +14,7 @@
 | 批 | 状态 |
 |---|---|
 | A 产出复核：`review-bundle` 任务必填 + reviewer 自己跑包 | 完成 |
-| B 方案复核与收尾：`/plan-review`、`/close-task` 显式任务 + 规范 | 完成 |
+| B 方案复核与收尾：`/plan-review`、`/close-task` 显式任务 + 规范 | 完成（复核打回已修） |
 
 ## 任务级验收
 
