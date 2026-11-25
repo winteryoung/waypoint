@@ -2,8 +2,8 @@
 
 > 方案：`docs/plan/implementer-fix.md`（定稿 2026-11-25）
 > 记忆：`docs/memory/implementer-fix.md` — 开工前读状态与证据；定规则前读本次会话的实测
-> 状态：未开工（批 A 待开工）
-> 下一步：按批 A 改 `implementer.md`、`plan-reviewer.md`、§8.4 / §9.1
+> 状态：批次 A 完成
+> 下一步：进批 B（用下一个真实实现批次试跑 pre-flight 与回派）
 
 ## 待决策
 
@@ -13,7 +13,7 @@
 
 | 批 | 状态 |
 |---|---|
-| A 规则落盘：`implementer.md`、`plan-reviewer.md` 与 §8.4 / §9.1 | 待开工 |
+| A 规则落盘：`implementer.md`、`plan-reviewer.md` 与 §8.4 / §9.1 | 完成（读者测试通过，2026-11-25） |
 | B 用下一个真实批次试跑并记成本 / 越界 | 待开工 |
 
 ## 任务级验收
