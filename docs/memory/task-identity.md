@@ -2,9 +2,9 @@
 
 ## 状态
 
-- 当前批次：A 进行中（改回 reviewer 自己跑包）/ B 待开工
-- 已完成：无
-- 下一步：方案复核通过后改 `review.md` + code-reviewer 受限 shell
+- 当前批次：A 完成 / B 待开工
+- 已完成：A
+- 下一步：提交批 A 后开工批 B
 
 ## 判据
 
@@ -33,6 +33,11 @@
 - 2026-11-25 回草案二：用户选“reviewer 自己跑包”，删除 `review-orchestrator` 与新 agent 安装项；`/review` 回到 `agent: code-reviewer` + `subagent: true`，给 reviewer 受限 shell 跑 `review-bundle.mjs`；`--out` 改为可选，默认 stdout。方案待重审。
 - 2026-11-25 方案复核：有条件通过（R9 人审：接受 reviewer shell 子串匹配的残余风险；R5 人审：保留删前确认，`core.md` 进批 B 并跑读者测试；C1 自检：验收串换“无法确定”；C2 自检：`--out` 无值边界；C3 自检：`core.md` 改写“直接”句；S1/S2 自检：约束收缩、R9 措辞）
 - 2026-11-25 方案复核：通过 2026-11-25（自检收口 3 条、人审收口 2 条，见上一行）
+- 2026-11-25 批 A 实现（按定稿）：`review-bundle` 任务必填 / `--out` 无值落 `os.tmpdir()` / 未知 `-` 选项报错 / 摘要带基点回退；`code-reviewer` shell allow `*review-bundle.mjs*`，提示词自己跑包并 read 文件；`review.md` 回 `agent: code-reviewer` + `subagent: true`，任务取 `$1`；§9.2/§10 去掉“主 Agent 当前任务”。测试 94 passed，install 已同步。
+- 2026-11-25 实现偏差修正：implementer 原写“命令的第一个参数”，已改回 `$1`，避免无 placeholder 时参数被追加到 prompt 末尾、身份解析不确定。
+- 2026-11-25 读者测试：通过（四问必中全中）｜ 扫查：未做
+- 2026-11-25 自报疑点 2 条：Q1 §1.1 启用阈值与 §6.1 建 plan 阈值对“不可逆操作”的口径；Q4 §11「缺一层就会漂移」与「不是每批都必须三层」的张力。只作线索，未整改。
+- 2026-11-25 批次A 产出复核：通过（0 阻塞）（基点 HEAD）。建议 2 条同批修：包末首行改为 §9.4 固定字段；`code-reviewer.md` “这三节”改“这几节”。
 
 ## 坑
 
