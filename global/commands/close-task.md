@@ -7,14 +7,17 @@ subagent: false
 
 1. **定任务**：任务 id 只取按顺序找到的第一个来源——`$1`（若给了）→ 当前任务（本会话正在做的任务）→ 问人。id 须匹配 `^[A-Za-z0-9._-]+$`；取不到、形状非法或仍不唯一，就列 `todo-*.md` 候选并停，不要用 Git 状态、最近改过的文件或工作区改动猜。
 2. **跑任务级验收**：读该任务的 todo / plan / memory，逐条核对 todo 的「任务级验收」，给 通过 / 未过 / 无法验证。
-3. **扫沉淀项**（§14.1 第 2–3 步）：
+3. **扫沉淀项**：
    - 以后还会再犯的坑 → 建议进 `docs/` 顶层规范或代码注释
    - 以后还会再问的决策 → 建议进 `docs/` 顶层规范
+   - 现有规范被违反或不够用 → 建议改规范
    - 只在本次有效的实测、状态 → 不沉淀，随 memory 删除
    - 内容型档案（环境、旧系统清单）如果还在 `docs/memory/` → 建议移到 `docs/` 顶层
+   - 长期内容只能落到这几处：core 仓的 `workflow/`、本仓 `docs/` 顶层的规范或事实文档、代码注释（`// Reason:`）或提交历史；**memory 不归档，只提炼**
 4. **出关闭清单**：
    - 保留：文件 → 理由
-   - 删除：`todo-<task>.md`、`docs/plan/<task>.md`、`docs/memory/<task>.md`（先用 `git ls-files -- todo-<task>.md docs/plan/<task>.md docs/memory/<task>.md` 确认三者都在库，未入库不许删）
+   - 删除：`todo-<task>.md`、`docs/plan/<task>.md`、`docs/memory/<task>.md`（先用 `git ls-files -- todo-<task>.md docs/plan/<task>.md docs/memory/<task>.md` 确认三者都在库，未入库不许删）；需要时用 `git show <sha>:docs/plan/<task>.md` 取回
+   - 迁移自查：todo 里不再有决策理由、实测数字、与 plan 重复的「已定」节
    - 处置：`## 后续待办` 每条 → 下一轮 todo/plan，或判为不做；不是 `- 无` 且未处置就停
    - 复核：查 `docs/memory/<task>.md` 的复核记录，写明本任务调用过产出复核（结论）或「复核：未做」；不要求特定模式，未做不阻断关闭。**这条在删除三件套之前给出**
    - 未验证 / 遗留：一条一行

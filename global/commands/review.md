@@ -22,4 +22,4 @@ node "{{CORE}}/workflow/scripts/review-bundle.mjs" <task> --root . --out
 
 ## 3. 复核
 
-按 `code-reviewer` 的批次流程：读 `docs/plan/<task>.md`（存在则读）、`docs/memory/<task>.md`、`todo-<task>.md`；按 §9.4 模板出结论。结论第一行写 `模式：批次 ｜ 范围：<基点>..工作区`。不要改文件、不跑测试。
+按 `code-reviewer` 的批次流程：读 `docs/plan/<task>.md`（存在则读）、`docs/memory/<task>.md`、`todo-<task>.md`；按 `{{CORE}}/workflow/review-contract.md` 出结论。结论第一行写 `模式：批次 ｜ 范围：<基点>..工作区`。不要改文件、不跑测试。
