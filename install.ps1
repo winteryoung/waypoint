@@ -1,4 +1,4 @@
-# 安装 / 卸载全局 workflow：复制 5 个文件 + instructions 一行
+# 安装 / 卸载全局 workflow：复制 6 个文件 + instructions 一行
 #
 # 用法：
 #   pwsh -File install.ps1                 # 安装 / 升级（幂等）
@@ -32,7 +32,8 @@ $files = @(
   @{ Source = Join-Path $core "global\commands\review.md"; Dest = Join-Path $targetFull "commands\review.md" },
   @{ Source = Join-Path $core "global\commands\close-task.md"; Dest = Join-Path $targetFull "commands\close-task.md" },
   @{ Source = Join-Path $core "global\agents\plan-reviewer.md"; Dest = Join-Path $targetFull "agents\plan-reviewer.md" },
-  @{ Source = Join-Path $core "global\agents\code-reviewer.md"; Dest = Join-Path $targetFull "agents\code-reviewer.md" }
+  @{ Source = Join-Path $core "global\agents\code-reviewer.md"; Dest = Join-Path $targetFull "agents\code-reviewer.md" },
+  @{ Source = Join-Path $core "global\agents\implementer.md"; Dest = Join-Path $targetFull "agents\implementer.md" }
 )
 
 function Read-Text([string]$Path) {

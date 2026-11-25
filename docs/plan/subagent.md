@@ -70,11 +70,11 @@
 
 | 物件 | 类型 | 改动 | 批次 |
 |---|---|---|---|
-| `global/agents/implementer.md` (new) | 文件 | 子代理：edit 与 shell 允许、subagent 禁止、不写 `model:`（继承主会话）、系统提示写执行边界 | A |
+| `global/agents/implementer.md` | 文件 | 子代理：edit 与 shell 允许、subagent 禁止、不写 `model:`（继承主会话）、系统提示写执行边界 | A |
 | `install.ps1` | 文件 | `$files` 加 `implementer.md`；第 1 行注释「5 个文件」→ 6 | A |
 | `README.md` | 文件 | 21 行 agent 数 2 → 3；65 行副本数 5 → 6；72 行目录说明含执行者 | A |
 | `workflow/core.md` | 文件 | 一句：实现与测试交 `implementer`，细则见 §8.4 | B |
-| `workflow/task-workflow.md` | 文件 | 新增 §8.4：执行者分工、plan 即交接面、失败报告落点、阶段边界压缩 | B |
+| `workflow/task-workflow.md` | 文件 | 新增 §8.4：执行者分工、plan 即交接面、失败报告落点、阶段边界压缩；§3 目录的 agent 清单补 `implementer` | B |
 
 ## 旧 token
 

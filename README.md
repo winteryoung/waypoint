@@ -18,7 +18,7 @@ pwsh -File D:\code\agent-workflow\install.ps1
 `install.ps1` 做四件事：
 
 1. 复制 3 个 command 到 `~/.config/opencode/commands/`；
-2. 复制 2 个 agent 到 `~/.config/opencode/agents/`；
+2. 复制 3 个 agent 到 `~/.config/opencode/agents/`；
 3. 把 `instructions` 指向 `D:/code/agent-workflow/workflow/core.md`；
 4. 写 `.workflow-installed.json`，记录本次装的哈希。
 
@@ -62,14 +62,14 @@ pwsh -File D:\code\agent-workflow\install.ps1
 pwsh -File D:\code\agent-workflow\install.ps1 -Uninstall
 ```
 
-只删与 core 一致（或与上次安装一致）的 5 个副本、manifest 和 instructions 行；个人文件保留。
+只删与 core 一致（或与上次安装一致）的 6 个副本、manifest 和 instructions 行；个人文件保留。
 
 ## 目录
 
 ```
 README.md            本手册
 workflow/            流程文档、core.md、模板、检查器与测试、评分卡
-global/agents/       复核者（安装时复制到全局）
+global/agents/       执行者与复核者（安装时复制到全局）
 global/commands/     三个日常命令（安装时复制到全局）
 .opencode/commands/  reader-test（只在 core 仓可用）
 install.ps1          安装 / 升级 / 卸载

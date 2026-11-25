@@ -2,10 +2,10 @@
 
 ## 状态
 
-- 当前批次：未开工
-- 已完成：无
+- 当前批次：A 完成，C 等待真实任务
+- 已完成：A
 - 下一步：以 todo 为准
-- 未决：无（B1 已定：取下一个真实任务的首批试跑）
+- 未决：无
 
 ## 试跑记录
 
@@ -24,6 +24,7 @@
 - 压缩是会话内的软重置：`compaction.auto` 默认开；手动可用 `opencode api post /api/session/<id>/compact`，不需要新开会话。
 - 读者测试只在 core 仓（改了 `workflow/` 的批次）适用；消费仓没有 `/reader-test`。
 - 统计口径：`~/.local/share/opencode/opencode.db` 的 `session_v2`（cost、tokens_*、model、agent、parent_id）。
+- `implementer` 已安装到 `~/.config/opencode/agents/`：frontmatter 无 `model:`，edit/shell allow、subagent deny；`install.ps1` 现在装 6 个文件（3 command + 3 agent）。
 
 ## 判据
 
@@ -40,6 +41,7 @@
 
 - 2026-11-25 方案复核：有条件通过（B1 人审：取下一个真实任务的首批；B2 自检：判据改为按剩余轮数；B3 自检：变更清单补 README 与 install 注释）
 - 方案复核：通过 2026-11-25（自检收口 2 条、人审收口 1 条，见上一行）
+- 2026-11-25 批次A 产出复核：打回（1 阻塞）（基点 fa3df5a）
 
 ## 坑
 
