@@ -2,8 +2,8 @@
 
 > 方案：`docs/plan/task-identity.md`（定稿 2026-11-25）
 > 记忆：`docs/memory/task-identity.md` — 开工前读状态段；命令改动的实测与坑
-> 状态：批次 A 完成 / B 待开工
-> 下一步：提交批 A 后开工批 B
+> 状态：批次 B 完成 / 任务待收尾
+> 下一步：跑任务级验收并 `/close-task`
 
 ## 待决策
 
@@ -14,7 +14,7 @@
 | 批 | 状态 |
 |---|---|
 | A 产出复核：`review-bundle` 任务必填 + reviewer 自己跑包 | 完成 |
-| B 方案复核与收尾：`/plan-review`、`/close-task` 显式任务 + 规范 | 待开工 |
+| B 方案复核与收尾：`/plan-review`、`/close-task` 显式任务 + 规范 | 完成 |
 
 ## 任务级验收
 
