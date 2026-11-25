@@ -1,5 +1,5 @@
 ---
-description: 产出复核：reviewer 自己跑包，默认批次短报告
+description: 产出复核：reviewer 自己跑包，批次短报告
 agent: code-reviewer
 subagent: true
 ---
@@ -22,4 +22,4 @@ node "{{CORE}}/workflow/scripts/review-bundle.mjs" <task> --root . --out
 
 ## 3. 复核
 
-按 `code-reviewer` 的默认批次流程：读 `docs/plan/<task>.md`（存在则读）、`docs/memory/<task>.md`、`todo-<task>.md`；先定模式，再按 §9.4 模板出结论。结论第一行写 `模式：批次 ｜ 范围：<基点>..工作区`（收尾同理）。不要改文件、不跑测试。
+按 `code-reviewer` 的批次流程：读 `docs/plan/<task>.md`（存在则读）、`docs/memory/<task>.md`、`todo-<task>.md`；按 §9.4 模板出结论。结论第一行写 `模式：批次 ｜ 范围：<基点>..工作区`。不要改文件、不跑测试。

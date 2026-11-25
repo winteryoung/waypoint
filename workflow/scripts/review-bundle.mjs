@@ -128,7 +128,7 @@ lines.push(diff || "（空——没有可复核的改动）");
 const untracked = git(["ls-files", "--others", "--exclude-standard"]);
 lines.push("", "=== 未跟踪文件（必须逐个 read 全文） ===");
 lines.push(untracked || "（无）");
-lines.push("", `复核结论第一行按 §9.4：模式：批次 / 收尾 ｜ 范围：${base}..工作区`);
+lines.push("", `复核结论第一行按 §9.4：模式：批次 ｜ 范围：${base}..工作区`);
 
 const bundle = `${lines.join("\n")}\n`;
 
