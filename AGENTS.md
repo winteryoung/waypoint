@@ -20,7 +20,7 @@
 
 ## plan 模板与约定
 
-改 `global/plugins/waypoint/templates/plan.md` 的 `##` / `###` 结构时，同步 `global/plugins/waypoint/plan-conventions.md` 的「各节职责」；两边由 `conventions.test.ts` 校验。
+改 `global/templates/plan.md` 的 `##` / `###` 结构时，同步 `global/plan-conventions.md` 的「各节职责」；两边由 `conventions.test.ts` 校验。
 
 ## 手动安装原则
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 把 global/plugins/waypoint/ 安装到 opencode 全局插件目录。
+// 把 global/ 安装到 opencode 全局插件目录。
 // 只做安装：同路径覆盖不同文件、删除目标里源没有的文件；幂等。
 //
 // 用法：
@@ -15,12 +15,12 @@ import os from "node:os";
 import crypto from "node:crypto";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const SOURCE = path.join(HERE, "..", "global", "plugins", "waypoint");
+const SOURCE = path.join(HERE, "..", "global");
 const DEFAULT_TARGET = path.join(os.homedir(), ".config", "opencode");
 
 const USAGE = `用法: node scripts/install.mjs [--target <目录>]
 
-把 global/plugins/waypoint/ 镜像到 <目录>/plugins/waypoint/。
+把 global/ 镜像到 <目录>/plugins/waypoint/。
 目录默认是 ~/.config/opencode；--target 用来指向临时目录做测试。
 安装会覆盖不同文件、删除目标里源没有的文件（该目录归本插件独占）。
 `;

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(REPO, "scripts", "install.mjs");
-const SOURCE = path.join(REPO, "global", "plugins", "waypoint");
+const SOURCE = path.join(REPO, "global");
 
 /** @type {string} */
 let root;
