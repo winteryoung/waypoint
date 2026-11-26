@@ -1,5 +1,5 @@
 {
-  "name": "agent-workflow",
+  "name": "waypoint",
   "private": true,
   "type": "module",
   "scripts": {
