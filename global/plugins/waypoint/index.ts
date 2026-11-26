@@ -22,9 +22,9 @@ import {
  * 1. 校验路径与状态门禁，`实现复核中` 写 `完成`，`完成` 直接续跑；
  * 2. 把 `plan-close.md` 的关闭清单交给模型，按提交、删除、再提交执行。
  *
- * `context` hook 只对激活会话把工作流总则 push 进本次请求的 system；
+ * `context` hook 只对激活会话把 plan 约定 push 进本次请求的 system；
  * 标记对应的两份文件都不存在时清理标记并跳过注入。
- * 总则、命令提示词与 plan / memory 模板随插件安装，运行时从本文件同目录读取。
+ * 约定、命令提示词与 plan / memory 模板随插件安装，运行时从本文件同目录读取。
  */
 
 const PLUGIN_ID = "waypoint";
@@ -261,7 +261,7 @@ function parseTarget(projectRoot: string, raw: string): Parsed {
 }
 
 // ---------------------------------------------------------------------------
-// 插件目录：总则、命令提示词与模板随插件安装，运行时从本文件同目录读取。
+// 插件目录：约定、命令提示词与模板随插件安装，运行时从本文件同目录读取。
 // 创建任务文件时只替换 <任务名>、<task>、<当前节点名>；其余字节保持原样。
 // ---------------------------------------------------------------------------
 
@@ -278,14 +278,14 @@ function pluginDirectory(suffix = ""): string {
 async function readPluginFile(
   file: string,
   label: string,
-  kind: "模板" | "总则" | "提示词",
+  kind: "模板" | "约定" | "提示词",
   suffix = "",
 ): Promise<string> {
   try {
     return await readFile(file, "utf8");
   } catch (error) {
     const action =
-      kind === "模板" ? "读取模板" : kind === "总则" ? "读取总则" : "读取提示词";
+      kind === "模板" ? "读取模板" : kind === "约定" ? "读取约定" : "读取提示词";
     throw new StopError(
       `读取插件${kind} ${label} 失败：\`${file}\`（${describeFsError(
         error,
@@ -295,11 +295,11 @@ async function readPluginFile(
   }
 }
 
-async function readRules(suffix = ""): Promise<string> {
+async function readConventions(suffix = ""): Promise<string> {
   return readPluginFile(
-    path.join(pluginDirectory(suffix), "rules.md"),
-    "rules.md",
-    "总则",
+    path.join(pluginDirectory(suffix), "plan-conventions.md"),
+    "plan-conventions.md",
+    "约定",
     suffix,
   );
 }
@@ -745,8 +745,8 @@ async function startTask(
 
   const { target } = parsed;
 
-  // 创建任何任务文件之前先校验总则与交接提示词；读不到就停，不写激活标记。
-  await readRules(NO_FILES_CREATED);
+  // 创建任何任务文件之前先校验约定与交接提示词；读不到就停，不写激活标记。
+  await readConventions(NO_FILES_CREATED);
   const handoffTemplate = await readPluginFile(
     path.join(pluginDirectory(NO_FILES_CREATED), "plan-start.md"),
     "plan-start.md",
@@ -915,7 +915,7 @@ function startCommand(ctx: Plugin.Context): WaypointCommand {
   return {
     name: START_COMMAND,
     description:
-      "加载工作流总则，准备任务的 plan 与 memory，并交给当前会话读取与报告状态",
+      "加载 plan 约定，准备任务的 plan 与 memory，并交给当前会话读取与报告状态",
     async execute(input) {
       try {
         await startTask(ctx, input);
@@ -942,9 +942,9 @@ function closeCommand(ctx: Plugin.Context): WaypointCommand {
 }
 
 /**
- * 同一请求只推一份总则；标记对应的两份文件都不存在时清标记并跳过注入。
- * 读取激活标记、判断文件是否存在或读取总则失败时直接抛错，停止本次请求：
- * 总则加载不到就不要再让模型裸跑。
+ * 同一请求只推一份约定；标记对应的两份文件都不存在时清标记并跳过注入。
+ * 读取激活标记、判断文件是否存在或读取约定失败时直接抛错，停止本次请求：
+ * 约定加载不到就不要再让模型裸跑。
  */
 export async function registerContextHook(
   ctx: Plugin.Context,
@@ -990,22 +990,22 @@ export async function registerContextHook(
       }
     }
 
-    let rules: string;
+    let conventions: string;
     try {
-      rules = await readRules();
+      conventions = await readConventions();
     } catch (error) {
-      console.error(`[${PLUGIN_ID}] 无法读取插件总则，停止本次请求:`, error);
+      console.error(`[${PLUGIN_ID}] 无法读取插件约定，停止本次请求:`, error);
       throw new StopError(
-        `工作流总则不可用，已停止本次请求：${errorMessage(error)}`,
+        `plan 约定不可用，已停止本次请求：${errorMessage(error)}`,
       );
     }
 
     const alreadyPresent = event.system.some(
-      (part) => part.type === "text" && part.text === rules,
+      (part) => part.type === "text" && part.text === conventions,
     );
     if (alreadyPresent) return;
 
-    event.system.push({ type: "text", text: rules });
+    event.system.push({ type: "text", text: conventions });
   });
 }
 

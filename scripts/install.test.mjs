@@ -111,7 +111,7 @@ describe("install.mjs", () => {
     expect(install().status).toBe(0);
     const untouched = fs.statSync(path.join(dest(), "index.ts")).mtimeMs;
 
-    fs.writeFileSync(path.join(dest(), "rules.md"), "local edit\n");
+    fs.writeFileSync(path.join(dest(), "plan-conventions.md"), "local edit\n");
     fs.writeFileSync(path.join(dest(), "stale.md"), "leftover\n");
     fs.mkdirSync(path.join(dest(), "nested"));
     fs.writeFileSync(path.join(dest(), "nested", "old.ts"), "leftover\n");
