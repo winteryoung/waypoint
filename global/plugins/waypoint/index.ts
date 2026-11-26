@@ -38,7 +38,7 @@ const NO_FILES_CREATED = "已停止，未创建任何任务文件。";
 const CASE_INSENSITIVE_PATHS =
   process.platform === "win32" || process.platform === "darwin";
 
-class StopError extends Error {
+export class StopError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "StopError";
@@ -326,44 +326,17 @@ function storageKey(sessionID: string): string {
   return `${STORAGE_PREFIX}${sessionID}`;
 }
 
-async function report(
-  ctx: Plugin.Context,
-  sessionID: string,
-  command: string,
-  text: string,
-): Promise<void> {
-  try {
-    await ctx.session.synthetic({
-      sessionID,
-      text: `[/${command}] ${text}`,
-      resume: false,
-    });
-  } catch (error) {
-    console.error(
-      `[${PLUGIN_ID}] 无法向会话报告结果（session ${sessionID}）：\n${text}`,
-      error,
-    );
-  }
-}
-
-/** 统一收口命令失败：StopError 直接报告，其它错误记录后报告内部错误。 */
-async function handleCommandFailure(
-  ctx: Plugin.Context,
-  sessionID: string,
-  command: string,
-  error: unknown,
-): Promise<void> {
-  if (error instanceof StopError) {
-    await report(ctx, sessionID, command, error.message);
-    return;
-  }
+/**
+ * 统一收口命令失败：StopError 原样抛给宿主，其它错误记录后包成 StopError。
+ *
+ * 不能吞掉错误改发 `synthetic({ resume: false })`：那只会进 inbox，命令本身
+ * 不产生模型回合，空闲会话里用户看不到任何反馈。抛出后由宿主的命令执行层
+ * 转成 `CommandExecutionError`，直接显示给用户，也不会唤醒模型。
+ */
+export function handleCommandFailure(command: string, error: unknown): never {
+  if (error instanceof StopError) throw error;
   console.error(`[${PLUGIN_ID}] /${command} 失败:`, error);
-  await report(
-    ctx,
-    sessionID,
-    command,
-    `内部错误：${errorMessage(error)}。已停止。`,
-  );
+  throw new StopError(`内部错误：${errorMessage(error)}。已停止。`);
 }
 
 async function resolveProjectRoot(
@@ -485,12 +458,19 @@ async function entryKind(
   }
 }
 
+/** 只回答“是否存在”；无法判断（非 ENOENT）时抛错，由调用方决定兜底。 */
 async function pathMissing(absolute: string): Promise<boolean> {
   try {
     await lstat(absolute);
     return false;
   } catch (error) {
-    return isErrno(error, "ENOENT");
+    if (isErrno(error, "ENOENT")) return true;
+    throw new StopError(
+      `无法判断路径是否存在：\`${absolute}\`（${describeFsError(
+        error,
+        "读取文件",
+      )}）。`,
+    );
   }
 }
 
@@ -742,33 +722,25 @@ async function startTask(
 
   if (raw.length === 0) {
     const candidates = await describePlanCandidates(projectRoot);
-    await report(
-      ctx,
-      sessionID,
-      START_COMMAND,
+    throw new StopError(
       [
         "未指定任务。请传入任务名或 plan 路径，例如 `/plan-start my-task`。",
         "",
         candidates,
       ].join("\n"),
     );
-    return;
   }
 
   const parsed = parseTarget(projectRoot, raw);
   if (!parsed.ok) {
     const candidates = await describePlanCandidates(projectRoot);
-    await report(
-      ctx,
-      sessionID,
-      START_COMMAND,
+    throw new StopError(
       [
         `无法解析任务参数 \`${raw}\`：${parsed.reason}。`,
         "",
         candidates,
       ].join("\n"),
     );
-    return;
   }
 
   const { target } = parsed;
@@ -859,8 +831,7 @@ async function closeTask(
     input.prompt.text.trim(),
   );
   if (!resolved.ok) {
-    await report(ctx, sessionID, CLOSE_COMMAND, resolved.message);
-    return;
+    throw new StopError(resolved.message);
   }
 
   const { target } = resolved;
@@ -871,10 +842,7 @@ async function closeTask(
 
   if (planKind === "missing" && memoryKind === "missing") {
     await ctx.storage.remove(storageKey(sessionID));
-    await report(
-      ctx,
-      sessionID,
-      CLOSE_COMMAND,
+    throw new StopError(
       [
         `任务 \`${target.task}\` 已关闭：`,
         `- plan：\`${target.planAbsolute}\`（不存在）`,
@@ -883,34 +851,24 @@ async function closeTask(
         "已清理激活标记，不再写入或删除任何文件。",
       ].join("\n"),
     );
-    return;
   }
 
   if (planKind === "missing") {
-    await report(
-      ctx,
-      sessionID,
-      CLOSE_COMMAND,
+    throw new StopError(
       `找不到 plan：\`${target.planAbsolute}\`，但 memory 仍存在。已停止，未写入或删除任何文件。`,
     );
-    return;
   }
 
   const originalPlan = await readExisting(target.planAbsolute, "plan");
   if (originalPlan === undefined) {
-    await report(
-      ctx,
-      sessionID,
-      CLOSE_COMMAND,
+    throw new StopError(
       `读取时 plan 已不存在：\`${target.planAbsolute}\`。已停止，未写入任何文件。`,
     );
-    return;
   }
 
   const decision = decideClose(locateStatus(originalPlan)?.status);
   if (decision.action === "stop") {
-    await report(ctx, sessionID, CLOSE_COMMAND, decision.reason);
-    return;
+    throw new StopError(decision.reason);
   }
 
   // 先读关闭清单，读不到就不写状态，避免留下「已完成但流程没开始」的中间态。
@@ -930,20 +888,23 @@ async function closeTask(
     notes.push(`memory 不存在：\`${target.memoryAbsolute}\`，继续关闭流程。`);
   }
 
+  // 状态附注并入关闭清单，避免成功路径再唤醒一次模型。
   await ctx.session.synthetic({
     sessionID,
-    text: fillPrompt(closeTemplate, {
-      task: target.task,
-      plan: target.planAbsolute,
-      memory: target.memoryAbsolute,
-      root: projectRoot,
-    }),
+    text: [
+      ...notes,
+      "",
+      fillPrompt(closeTemplate, {
+        task: target.task,
+        plan: target.planAbsolute,
+        memory: target.memoryAbsolute,
+        root: projectRoot,
+      }),
+    ].join("\n"),
     description: summarizePrompt(closeTemplate),
     resume: true,
     delivery: input.delivery,
   });
-
-  await report(ctx, sessionID, CLOSE_COMMAND, notes.join("\n"));
 }
 
 // ---------------------------------------------------------------------------
@@ -959,7 +920,7 @@ function startCommand(ctx: Plugin.Context): WaypointCommand {
       try {
         await startTask(ctx, input);
       } catch (error) {
-        await handleCommandFailure(ctx, input.sessionID, START_COMMAND, error);
+        handleCommandFailure(START_COMMAND, error);
       }
     },
   };
@@ -974,31 +935,47 @@ function closeCommand(ctx: Plugin.Context): WaypointCommand {
       try {
         await closeTask(ctx, input);
       } catch (error) {
-        await handleCommandFailure(ctx, input.sessionID, CLOSE_COMMAND, error);
+        handleCommandFailure(CLOSE_COMMAND, error);
       }
     },
   };
 }
 
-/** 同一请求只推一份总则；标记对应的两份文件都不存在时清标记并跳过注入。 */
-async function registerContextHook(ctx: Plugin.Context): Promise<void> {
+/**
+ * 同一请求只推一份总则；标记对应的两份文件都不存在时清标记并跳过注入。
+ * 读取激活标记、判断文件是否存在或读取总则失败时直接抛错，停止本次请求：
+ * 总则加载不到就不要再让模型裸跑。
+ */
+export async function registerContextHook(
+  ctx: Plugin.Context,
+): Promise<void> {
   await ctx.session.hook("context", async (event) => {
     let active: unknown;
     try {
       active = await ctx.storage.get(storageKey(event.sessionID));
     } catch (error) {
-      console.error(`[${PLUGIN_ID}] 无法读取激活标记:`, error);
-      return;
+      console.error(`[${PLUGIN_ID}] 无法读取激活标记，停止本次请求:`, error);
+      throw new StopError(
+        `无法读取工作流激活标记，已停止本次请求：${errorMessage(error)}`,
+      );
     }
     if (active === undefined || active === null) return;
 
     if (typeof active === "object") {
       const record = active as { plan?: unknown; memory?: unknown };
       if (typeof record.plan === "string" && typeof record.memory === "string") {
-        const [planMissing, memoryMissing] = await Promise.all([
-          pathMissing(record.plan),
-          pathMissing(record.memory),
-        ]);
+        let planMissing: boolean;
+        let memoryMissing: boolean;
+        try {
+          [planMissing, memoryMissing] = await Promise.all([
+            pathMissing(record.plan),
+            pathMissing(record.memory),
+          ]);
+        } catch (error) {
+          throw new StopError(
+            `无法判断任务文件是否已关闭，已停止本次请求：${errorMessage(error)}`,
+          );
+        }
         if (planMissing && memoryMissing) {
           try {
             await ctx.storage.remove(storageKey(event.sessionID));
@@ -1017,8 +994,10 @@ async function registerContextHook(ctx: Plugin.Context): Promise<void> {
     try {
       rules = await readRules();
     } catch (error) {
-      console.error(`[${PLUGIN_ID}] 无法读取插件总则，跳过注入:`, error);
-      return;
+      console.error(`[${PLUGIN_ID}] 无法读取插件总则，停止本次请求:`, error);
+      throw new StopError(
+        `工作流总则不可用，已停止本次请求：${errorMessage(error)}`,
+      );
     }
 
     const alreadyPresent = event.system.some(
