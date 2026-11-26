@@ -18,5 +18,5 @@
 
 - 不要按旧文档找 `install.ps1`；它已删除。命令要手动复制到 `~/.config/opencode/commands/`，或另建安装脚本。
 - 命令体里不要用 `!` 块读取长规则：它的输出同样展开进 user prompt，等于把难看的那一坨搬了个位置。
-- `/plan-start` 依赖模型真的调用 `skill` 工具（加载 `workflow`）；命令体必须要求“复述 skill 名 + 节点清单”，对不上先重试一次再报错，否则会静默漏掉规则。
+- `/plan-start` 依赖模型真的调用 `skill` 工具（加载 `workflow`）；复述 skill 名不算证据（名字就在命令体里），要看行为：是否读 Plan、报状态、读 Memory。
 - 整个方案压在“隐藏 skill 能被按 ID 加载”上，未验证前别写正式文件；先做 5 分钟 spike。
