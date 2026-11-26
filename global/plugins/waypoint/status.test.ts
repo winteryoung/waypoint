@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  FINAL_STATUS,
-  REVIEW_STATUS,
+  CLOSE_STATUS,
+  SEDIMENT_STATUS,
   decideClose,
+  decideSediment,
   locateStatus,
-  replaceStatus,
 } from "./status.ts";
 
 describe("locateStatus", () => {
@@ -43,7 +43,7 @@ describe("locateStatus", () => {
   });
 
   it("uses the first status line when several exist", () => {
-    const content = "> 工作流状态：执行中\n> 工作流状态：完成\n";
+    const content = "> 工作流状态：执行中\n> 工作流状态：知识已沉淀\n";
     expect(locateStatus(content)?.status).toBe("执行中");
   });
 
@@ -55,68 +55,70 @@ describe("locateStatus", () => {
   });
 });
 
-describe("replaceStatus", () => {
-  it("replaces only the value and keeps LF layout", () => {
-    const content = "# 方案\n\n> 工作流状态：实现复核中\n\n## 范围\n";
-    expect(replaceStatus(content, REVIEW_STATUS, FINAL_STATUS)).toBe(
-      "# 方案\n\n> 工作流状态：完成\n\n## 范围\n",
-    );
+describe("decideSediment", () => {
+  it("hands off after implementation review", () => {
+    expect(decideSediment(SEDIMENT_STATUS)).toEqual({ action: "continue" });
   });
 
-  it("keeps CRLF, white space and the full-width colon", () => {
-    const content = "> 工作流状态 ： 实现复核中  \r\n\r\n正文\r\n";
-    expect(replaceStatus(content, REVIEW_STATUS, FINAL_STATUS)).toBe(
-      "> 工作流状态 ： 完成  \r\n\r\n正文\r\n",
-    );
+  it("points to /plan-close when the task is already sedimented", () => {
+    const decision = decideSediment(CLOSE_STATUS);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain(CLOSE_STATUS);
+      expect(decision.reason).toContain("/plan-close");
+    }
   });
 
-  it("keeps a BOM", () => {
-    expect(replaceStatus("\uFEFF> 工作流状态：实现复核中", REVIEW_STATUS, FINAL_STATUS)).toBe(
-      "\uFEFF> 工作流状态：完成",
-    );
+  it.each(["方案讨论", "方案复核中", "执行中", "实现复核中"])(
+    "stops on %s and points to the sediment gate",
+    (status) => {
+      const decision = decideSediment(status);
+      expect(decision.action).toBe("stop");
+      if (decision.action === "stop") {
+        expect(decision.reason).toContain(status);
+        expect(decision.reason).toContain(SEDIMENT_STATUS);
+      }
+    },
+  );
+
+  it("stops when the line is missing", () => {
+    const decision = decideSediment(undefined);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") expect(decision.reason).toContain("缺少");
   });
 
-  it("fills an empty status", () => {
-    expect(replaceStatus("> 工作流状态：\n", "", FINAL_STATUS)).toBe(
-      "> 工作流状态：完成\n",
-    );
-  });
-
-  it("inserts after existing white space when the status is empty", () => {
-    expect(replaceStatus("> 工作流状态：   \n", "", FINAL_STATUS)).toBe(
-      "> 工作流状态：   完成\n",
-    );
-  });
-
-  it("works without a trailing newline", () => {
-    expect(replaceStatus("> 工作流状态：实现复核中", REVIEW_STATUS, FINAL_STATUS)).toBe(
-      "> 工作流状态：完成",
-    );
-  });
-
-  it("returns undefined when the current value differs", () => {
-    expect(replaceStatus("> 工作流状态：执行中\n", REVIEW_STATUS, FINAL_STATUS)).toBeUndefined();
-  });
-
-  it("returns undefined when the line is missing", () => {
-    expect(replaceStatus("# 方案\n", REVIEW_STATUS, FINAL_STATUS)).toBeUndefined();
+  it("stops when the value is empty", () => {
+    const decision = decideSediment("");
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") expect(decision.reason).toContain("为空");
   });
 });
 
 describe("decideClose", () => {
-  it("writes 完成 when the task is under implementation review", () => {
-    expect(decideClose(REVIEW_STATUS)).toEqual({ action: "write", status: FINAL_STATUS });
+  it("allows deleting only after sediment", () => {
+    expect(decideClose(CLOSE_STATUS)).toEqual({ action: "continue" });
   });
 
-  it("continues when the task is already closed", () => {
-    expect(decideClose(FINAL_STATUS)).toEqual({ action: "continue" });
-  });
-
-  it.each(["方案讨论", "方案复核中", "执行中"])("stops on %s", (status) => {
-    const decision = decideClose(status);
+  it("points to /plan-sediment before sediment", () => {
+    const decision = decideClose(SEDIMENT_STATUS);
     expect(decision.action).toBe("stop");
-    if (decision.action === "stop") expect(decision.reason).toContain(status);
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain("/plan-sediment");
+      expect(decision.reason).toContain(CLOSE_STATUS);
+    }
   });
+
+  it.each(["方案讨论", "方案复核中", "执行中", "实现复核中", "完成"])(
+    "stops on %s",
+    (status) => {
+      const decision = decideClose(status);
+      expect(decision.action).toBe("stop");
+      if (decision.action === "stop") {
+        expect(decision.reason).toContain(status);
+        expect(decision.reason).toContain(CLOSE_STATUS);
+      }
+    },
+  );
 
   it("stops when the line is missing", () => {
     const decision = decideClose(undefined);

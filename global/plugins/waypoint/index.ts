@@ -3,24 +3,30 @@ import { lstat, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promis
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  FINAL_STATUS,
-  REVIEW_STATUS,
+  deleteTaskFiles,
+  finishClosedTask,
+  recoverPartialClose,
+} from "./close.ts";
+import {
+  SEDIMENT_STATUS,
   decideClose,
+  decideSediment,
   locateStatus,
-  replaceStatus,
 } from "./status.ts";
 
 /**
- * waypoint：工作流起点与收尾。
+ * waypoint：工作流起点、沉淀与收尾。
  *
  * `/plan-start [task]` 只在当前会话执行：
  * 1. 从调用会话解析项目根，确保 `docs/plan/<task>.md` 与 `docs/memory/<task>.md` 存在；
  * 2. 按 sessionID 写入激活标记；
  * 3. 以 synthetic 消息交接，要求当前会话实际读取两份文件并报告 `> 工作流状态`。
  *
- * `/plan-close [task]` 复用同一条任务定位规则：
- * 1. 校验路径与状态门禁，`实现复核中` 写 `完成`，`完成` 直接续跑；
- * 2. 把 `plan-close.md` 的关闭清单交给模型，按提交、删除、再提交执行。
+ * `/plan-sediment [task]` 复用同一条任务定位规则：只认 `实现复核通过`，
+ * 把 `plan-sediment.md` 的沉淀清单交给模型；沉淀由人提交，命令不写任何文件。
+ *
+ * `/plan-close [task]` 只认 `知识已沉淀`，不交给模型：由代码校验两节、工作区与入库
+ * 状态后删除任务文件并提交，成功用 synthetic 报告，失败直接抛错。
  *
  * `context` hook 只对激活会话把 plan 约定 push 进本次请求的 system；
  * 标记对应的两份文件都不存在时清理标记并跳过注入。
@@ -29,6 +35,7 @@ import {
 
 const PLUGIN_ID = "waypoint";
 const START_COMMAND = "plan-start";
+const SEDIMENT_COMMAND = "plan-sediment";
 const CLOSE_COMMAND = "plan-close";
 const INITIAL_STATUS = "方案讨论";
 const TASK_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
@@ -657,16 +664,16 @@ function targetFromMarker(
   return { task, planAbsolute, memoryAbsolute };
 }
 
-type CloseTarget =
+type TaskTarget =
   | { ok: true; target: Target }
   | { ok: false; message: string };
 
-async function resolveCloseTarget(
+async function resolveTaskTarget(
   ctx: Plugin.Context,
   sessionID: string,
   projectRoot: string,
   raw: string,
-): Promise<CloseTarget> {
+): Promise<TaskTarget> {
   if (raw.length > 0) {
     const parsed = parseTarget(projectRoot, raw);
     if (!parsed.ok) {
@@ -698,7 +705,7 @@ async function resolveCloseTarget(
     return {
       ok: false,
       message: [
-        "未指定任务，当前会话没有可用的激活任务。请传入任务名或 plan 路径，例如 `/plan-close my-task`。",
+        "未指定任务，当前会话没有可用的激活任务。请传入任务名或 plan 路径，例如 `/plan-sediment my-task` 或 `/plan-close my-task`。",
         "",
         candidates,
       ].join("\n"),
@@ -706,6 +713,36 @@ async function resolveCloseTarget(
   }
 
   return { ok: true, target };
+}
+
+/** 解析并校验当前会话的任务；`/plan-sediment` 与 `/plan-close` 共用的前置步骤。 */
+async function resolveTaskContext(
+  ctx: Plugin.Context,
+  input: CommandInput,
+): Promise<{ projectRoot: string; target: Target }> {
+  const projectRoot = await resolveProjectRoot(ctx, input.sessionID);
+  const resolved = await resolveTaskTarget(
+    ctx,
+    input.sessionID,
+    projectRoot,
+    input.prompt.text.trim(),
+  );
+  if (!resolved.ok) throw new StopError(resolved.message);
+
+  const { target } = resolved;
+  assertTargetLayout(projectRoot, target);
+  return { projectRoot, target };
+}
+
+/** 读取 plan 内容；不存在或读不到就停。 */
+async function readPlanOrStop(absolute: string): Promise<string> {
+  const content = await readExisting(absolute, "plan");
+  if (content === undefined) {
+    throw new StopError(
+      `找不到 plan：\`${absolute}\`。已停止，未写入或删除任何文件。`,
+    );
+  }
+  return content;
 }
 
 // ---------------------------------------------------------------------------
@@ -776,166 +813,172 @@ async function startTask(
 }
 
 // ---------------------------------------------------------------------------
-// /plan-close：状态门禁、写完成、交接关闭清单。
+// /plan-sediment：沉淀门禁、交接沉淀清单。命令不写文件、不提交。
 // ---------------------------------------------------------------------------
 
-/** 写 `完成`：先重读比对，内容变了就停。成功返回给用户看的状态说明。 */
-async function writeFinalStatus(
-  planAbsolute: string,
-  originalPlan: string,
-): Promise<string> {
-  const current = await readExisting(planAbsolute, "plan");
-  if (current === undefined) {
-    throw new StopError(
-      `重读时 plan 已不存在：\`${planAbsolute}\`。已停止，未写入任何文件。`,
-    );
-  }
-  if (current !== originalPlan) {
-    throw new StopError(
-      `重读时 plan 内容已变化：\`${planAbsolute}\`。已停止，未写入任何文件；请确认状态后重跑。`,
-    );
-  }
-
-  const updated = replaceStatus(current, REVIEW_STATUS, FINAL_STATUS);
-  if (updated === undefined) {
-    throw new StopError(
-      `重读后状态已不是 \`${REVIEW_STATUS}\`。已停止，未写入任何文件；请确认状态后重跑。`,
-    );
-  }
-
-  try {
-    await writeFile(planAbsolute, updated, "utf8");
-  } catch (error) {
-    throw new StopError(
-      `写入 plan 失败：\`${planAbsolute}\`（${describeFsError(
-        error,
-        "写入文件",
-      )}）。已停止；关闭清单未开始。`,
-    );
-  }
-
-  return `已将 \`> 工作流状态\` 改写为 \`${FINAL_STATUS}\`。`;
-}
-
-async function closeTask(
+async function sedimentTask(
   ctx: Plugin.Context,
   input: CommandInput,
 ): Promise<void> {
-  const { sessionID } = input;
-  const projectRoot = await resolveProjectRoot(ctx, sessionID);
+  const { projectRoot, target } = await resolveTaskContext(ctx, input);
 
-  const resolved = await resolveCloseTarget(
-    ctx,
-    sessionID,
-    projectRoot,
-    input.prompt.text.trim(),
-  );
-  if (!resolved.ok) {
-    throw new StopError(resolved.message);
-  }
+  const originalPlan = await readPlanOrStop(target.planAbsolute);
 
-  const { target } = resolved;
-  assertTargetLayout(projectRoot, target);
-
-  const planKind = await entryKind(target.planAbsolute, "plan");
-  const memoryKind = await entryKind(target.memoryAbsolute, "memory");
-
-  if (planKind === "missing" && memoryKind === "missing") {
-    await ctx.storage.remove(storageKey(sessionID));
-    throw new StopError(
-      [
-        `任务 \`${target.task}\` 已关闭：`,
-        `- plan：\`${target.planAbsolute}\`（不存在）`,
-        `- memory：\`${target.memoryAbsolute}\`（不存在）`,
-        "",
-        "已清理激活标记，不再写入或删除任何文件。",
-      ].join("\n"),
-    );
-  }
-
-  if (planKind === "missing") {
-    throw new StopError(
-      `找不到 plan：\`${target.planAbsolute}\`，但 memory 仍存在。已停止，未写入或删除任何文件。`,
-    );
-  }
-
-  const originalPlan = await readExisting(target.planAbsolute, "plan");
-  if (originalPlan === undefined) {
-    throw new StopError(
-      `读取时 plan 已不存在：\`${target.planAbsolute}\`。已停止，未写入任何文件。`,
-    );
-  }
-
-  const decision = decideClose(locateStatus(originalPlan)?.status);
+  const decision = decideSediment(locateStatus(originalPlan)?.status);
   if (decision.action === "stop") {
     throw new StopError(decision.reason);
   }
 
-  // 先读关闭清单，读不到就不写状态，避免留下「已完成但流程没开始」的中间态。
-  const closeTemplate = await readPluginFile(
-    path.join(pluginDirectory(), "plan-close.md"),
-    "plan-close.md",
+  const sedimentTemplate = await readPluginFile(
+    path.join(pluginDirectory(), "plan-sediment.md"),
+    "plan-sediment.md",
     "提示词",
   );
 
-  const statusNote =
-    decision.action === "write"
-      ? await writeFinalStatus(target.planAbsolute, originalPlan)
-      : `\`> 工作流状态\` 已是 \`${FINAL_STATUS}\`，直接续跑关闭流程。`;
-
-  const notes = [statusNote];
-  if (memoryKind === "missing") {
-    notes.push(`memory 不存在：\`${target.memoryAbsolute}\`，继续关闭流程。`);
-  }
-
-  // 状态附注并入关闭清单，避免成功路径再唤醒一次模型。
   await ctx.session.synthetic({
-    sessionID,
-    text: [
-      ...notes,
-      "",
-      fillPrompt(closeTemplate, {
-        task: target.task,
-        plan: target.planAbsolute,
-        memory: target.memoryAbsolute,
-        root: projectRoot,
-      }),
-    ].join("\n"),
-    description: summarizePrompt(closeTemplate),
+    sessionID: input.sessionID,
+    text: fillPrompt(sedimentTemplate, {
+      task: target.task,
+      plan: target.planAbsolute,
+      memory: target.memoryAbsolute,
+      root: projectRoot,
+      status: SEDIMENT_STATUS,
+    }),
+    description: summarizePrompt(sedimentTemplate),
     resume: true,
     delivery: input.delivery,
   });
 }
 
 // ---------------------------------------------------------------------------
+// /plan-close：纯删除。状态门禁之后全部由代码判定并执行。
+// ---------------------------------------------------------------------------
+
+/** 成功报告：命令没有返回值通道，只能让模型只转述一次结论。 */
+async function reportCloseSuccess(
+  ctx: Plugin.Context,
+  input: CommandInput,
+  message: string,
+): Promise<void> {
+  await ctx.session.synthetic({
+    sessionID: input.sessionID,
+    text: [
+      message,
+      "",
+      "以上是 `/plan-close` 的执行结果。只向用户转述这些事实，不要再读取、修改、提交或删除任何文件。",
+    ].join("\n"),
+    description: summarizePrompt(message),
+    resume: true,
+    delivery: input.delivery,
+  });
+}
+
+/** 删除已经成功后的收尾：标记清理或报告失败，都不能把结果报成「关闭失败」。 */
+async function finishCloseReport(
+  ctx: Plugin.Context,
+  input: CommandInput,
+  message: string,
+): Promise<void> {
+  let cleaned = true;
+  try {
+    await ctx.storage.remove(storageKey(input.sessionID));
+  } catch (error) {
+    cleaned = false;
+    console.error(
+      `[${PLUGIN_ID}] 关闭成功后清理激活标记失败（session ${input.sessionID}）:`,
+      error,
+    );
+  }
+
+  const text = [
+    message,
+    "",
+    cleaned
+      ? "已清理激活标记，不再写入或删除任何文件。"
+      : "激活标记未清理；它会在下次请求或会话删除时再被清理。",
+  ].join("\n");
+
+  try {
+    await reportCloseSuccess(ctx, input, text);
+  } catch (error) {
+    console.error(
+      `[${PLUGIN_ID}] 关闭已完成，但发送报告失败。结果：\n${text}`,
+      error,
+    );
+  }
+}
+
+export async function closeTask(
+  ctx: Plugin.Context,
+  input: CommandInput,
+): Promise<void> {
+  const { projectRoot, target } = await resolveTaskContext(ctx, input);
+
+  const planKind = await entryKind(target.planAbsolute, "plan");
+  const memoryKind = await entryKind(target.memoryAbsolute, "memory");
+
+  // 半成品与重复关闭必须先于状态门禁判断，否则会误报成「未入库」。
+  if (planKind === "missing" && memoryKind === "missing") {
+    const result = await finishClosedTask(
+      projectRoot,
+      target.planAbsolute,
+      target.memoryAbsolute,
+    );
+    if (!result.ok) throw new StopError(result.message);
+
+    await finishCloseReport(ctx, input, result.message);
+    return;
+  }
+
+  if (planKind === "missing") {
+    const result = await recoverPartialClose(
+      projectRoot,
+      target.planAbsolute,
+      target.memoryAbsolute,
+    );
+    if (!result.ok) throw new StopError(result.message);
+
+    await finishCloseReport(ctx, input, result.message);
+    return;
+  }
+
+  const originalPlan = await readPlanOrStop(target.planAbsolute);
+
+  const decision = decideClose(locateStatus(originalPlan)?.status);
+  if (decision.action === "stop") {
+    throw new StopError(decision.reason);
+  }
+
+  const result = await deleteTaskFiles(
+    projectRoot,
+    target.planAbsolute,
+    memoryKind === "file" ? target.memoryAbsolute : undefined,
+    originalPlan,
+  );
+  if (!result.ok) throw new StopError(result.message);
+
+  await finishCloseReport(ctx, input, result.message);
+}
+
+// ---------------------------------------------------------------------------
 // 命令与 hook 注册。
 // ---------------------------------------------------------------------------
 
-function startCommand(ctx: Plugin.Context): WaypointCommand {
+/** 三个命令共用同一层：捕获任务异常并交给 `handleCommandFailure` 收口。 */
+function makeCommand(
+  ctx: Plugin.Context,
+  name: string,
+  description: string,
+  run: (ctx: Plugin.Context, input: CommandInput) => Promise<void>,
+): WaypointCommand {
   return {
-    name: START_COMMAND,
-    description:
-      "加载 plan 约定，准备任务的 plan 与 memory，并交给当前会话读取与报告状态",
+    name,
+    description,
     async execute(input) {
       try {
-        await startTask(ctx, input);
+        await run(ctx, input);
       } catch (error) {
-        handleCommandFailure(START_COMMAND, error);
-      }
-    },
-  };
-}
-
-function closeCommand(ctx: Plugin.Context): WaypointCommand {
-  return {
-    name: CLOSE_COMMAND,
-    description:
-      "校验任务状态，把 plan 的 `> 工作流状态` 写为完成，并把关闭清单交给当前会话",
-    async execute(input) {
-      try {
-        await closeTask(ctx, input);
-      } catch (error) {
-        handleCommandFailure(CLOSE_COMMAND, error);
+        handleCommandFailure(name, error);
       }
     },
   };
@@ -1049,8 +1092,30 @@ export default Plugin.define({
   id: PLUGIN_ID,
   async setup(ctx) {
     await ctx.command.transform((editor) => {
-      editor.add(startCommand(ctx));
-      editor.add(closeCommand(ctx));
+      editor.add(
+        makeCommand(
+          ctx,
+          START_COMMAND,
+          "加载 plan 约定，准备任务的 plan 与 memory，并交给当前会话读取与报告状态",
+          startTask,
+        ),
+      );
+      editor.add(
+        makeCommand(
+          ctx,
+          SEDIMENT_COMMAND,
+          "校验任务已实现复核通过，把沉淀清单交给当前会话；沉淀由人提交",
+          sedimentTask,
+        ),
+      );
+      editor.add(
+        makeCommand(
+          ctx,
+          CLOSE_COMMAND,
+          "校验任务已沉淀，由代码删除 plan 与 memory 并提交，不交给模型",
+          closeTask,
+        ),
+      );
     });
 
     await registerContextHook(ctx);

@@ -1,12 +1,14 @@
 /**
- * Plan 的 `> 工作流状态` 行：定位、只替换状态值、判定能否关闭。
+ * Plan 的 `> 工作流状态` 行：定位状态值，并判定沉淀 / 关闭两个门禁。
  *
- * 只做纯文本变换，不读写文件；所有偏移量都基于传入的完整内容，
+ * 只做纯文本读取，不读写文件；所有偏移量都基于传入的完整内容，
  * 因此 BOM、行尾（`\r\n` / `\n`）、冒号样式与空白都能原样保留。
  */
 
-export const REVIEW_STATUS = "实现复核中";
-export const FINAL_STATUS = "完成";
+/** 沉淀门禁：由人写；`/plan-sediment` 只认它。 */
+export const SEDIMENT_STATUS = "实现复核通过";
+/** 删除门禁：沉淀收尾由提示词写入；`/plan-close` 只认它。 */
+export const CLOSE_STATUS = "知识已沉淀";
 
 /** `> 工作流状态` 行允许在行首带 BOM；只匹配第一个。 */
 const STATUS_LINE_PATTERN = /^(\uFEFF)?>\s*工作流状态\s*([：:])\s*/;
@@ -20,8 +22,8 @@ export type StatusLocation = {
   end: number;
 };
 
-export type CloseDecision =
-  | { action: "write"; status: typeof FINAL_STATUS }
+/** 门禁判定：通过就放行，停下时给出下一步该做什么。 */
+export type StatusDecision =
   | { action: "continue" }
   | { action: "stop"; reason: string };
 
@@ -49,46 +51,54 @@ export function locateStatus(content: string): StatusLocation | undefined {
   return undefined;
 }
 
-/**
- * 当前状态等于 `expected` 时，只把状态值换成 `next`；否则返回 undefined。
- * 行前缀、冒号、空白与行尾都不动；空值且冒号后有空白时，插入位置在空白之后。
- */
-export function replaceStatus(
-  content: string,
-  expected: string,
-  next: string,
-): string | undefined {
-  const location = locateStatus(content);
-  if (location === undefined || location.status !== expected) return undefined;
-
-  return (
-    content.slice(0, location.start) + next + content.slice(location.end)
-  );
+function missingLine(reason: string): StatusDecision {
+  return {
+    action: "stop",
+    reason: `Plan ${reason}。已停止，未写入或删除任何文件；请先补上 \`> 工作流状态\` 行再运行。`,
+  };
 }
 
-/** 判定关闭门禁：`实现复核中` 需要改写，`完成` 直接续跑，其余停止。 */
-export function decideClose(status: string | undefined): CloseDecision {
-  if (status === undefined) {
+/**
+ * 沉淀门禁：`实现复核通过` 放行；`知识已沉淀` 说明已经沉淀过，指向 `/plan-close`；
+ * 其余状态都停，提示由人先把状态推进到 `实现复核通过`。
+ */
+export function decideSediment(status: string | undefined): StatusDecision {
+  if (status === undefined) return missingLine("缺少 `> 工作流状态` 行");
+  if (status.length === 0) return missingLine("的 `> 工作流状态` 为空");
+
+  if (status === SEDIMENT_STATUS) return { action: "continue" };
+
+  if (status === CLOSE_STATUS) {
     return {
       action: "stop",
-      reason:
-        "Plan 缺少 `> 工作流状态` 行。已停止，未写入任何文件；请先补上该行再运行。",
+      reason: `当前状态是 \`${CLOSE_STATUS}\`，沉淀已完成。请直接运行 \`/plan-close\` 删除任务文件。已停止，未写入任何文件。`,
     };
   }
-
-  if (status.length === 0) {
-    return {
-      action: "stop",
-      reason:
-        "Plan 的 `> 工作流状态` 为空。已停止，未写入任何文件；请先写入当前状态再运行。",
-    };
-  }
-
-  if (status === REVIEW_STATUS) return { action: "write", status: FINAL_STATUS };
-  if (status === FINAL_STATUS) return { action: "continue" };
 
   return {
     action: "stop",
-    reason: `当前状态是 \`${status}\`，只有 \`${REVIEW_STATUS}\` 或 \`${FINAL_STATUS}\` 可以关闭。已停止，未写入任何文件。`,
+    reason: `当前状态是 \`${status}\`，只有 \`${SEDIMENT_STATUS}\` 可以开始沉淀。请先由人把状态推进到 \`${SEDIMENT_STATUS}\`，再运行 \`/plan-sediment\`。已停止，未写入任何文件。`,
+  };
+}
+
+/**
+ * 删除门禁：`知识已沉淀` 放行；`实现复核通过` 停在沉淀前；其余状态都停。
+ */
+export function decideClose(status: string | undefined): StatusDecision {
+  if (status === undefined) return missingLine("缺少 `> 工作流状态` 行");
+  if (status.length === 0) return missingLine("的 `> 工作流状态` 为空");
+
+  if (status === CLOSE_STATUS) return { action: "continue" };
+
+  if (status === SEDIMENT_STATUS) {
+    return {
+      action: "stop",
+      reason: `当前状态是 \`${SEDIMENT_STATUS}\`，尚未沉淀。请先运行 \`/plan-sediment\`；它会处置待办、把两节改成 \`- 无\`、并把状态写成 \`${CLOSE_STATUS}\`，提交后再运行 \`/plan-close\`。已停止，未写入或删除任何文件。`,
+    };
+  }
+
+  return {
+    action: "stop",
+    reason: `当前状态是 \`${status}\`，只有 \`${CLOSE_STATUS}\` 可以关闭。请先完成实现复核与沉淀，把状态写成 \`${CLOSE_STATUS}\` 再运行 \`/plan-close\`。已停止，未写入或删除任何文件。`,
   };
 }
