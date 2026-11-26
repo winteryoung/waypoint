@@ -16,6 +16,10 @@
 
 做本项目时，同一规则只在一处定义，其余位置只引用、不复述，避免两处漂移。
 
+## plan 模板与约定
+
+改 `global/plugins/waypoint/templates/plan.md` 的 `##` / `###` 结构时，同步 `global/plugins/waypoint/plan-conventions.md` 的「各节职责」；两边由 `conventions.test.ts` 校验。
+
 ## 手动安装原则
 
 在修改本项目的过程中不要自动往 opencode 全局配置中写东西。需要用户同意才执行安装脚本。
