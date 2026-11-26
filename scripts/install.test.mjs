@@ -39,8 +39,29 @@ function dest() {
   return path.join(target, "plugins", "waypoint");
 }
 
+/**
+ * 递归列出文件，返回 POSIX 相对路径。
+ * @param {string} dir
+ * @param {string} [base]
+ * @returns {string[]}
+ */
+function listFiles(dir, base = dir) {
+  const files = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...listFiles(full, base));
+    } else if (entry.isFile()) {
+      files.push(path.relative(base, full).split(path.sep).join("/"));
+    } else {
+      throw new Error(`unsupported entry: ${full}`);
+    }
+  }
+  return files.sort();
+}
+
 function sourceFiles() {
-  return fs.readdirSync(SOURCE).sort();
+  return listFiles(SOURCE);
 }
 
 function expectDestMatchesSource() {
@@ -56,7 +77,19 @@ describe("install.mjs", () => {
     expect(result.status, result.stderr).toBe(0);
     expect(fs.existsSync(path.join(dest(), "index.ts"))).toBe(true);
     expectDestMatchesSource();
-    expect(fs.readdirSync(dest()).sort()).toEqual(sourceFiles());
+    expect(listFiles(dest())).toEqual(sourceFiles());
+  });
+
+  it("keeps prompts at the plugin root and templates under templates/", () => {
+    const result = install();
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(fs.existsSync(path.join(dest(), "plan-start.md"))).toBe(true);
+    expect(fs.existsSync(path.join(dest(), "plan-close.md"))).toBe(true);
+    expect(fs.existsSync(path.join(dest(), "plan.md"))).toBe(false);
+    expect(fs.existsSync(path.join(dest(), "memory.md"))).toBe(false);
+    expect(fs.existsSync(path.join(dest(), "templates", "plan.md"))).toBe(true);
+    expect(fs.existsSync(path.join(dest(), "templates", "memory.md"))).toBe(true);
   });
 
   it("is idempotent: second run writes nothing and keeps mtimes", () => {

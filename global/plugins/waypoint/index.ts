@@ -1,25 +1,37 @@
 import { Plugin } from "@opencode/plugin";
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  FINAL_STATUS,
+  REVIEW_STATUS,
+  decideClose,
+  locateStatus,
+  replaceStatus,
+} from "./status.ts";
 
 /**
- * waypoint：工作流起点。
+ * waypoint：工作流起点与收尾。
  *
  * `/plan-start [task]` 只在当前会话执行：
  * 1. 从调用会话解析项目根，确保 `docs/plan/<task>.md` 与 `docs/memory/<task>.md` 存在；
  * 2. 按 sessionID 写入激活标记；
- * 3. 返回交接 prompt，要求当前会话实际读取两份文件并报告 `> 工作流状态`。
+ * 3. 以 synthetic 消息交接，要求当前会话实际读取两份文件并报告 `> 工作流状态`。
  *
- * `context` hook 只对激活会话把工作流总则 push 进本次请求的 system。
- * 总则与 plan / memory 模板随插件安装，运行时从同目录读取。
+ * `/plan-close [task]` 复用同一条任务定位规则：
+ * 1. 校验路径与状态门禁，`实现复核中` 写 `完成`，`完成` 直接续跑；
+ * 2. 把 `plan-close.md` 的关闭清单交给模型，按提交、删除、再提交执行。
+ *
+ * `context` hook 只对激活会话把工作流总则 push 进本次请求的 system；
+ * 标记对应的两份文件都不存在时清理标记并跳过注入。
+ * 总则、命令提示词与 plan / memory 模板随插件安装，运行时从本文件同目录读取。
  */
 
 const PLUGIN_ID = "waypoint";
-const COMMAND_NAME = "plan-start";
+const START_COMMAND = "plan-start";
+const CLOSE_COMMAND = "plan-close";
 const INITIAL_STATUS = "方案讨论";
 const TASK_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
-const STATUS_LINE_PATTERN = /^>\s*工作流状态\s*[：:]\s*(.*)$/;
 const STORAGE_PREFIX = "active/";
 const PLAN_PREFIX = "docs/plan/";
 const NO_FILES_CREATED = "已停止，未创建任何任务文件。";
@@ -65,15 +77,6 @@ function describeFsError(error: unknown, action: string): string {
   return `${action}：${errorMessage(error)}`;
 }
 
-/** 从 plan 正文取 `> 工作流状态` 的值；缺失时返回 undefined，空值返回空串。 */
-function readStatus(content: string): string | undefined {
-  for (const line of content.split(/\r?\n/)) {
-    const match = STATUS_LINE_PATTERN.exec(line);
-    if (match) return match[1].trim();
-  }
-  return undefined;
-}
-
 /** 只用三处替换生成实际文件；模板其余字节保持原样。 */
 function fillSkeleton(
   skeleton: string,
@@ -86,6 +89,28 @@ function fillSkeleton(
     output = output.split("<当前节点名>").join(values.status);
   }
   return output;
+}
+
+/** 提示词占位符只做精确文本替换：单遍扫描，未知占位符原样保留。 */
+function fillPrompt(
+  template: string,
+  values: Record<string, string>,
+): string {
+  return template.replace(/<([A-Za-z]+)>/g, (match, key: string) =>
+    Object.hasOwn(values, key) ? values[key] : match,
+  );
+}
+
+/** 界面摘要取第一个非空行，去掉标题井号与 BOM 并截到 80 字符。 */
+function summarizePrompt(template: string): string {
+  const line = template
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/)
+    .find((item) => item.trim().length > 0);
+  if (line === undefined) return "工作流命令";
+  const summary = line.replace(/^#+\s*/, "").trim();
+  if (summary.length === 0) return "工作流命令";
+  return summary.length > 80 ? summary.slice(0, 80) : summary;
 }
 
 type Target = {
@@ -106,6 +131,26 @@ function equalsPath(value: string, expected: string): boolean {
   return CASE_INSENSITIVE_PATHS
     ? value.toLowerCase() === expected.toLowerCase()
     : value === expected;
+}
+
+function isAbsolutePath(value: string): boolean {
+  const normalized = value.replaceAll("\\", "/");
+  return (
+    path.isAbsolute(normalized) ||
+    /^[A-Za-z]:\//.test(normalized) ||
+    normalized.startsWith("//")
+  );
+}
+
+/** 判断 child 是否严格位于 parent 之内（不含 parent 自身）。 */
+function isInside(child: string, parent: string): boolean {
+  const relative = path.relative(parent, child);
+  return (
+    relative.length > 0 &&
+    relative !== ".." &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  );
 }
 
 /** 识别并规范化 `docs/plan/` 前缀；大小写不敏感平台保留后续路径的原始大小写。 */
@@ -133,10 +178,7 @@ function parseTarget(projectRoot: string, raw: string): Parsed {
   let planRelative: string;
   let pathShaped = true;
 
-  const looksAbsolute =
-    path.isAbsolute(value) ||
-    /^[A-Za-z]:\//.test(value) ||
-    value.startsWith("//");
+  const looksAbsolute = isAbsolutePath(value);
   const normalizedPlanPrefix = normalizePlanPrefix(value);
 
   if (looksAbsolute) {
@@ -219,7 +261,7 @@ function parseTarget(projectRoot: string, raw: string): Parsed {
 }
 
 // ---------------------------------------------------------------------------
-// 插件目录：总则与模板随插件安装，运行时从本文件同目录读取。
+// 插件目录：总则、命令提示词与模板随插件安装，运行时从本文件同目录读取。
 // 创建任务文件时只替换 <任务名>、<task>、<当前节点名>；其余字节保持原样。
 // ---------------------------------------------------------------------------
 
@@ -236,16 +278,18 @@ function pluginDirectory(suffix = ""): string {
 async function readPluginFile(
   file: string,
   label: string,
-  kind: "模板" | "总则",
+  kind: "模板" | "总则" | "提示词",
   suffix = "",
 ): Promise<string> {
   try {
     return await readFile(file, "utf8");
   } catch (error) {
+    const action =
+      kind === "模板" ? "读取模板" : kind === "总则" ? "读取总则" : "读取提示词";
     throw new StopError(
       `读取插件${kind} ${label} 失败：\`${file}\`（${describeFsError(
         error,
-        kind === "模板" ? "读取模板" : "读取总则",
+        action,
       )}）。${suffix}`,
     );
   }
@@ -260,403 +304,778 @@ async function readRules(suffix = ""): Promise<string> {
   );
 }
 
-export default Plugin.define({
-  id: PLUGIN_ID,
-  async setup(ctx) {
-    function storageKey(sessionID: string): string {
-      return `${STORAGE_PREFIX}${sessionID}`;
-    }
+// ---------------------------------------------------------------------------
+// 会话与命令的公共能力。
+// ---------------------------------------------------------------------------
 
-    async function report(sessionID: string, text: string): Promise<void> {
-      try {
-        await ctx.session.synthetic({
-          sessionID,
-          text: `[/${COMMAND_NAME}] ${text}`,
-          resume: false,
-        });
-      } catch (error) {
-        console.error(
-          `[${PLUGIN_ID}] 无法向会话报告结果（session ${sessionID}）：\n${text}`,
-          error,
-        );
-      }
-    }
+type SyntheticInput = Parameters<Plugin.Context["session"]["synthetic"]>[0];
 
-    async function resolveProjectRoot(sessionID: string): Promise<string> {
-      let session: { location?: { directory?: unknown } } | undefined;
-      try {
-        session = await ctx.session.get({ sessionID });
-      } catch (error) {
-        throw new StopError(
-          `无法读取当前会话（session.get 失败）：${errorMessage(error)}`,
-        );
-      }
+type CommandInput = {
+  readonly sessionID: string;
+  readonly prompt: { readonly text: string };
+  readonly delivery: SyntheticInput["delivery"];
+};
 
-      const directory = session?.location?.directory;
-      if (typeof directory !== "string" || directory.trim().length === 0) {
-        throw new StopError(
-          "无法从当前会话解析所属项目根（session.location.directory 缺失）。已停止，未写入任何文件。",
-        );
-      }
+type WaypointCommand = {
+  readonly name: string;
+  readonly description: string;
+  readonly execute: (input: CommandInput) => Promise<void>;
+};
 
-      const normalizedDirectory = directory.replaceAll("\\", "/");
-      const isAbsoluteDirectory =
-        path.isAbsolute(normalizedDirectory) ||
-        /^[A-Za-z]:\//.test(normalizedDirectory);
-      if (!isAbsoluteDirectory) {
-        throw new StopError(
-          `当前会话的项目根不是绝对路径：\`${directory}\`。已停止，未写入任何文件；不使用服务 cwd 兜底。`,
-        );
-      }
+function storageKey(sessionID: string): string {
+  return `${STORAGE_PREFIX}${sessionID}`;
+}
 
-      const projectRoot = path.resolve(normalizedDirectory);
-      try {
-        const info = await stat(projectRoot);
-        if (!info.isDirectory()) {
-          throw new StopError(
-            `解析出的项目根不是目录：\`${projectRoot}\`。已停止，未写入任何文件。`,
-          );
-        }
-      } catch (error) {
-        if (error instanceof StopError) throw error;
-        throw new StopError(
-          `无法访问解析出的项目根：\`${projectRoot}\`（${describeFsError(
-            error,
-            "读取项目根",
-          )}）。已停止，未写入任何文件。`,
-        );
-      }
+async function report(
+  ctx: Plugin.Context,
+  sessionID: string,
+  command: string,
+  text: string,
+): Promise<void> {
+  try {
+    await ctx.session.synthetic({
+      sessionID,
+      text: `[/${command}] ${text}`,
+      resume: false,
+    });
+  } catch (error) {
+    console.error(
+      `[${PLUGIN_ID}] 无法向会话报告结果（session ${sessionID}）：\n${text}`,
+      error,
+    );
+  }
+}
 
-      return projectRoot;
-    }
+/** 统一收口命令失败：StopError 直接报告，其它错误记录后报告内部错误。 */
+async function handleCommandFailure(
+  ctx: Plugin.Context,
+  sessionID: string,
+  command: string,
+  error: unknown,
+): Promise<void> {
+  if (error instanceof StopError) {
+    await report(ctx, sessionID, command, error.message);
+    return;
+  }
+  console.error(`[${PLUGIN_ID}] /${command} 失败:`, error);
+  await report(
+    ctx,
+    sessionID,
+    command,
+    `内部错误：${errorMessage(error)}。已停止。`,
+  );
+}
 
-    async function describeCandidates(planDirectory: string): Promise<string> {
-      let entries;
-      try {
-        entries = await readdir(planDirectory, { withFileTypes: true });
-      } catch (error) {
-        if (isErrno(error, "ENOENT")) {
-          return "`docs/plan/` 不存在。";
-        }
-        if (isErrno(error, "ENOTDIR")) {
-          return "`docs/plan` 不是目录。";
-        }
-        return `无法读取 \`docs/plan/\`：${describeFsError(error, "读取目录")}`;
-      }
+async function resolveProjectRoot(
+  ctx: Plugin.Context,
+  sessionID: string,
+): Promise<string> {
+  let session: { location?: { directory?: unknown } } | undefined;
+  try {
+    session = await ctx.session.get({ sessionID });
+  } catch (error) {
+    throw new StopError(
+      `无法读取当前会话（session.get 失败）：${errorMessage(error)}`,
+    );
+  }
 
-      const files = entries
-        .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
-        .map((entry) => entry.name)
-        .sort((left, right) => left.localeCompare(right));
+  const directory = session?.location?.directory;
+  if (typeof directory !== "string" || directory.trim().length === 0) {
+    throw new StopError(
+      "无法从当前会话解析所属项目根（session.location.directory 缺失）。已停止，未写入任何文件。",
+    );
+  }
 
-      if (files.length === 0) {
-        return "`docs/plan/` 下没有 `.md` 候选。";
-      }
+  if (!isAbsolutePath(directory)) {
+    throw new StopError(
+      `当前会话的项目根不是绝对路径：\`${directory}\`。已停止，未写入任何文件；不使用服务 cwd 兜底。`,
+    );
+  }
 
-      return [
-        "`docs/plan/` 候选：",
-        ...files.map((file) => `- \`docs/plan/${file}\``),
-      ].join("\n");
-    }
-
-    async function describePlanCandidates(
-      projectRoot: string,
-    ): Promise<string> {
-      return describeCandidates(path.join(projectRoot, "docs", "plan"));
-    }
-
-    /** 读取已存在的文件；不存在返回 undefined。其它错误转换为可读的 StopError。 */
-    async function readExisting(
-      absolute: string,
-      label: string,
-    ): Promise<string | undefined> {
-      try {
-        return await readFile(absolute, "utf8");
-      } catch (error) {
-        if (isErrno(error, "ENOENT")) return undefined;
-        throw new StopError(
-          `读取 ${label} 失败：\`${absolute}\`（${describeFsError(
-            error,
-            "读取文件",
-          )}）。已停止，未覆盖任何文件。`,
-        );
-      }
-    }
-
-    /** 排他写；已存在时调用方已按只读处理，写入竞态（EEXIST）报错且不覆盖。 */
-    async function createExclusive(
-      absolute: string,
-      content: string,
-      label: string,
-    ): Promise<void> {
-      try {
-        await mkdir(path.dirname(absolute), { recursive: true });
-      } catch (error) {
-        throw new StopError(
-          `无法创建 ${label} 的目录：\`${path.dirname(absolute)}\`（${describeFsError(
-            error,
-            "创建目录",
-          )}）。已停止。`,
-        );
-      }
-
-      try {
-        await writeFile(absolute, content, { encoding: "utf8", flag: "wx" });
-      } catch (error) {
-        if (isErrno(error, "EEXIST")) {
-          throw new StopError(
-            `写入前 ${label} 已被并发创建：\`${absolute}\`。已停止，未覆盖。请重试或检查该文件。`,
-          );
-        }
-        throw new StopError(
-          `创建 ${label} 失败：\`${absolute}\`（${describeFsError(
-            error,
-            "写入文件",
-          )}）。已停止。`,
-        );
-      }
-    }
-
-    /** memory 失败时，如果 plan 是本次新建的，补充已创建状态，避免用户以为什么都没发生。 */
-    function annotateMemoryFailure(
-      error: unknown,
-      target: Target,
-      planCreated: boolean,
-    ): unknown {
-      if (!planCreated || !(error instanceof StopError)) return error;
-      return new StopError(
-        `已创建 plan：\`${target.planAbsolute}\`；处理 memory 失败：\`${target.memoryAbsolute}\`。\n${error.message}`,
+  const projectRoot = path.resolve(directory);
+  try {
+    const info = await stat(projectRoot);
+    if (!info.isDirectory()) {
+      throw new StopError(
+        `解析出的项目根不是目录：\`${projectRoot}\`。已停止，未写入任何文件。`,
       );
     }
+  } catch (error) {
+    if (error instanceof StopError) throw error;
+    throw new StopError(
+      `无法访问解析出的项目根：\`${projectRoot}\`（${describeFsError(
+        error,
+        "读取项目根",
+      )}）。已停止，未写入任何文件。`,
+    );
+  }
 
-    async function ensureDocuments(
-      target: Target,
-    ): Promise<{ planCreated: boolean; memoryCreated: boolean }> {
-      // 先读两份模板：任一缺失或不可读，都在创建任何任务文件之前停下。
-      const directory = pluginDirectory(NO_FILES_CREATED);
-      const planTemplate = await readPluginFile(
-        path.join(directory, "plan.md"),
-        "plan.md",
-        "模板",
-        NO_FILES_CREATED,
-      );
-      const memoryTemplate = await readPluginFile(
-        path.join(directory, "memory.md"),
-        "memory.md",
-        "模板",
-        NO_FILES_CREATED,
-      );
+  return projectRoot;
+}
 
-      const planContent = fillSkeleton(planTemplate, {
+async function describeCandidates(planDirectory: string): Promise<string> {
+  let entries;
+  try {
+    entries = await readdir(planDirectory, { withFileTypes: true });
+  } catch (error) {
+    if (isErrno(error, "ENOENT")) {
+      return "`docs/plan/` 不存在。";
+    }
+    if (isErrno(error, "ENOTDIR")) {
+      return "`docs/plan` 不是目录。";
+    }
+    return `无法读取 \`docs/plan/\`：${describeFsError(error, "读取目录")}`;
+  }
+
+  const files = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
+    .map((entry) => entry.name)
+    .sort((left, right) => left.localeCompare(right));
+
+  if (files.length === 0) {
+    return "`docs/plan/` 下没有 `.md` 候选。";
+  }
+
+  return [
+    "`docs/plan/` 候选：",
+    ...files.map((file) => `- \`docs/plan/${file}\``),
+  ].join("\n");
+}
+
+async function describePlanCandidates(projectRoot: string): Promise<string> {
+  return describeCandidates(path.join(projectRoot, "docs", "plan"));
+}
+
+/** 读取已存在的文件；不存在返回 undefined。其它错误转换为可读的 StopError。 */
+async function readExisting(
+  absolute: string,
+  label: string,
+): Promise<string | undefined> {
+  try {
+    return await readFile(absolute, "utf8");
+  } catch (error) {
+    if (isErrno(error, "ENOENT")) return undefined;
+    throw new StopError(
+      `读取 ${label} 失败：\`${absolute}\`（${describeFsError(
+        error,
+        "读取文件",
+      )}）。已停止，未覆盖任何文件。`,
+    );
+  }
+}
+
+/** 只接受普通文件或不存在；目录、符号链接等一律停止。 */
+async function entryKind(
+  absolute: string,
+  label: string,
+): Promise<"file" | "missing"> {
+  try {
+    const info = await lstat(absolute);
+    if (info.isFile()) return "file";
+    throw new StopError(`${label} 不是普通文件：\`${absolute}\`。已停止。`);
+  } catch (error) {
+    if (error instanceof StopError) throw error;
+    if (isErrno(error, "ENOENT")) return "missing";
+    throw new StopError(
+      `无法访问 ${label}：\`${absolute}\`（${describeFsError(
+        error,
+        "读取文件",
+      )}）。已停止。`,
+    );
+  }
+}
+
+async function pathMissing(absolute: string): Promise<boolean> {
+  try {
+    await lstat(absolute);
+    return false;
+  } catch (error) {
+    return isErrno(error, "ENOENT");
+  }
+}
+
+function assertTargetLayout(projectRoot: string, target: Target): void {
+  if (!isInside(target.planAbsolute, path.join(projectRoot, "docs", "plan"))) {
+    throw new StopError(
+      `Plan 路径不在本项目的 \`docs/plan/\` 下：\`${target.planAbsolute}\`。已停止。`,
+    );
+  }
+  if (
+    !isInside(target.memoryAbsolute, path.join(projectRoot, "docs", "memory"))
+  ) {
+    throw new StopError(
+      `Memory 路径不在本项目的 \`docs/memory/\` 下：\`${target.memoryAbsolute}\`。已停止。`,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 任务文件创建与激活标记。
+// ---------------------------------------------------------------------------
+
+/** 排他写；已存在时调用方已按只读处理，写入竞态（EEXIST）报错且不覆盖。 */
+async function createExclusive(
+  absolute: string,
+  content: string,
+  label: string,
+): Promise<void> {
+  try {
+    await mkdir(path.dirname(absolute), { recursive: true });
+  } catch (error) {
+    throw new StopError(
+      `无法创建 ${label} 的目录：\`${path.dirname(absolute)}\`（${describeFsError(
+        error,
+        "创建目录",
+      )}）。已停止。`,
+    );
+  }
+
+  try {
+    await writeFile(absolute, content, { encoding: "utf8", flag: "wx" });
+  } catch (error) {
+    if (isErrno(error, "EEXIST")) {
+      throw new StopError(
+        `写入前 ${label} 已被并发创建：\`${absolute}\`。已停止，未覆盖。请重试或检查该文件。`,
+      );
+    }
+    throw new StopError(
+      `创建 ${label} 失败：\`${absolute}\`（${describeFsError(
+        error,
+        "写入文件",
+      )}）。已停止。`,
+    );
+  }
+}
+
+/** memory 失败时，如果 plan 是本次新建的，补充已创建状态，避免用户以为什么都没发生。 */
+function annotateMemoryFailure(
+  error: unknown,
+  target: Target,
+  planCreated: boolean,
+): unknown {
+  if (!planCreated || !(error instanceof StopError)) return error;
+  return new StopError(
+    `已创建 plan：\`${target.planAbsolute}\`；处理 memory 失败：\`${target.memoryAbsolute}\`。\n${error.message}`,
+  );
+}
+
+async function ensureDocuments(target: Target): Promise<void> {
+  // 先读两份模板：任一缺失或不可读，都在创建任何任务文件之前停下。
+  const templateDirectory = path.join(
+    pluginDirectory(NO_FILES_CREATED),
+    "templates",
+  );
+  const planTemplate = await readPluginFile(
+    path.join(templateDirectory, "plan.md"),
+    "templates/plan.md",
+    "模板",
+    NO_FILES_CREATED,
+  );
+  const memoryTemplate = await readPluginFile(
+    path.join(templateDirectory, "memory.md"),
+    "templates/memory.md",
+    "模板",
+    NO_FILES_CREATED,
+  );
+
+  const planContent = fillSkeleton(planTemplate, {
+    task: target.task,
+    status: INITIAL_STATUS,
+  });
+
+  // 先判断 plan：已存在的 plan 只读，且状态行必须可读。
+  const existingPlan = await readExisting(target.planAbsolute, "plan");
+  let planCreated = false;
+
+  if (existingPlan === undefined) {
+    // 新建 plan 也必须能从模板生成可读状态行；不要求等于初始状态。
+    const createdStatus = locateStatus(planContent)?.status;
+    if (createdStatus === undefined || createdStatus.length === 0) {
+      throw new StopError(
+        "templates/plan.md 缺少可读的 `> 工作流状态` 行。已停止，未创建任何任务文件。",
+      );
+    }
+    await createExclusive(target.planAbsolute, planContent, "plan");
+    planCreated = true;
+  } else {
+    const status = locateStatus(existingPlan)?.status;
+    if (status === undefined) {
+      throw new StopError(
+        `Plan 缺少 \`> 工作流状态\` 行：\`${target.planAbsolute}\`。已停止；请先补上该行再运行。`,
+      );
+    }
+    if (status.length === 0) {
+      throw new StopError(
+        `Plan 的 \`> 工作流状态\` 为空：\`${target.planAbsolute}\`。已停止；请先写入当前状态再运行。`,
+      );
+    }
+  }
+
+  // 单独判断 memory；已存在只读。
+  let existingMemory: string | undefined;
+  try {
+    existingMemory = await readExisting(target.memoryAbsolute, "memory");
+  } catch (error) {
+    throw annotateMemoryFailure(error, target, planCreated);
+  }
+
+  if (existingMemory === undefined) {
+    try {
+      const memoryContent = fillSkeleton(memoryTemplate, {
         task: target.task,
-        status: INITIAL_STATUS,
       });
-
-      // 先判断 plan：已存在的 plan 只读，且状态行必须可读。
-      const existingPlan = await readExisting(target.planAbsolute, "plan");
-      let planCreated = false;
-
-      if (existingPlan === undefined) {
-        // 新建 plan 也必须能从模板生成可读状态行；不要求等于初始状态。
-        const createdStatus = readStatus(planContent);
-        if (createdStatus === undefined || createdStatus.length === 0) {
-          throw new StopError(
-            "plan.md 模板缺少可读的 `> 工作流状态` 行。已停止，未创建任何任务文件。",
-          );
-        }
-        await createExclusive(target.planAbsolute, planContent, "plan");
-        planCreated = true;
-      } else {
-        const status = readStatus(existingPlan);
-        if (status === undefined) {
-          throw new StopError(
-            `Plan 缺少 \`> 工作流状态\` 行：\`${target.planAbsolute}\`。已停止；请先补上该行再运行。`,
-          );
-        }
-        if (status.length === 0) {
-          throw new StopError(
-            `Plan 的 \`> 工作流状态\` 为空：\`${target.planAbsolute}\`。已停止；请先写入当前状态再运行。`,
-          );
-        }
-      }
-
-      // 单独判断 memory；已存在只读。
-      let existingMemory: string | undefined;
-      try {
-        existingMemory = await readExisting(target.memoryAbsolute, "memory");
-      } catch (error) {
-        throw annotateMemoryFailure(error, target, planCreated);
-      }
-
-      let memoryCreated = false;
-      if (existingMemory === undefined) {
-        try {
-          const memoryContent = fillSkeleton(memoryTemplate, {
-            task: target.task,
-          });
-          await createExclusive(target.memoryAbsolute, memoryContent, "memory");
-          memoryCreated = true;
-        } catch (error) {
-          throw annotateMemoryFailure(error, target, planCreated);
-        }
-      }
-
-      return { planCreated, memoryCreated };
+      await createExclusive(target.memoryAbsolute, memoryContent, "memory");
+    } catch (error) {
+      throw annotateMemoryFailure(error, target, planCreated);
     }
+  }
+}
 
-    function buildHandoff(
-      target: Target,
-      flags: { planCreated: boolean; memoryCreated: boolean },
-    ): string {
-      const planState = flags.planCreated ? "新建" : "已存在，未覆盖";
-      const memoryState = flags.memoryCreated ? "新建" : "已存在，未覆盖";
+/** 从激活标记还原任务；任何形状或路径不符都返回 undefined（丢弃标记）。 */
+function targetFromMarker(
+  projectRoot: string,
+  active: unknown,
+): Target | undefined {
+  if (typeof active !== "object" || active === null) return undefined;
+  const record = active as {
+    task?: unknown;
+    plan?: unknown;
+    memory?: unknown;
+  };
 
-      return [
-        "`/plan-start` 已准备任务文件。",
-        "",
-        `- 任务 id：\`${target.task}\``,
-        `- plan：\`${target.planAbsolute}\`（${planState}）`,
-        `- memory：\`${target.memoryAbsolute}\`（${memoryState}）`,
-        "",
-        "请现在完成以下步骤：",
-        "1. 用读取工具实际读取上面两份文件；不要凭参数、记忆或本提示猜测内容。",
-        "2. 从 plan 中原样摘出 `> 工作流状态` 行的状态值，逐字报告；该行缺失或为空时说明并停止。",
-        "3. 报告任务 id、plan 与 memory 的路径，以及本次是新建还是已存在未覆盖。",
-        "4. 不要修改任何文件；报告后等待用户下一步指令。",
-      ].join("\n");
+  const task = record.task;
+  if (typeof task !== "string" || !TASK_ID_PATTERN.test(task)) {
+    return undefined;
+  }
+  if (
+    typeof record.plan !== "string" ||
+    !isAbsolutePath(record.plan) ||
+    typeof record.memory !== "string" ||
+    !isAbsolutePath(record.memory)
+  ) {
+    return undefined;
+  }
+
+  const planAbsolute = path.resolve(
+    projectRoot,
+    "docs",
+    "plan",
+    `${task}.md`,
+  );
+  const memoryAbsolute = path.resolve(
+    projectRoot,
+    "docs",
+    "memory",
+    `${task}.md`,
+  );
+
+  if (!equalsPath(path.resolve(record.plan), planAbsolute)) return undefined;
+  if (!equalsPath(path.resolve(record.memory), memoryAbsolute)) {
+    return undefined;
+  }
+
+  return { task, planAbsolute, memoryAbsolute };
+}
+
+type CloseTarget =
+  | { ok: true; target: Target }
+  | { ok: false; message: string };
+
+async function resolveCloseTarget(
+  ctx: Plugin.Context,
+  sessionID: string,
+  projectRoot: string,
+  raw: string,
+): Promise<CloseTarget> {
+  if (raw.length > 0) {
+    const parsed = parseTarget(projectRoot, raw);
+    if (!parsed.ok) {
+      const candidates = await describePlanCandidates(projectRoot);
+      return {
+        ok: false,
+        message: [
+          `无法解析任务参数 \`${raw}\`：${parsed.reason}。`,
+          "",
+          candidates,
+        ].join("\n"),
+      };
     }
+    return { ok: true, target: parsed.target };
+  }
 
-    await ctx.command.transform((editor) => {
-      editor.add({
-        name: COMMAND_NAME,
-        description:
-          "加载工作流总则，准备任务的 plan 与 memory，并交给当前会话读取与报告状态",
-        async execute(input) {
-          const { sessionID, prompt, delivery } = input;
+  let active: unknown;
+  try {
+    active = await ctx.storage.get(storageKey(sessionID));
+  } catch (error) {
+    throw new StopError(
+      `无法读取激活标记（session ${sessionID}）：${errorMessage(error)}。已停止。`,
+    );
+  }
 
-          try {
-            const projectRoot = await resolveProjectRoot(sessionID);
-            const raw = prompt.text.trim();
+  const target = targetFromMarker(projectRoot, active);
+  if (target === undefined) {
+    const candidates = await describePlanCandidates(projectRoot);
+    return {
+      ok: false,
+      message: [
+        "未指定任务，当前会话没有可用的激活任务。请传入任务名或 plan 路径，例如 `/plan-close my-task`。",
+        "",
+        candidates,
+      ].join("\n"),
+    };
+  }
 
-            if (raw.length === 0) {
-              const candidates = await describePlanCandidates(projectRoot);
-              await report(
-                sessionID,
-                [
-                  "未指定任务。请传入任务名或 plan 路径，例如 `/plan-start my-task`。",
-                  "",
-                  candidates,
-                ].join("\n"),
-              );
-              return;
-            }
+  return { ok: true, target };
+}
 
-            const parsed = parseTarget(projectRoot, raw);
-            if (!parsed.ok) {
-              const candidates = await describePlanCandidates(projectRoot);
-              await report(
-                sessionID,
-                [
-                  `无法解析任务参数 \`${raw}\`：${parsed.reason}。`,
-                  "",
-                  candidates,
-                ].join("\n"),
-              );
-              return;
-            }
+// ---------------------------------------------------------------------------
+// /plan-start：准备任务文件并交接。
+// ---------------------------------------------------------------------------
 
-            const { target } = parsed;
+async function startTask(
+  ctx: Plugin.Context,
+  input: CommandInput,
+): Promise<void> {
+  const { sessionID } = input;
+  const projectRoot = await resolveProjectRoot(ctx, sessionID);
+  const raw = input.prompt.text.trim();
 
-            // 创建任何任务文件之前先校验总则；读不到就停，不写激活标记。
-            await readRules(NO_FILES_CREATED);
+  if (raw.length === 0) {
+    const candidates = await describePlanCandidates(projectRoot);
+    await report(
+      ctx,
+      sessionID,
+      START_COMMAND,
+      [
+        "未指定任务。请传入任务名或 plan 路径，例如 `/plan-start my-task`。",
+        "",
+        candidates,
+      ].join("\n"),
+    );
+    return;
+  }
 
-            const flags = await ensureDocuments(target);
+  const parsed = parseTarget(projectRoot, raw);
+  if (!parsed.ok) {
+    const candidates = await describePlanCandidates(projectRoot);
+    await report(
+      ctx,
+      sessionID,
+      START_COMMAND,
+      [
+        `无法解析任务参数 \`${raw}\`：${parsed.reason}。`,
+        "",
+        candidates,
+      ].join("\n"),
+    );
+    return;
+  }
 
-            await ctx.storage.set(storageKey(sessionID), {
-              task: target.task,
-              plan: target.planAbsolute,
-              memory: target.memoryAbsolute,
-            });
+  const { target } = parsed;
 
-            await ctx.session.prompt({
-              sessionID,
-              text: buildHandoff(target, flags),
-              delivery,
-            });
-          } catch (error) {
-            if (error instanceof StopError) {
-              await report(sessionID, error.message);
-              return;
-            }
-            console.error(`[${PLUGIN_ID}] /${COMMAND_NAME} 失败:`, error);
-            await report(
-              sessionID,
-              `内部错误：${errorMessage(error)}。已停止。`,
-            );
-          }
-        },
-      });
-    });
+  // 创建任何任务文件之前先校验总则与交接提示词；读不到就停，不写激活标记。
+  await readRules(NO_FILES_CREATED);
+  const handoffTemplate = await readPluginFile(
+    path.join(pluginDirectory(NO_FILES_CREATED), "plan-start.md"),
+    "plan-start.md",
+    "提示词",
+    NO_FILES_CREATED,
+  );
 
-    // 同一请求只推一份总则：每次请求读取 rules.md，再按 system 同文去重。
-    await ctx.session.hook("context", async (event) => {
-      let active: unknown;
+  await ensureDocuments(target);
+
+  await ctx.storage.set(storageKey(sessionID), {
+    task: target.task,
+    plan: target.planAbsolute,
+    memory: target.memoryAbsolute,
+  });
+
+  // synthetic：全文进模型，界面只显示首行摘要。
+  await ctx.session.synthetic({
+    sessionID,
+    text: fillPrompt(handoffTemplate, {
+      plan: target.planAbsolute,
+      memory: target.memoryAbsolute,
+    }),
+    description: summarizePrompt(handoffTemplate),
+    resume: true,
+    delivery: input.delivery,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// /plan-close：状态门禁、写完成、交接关闭清单。
+// ---------------------------------------------------------------------------
+
+/** 写 `完成`：先重读比对，内容变了就停。成功返回给用户看的状态说明。 */
+async function writeFinalStatus(
+  planAbsolute: string,
+  originalPlan: string,
+): Promise<string> {
+  const current = await readExisting(planAbsolute, "plan");
+  if (current === undefined) {
+    throw new StopError(
+      `重读时 plan 已不存在：\`${planAbsolute}\`。已停止，未写入任何文件。`,
+    );
+  }
+  if (current !== originalPlan) {
+    throw new StopError(
+      `重读时 plan 内容已变化：\`${planAbsolute}\`。已停止，未写入任何文件；请确认状态后重跑。`,
+    );
+  }
+
+  const updated = replaceStatus(current, REVIEW_STATUS, FINAL_STATUS);
+  if (updated === undefined) {
+    throw new StopError(
+      `重读后状态已不是 \`${REVIEW_STATUS}\`。已停止，未写入任何文件；请确认状态后重跑。`,
+    );
+  }
+
+  try {
+    await writeFile(planAbsolute, updated, "utf8");
+  } catch (error) {
+    throw new StopError(
+      `写入 plan 失败：\`${planAbsolute}\`（${describeFsError(
+        error,
+        "写入文件",
+      )}）。已停止；关闭清单未开始。`,
+    );
+  }
+
+  return `已将 \`> 工作流状态\` 改写为 \`${FINAL_STATUS}\`。`;
+}
+
+async function closeTask(
+  ctx: Plugin.Context,
+  input: CommandInput,
+): Promise<void> {
+  const { sessionID } = input;
+  const projectRoot = await resolveProjectRoot(ctx, sessionID);
+
+  const resolved = await resolveCloseTarget(
+    ctx,
+    sessionID,
+    projectRoot,
+    input.prompt.text.trim(),
+  );
+  if (!resolved.ok) {
+    await report(ctx, sessionID, CLOSE_COMMAND, resolved.message);
+    return;
+  }
+
+  const { target } = resolved;
+  assertTargetLayout(projectRoot, target);
+
+  const planKind = await entryKind(target.planAbsolute, "plan");
+  const memoryKind = await entryKind(target.memoryAbsolute, "memory");
+
+  if (planKind === "missing" && memoryKind === "missing") {
+    await ctx.storage.remove(storageKey(sessionID));
+    await report(
+      ctx,
+      sessionID,
+      CLOSE_COMMAND,
+      [
+        `任务 \`${target.task}\` 已关闭：`,
+        `- plan：\`${target.planAbsolute}\`（不存在）`,
+        `- memory：\`${target.memoryAbsolute}\`（不存在）`,
+        "",
+        "已清理激活标记，不再写入或删除任何文件。",
+      ].join("\n"),
+    );
+    return;
+  }
+
+  if (planKind === "missing") {
+    await report(
+      ctx,
+      sessionID,
+      CLOSE_COMMAND,
+      `找不到 plan：\`${target.planAbsolute}\`，但 memory 仍存在。已停止，未写入或删除任何文件。`,
+    );
+    return;
+  }
+
+  const originalPlan = await readExisting(target.planAbsolute, "plan");
+  if (originalPlan === undefined) {
+    await report(
+      ctx,
+      sessionID,
+      CLOSE_COMMAND,
+      `读取时 plan 已不存在：\`${target.planAbsolute}\`。已停止，未写入任何文件。`,
+    );
+    return;
+  }
+
+  const decision = decideClose(locateStatus(originalPlan)?.status);
+  if (decision.action === "stop") {
+    await report(ctx, sessionID, CLOSE_COMMAND, decision.reason);
+    return;
+  }
+
+  // 先读关闭清单，读不到就不写状态，避免留下「已完成但流程没开始」的中间态。
+  const closeTemplate = await readPluginFile(
+    path.join(pluginDirectory(), "plan-close.md"),
+    "plan-close.md",
+    "提示词",
+  );
+
+  const statusNote =
+    decision.action === "write"
+      ? await writeFinalStatus(target.planAbsolute, originalPlan)
+      : `\`> 工作流状态\` 已是 \`${FINAL_STATUS}\`，直接续跑关闭流程。`;
+
+  const notes = [statusNote];
+  if (memoryKind === "missing") {
+    notes.push(`memory 不存在：\`${target.memoryAbsolute}\`，继续关闭流程。`);
+  }
+
+  await ctx.session.synthetic({
+    sessionID,
+    text: fillPrompt(closeTemplate, {
+      task: target.task,
+      plan: target.planAbsolute,
+      memory: target.memoryAbsolute,
+      root: projectRoot,
+    }),
+    description: summarizePrompt(closeTemplate),
+    resume: true,
+    delivery: input.delivery,
+  });
+
+  await report(ctx, sessionID, CLOSE_COMMAND, notes.join("\n"));
+}
+
+// ---------------------------------------------------------------------------
+// 命令与 hook 注册。
+// ---------------------------------------------------------------------------
+
+function startCommand(ctx: Plugin.Context): WaypointCommand {
+  return {
+    name: START_COMMAND,
+    description:
+      "加载工作流总则，准备任务的 plan 与 memory，并交给当前会话读取与报告状态",
+    async execute(input) {
       try {
-        active = await ctx.storage.get(storageKey(event.sessionID));
+        await startTask(ctx, input);
       } catch (error) {
-        console.error(`[${PLUGIN_ID}] 无法读取激活标记:`, error);
-        return;
+        await handleCommandFailure(ctx, input.sessionID, START_COMMAND, error);
       }
-      if (active === undefined || active === null) return;
+    },
+  };
+}
 
-      let rules: string;
+function closeCommand(ctx: Plugin.Context): WaypointCommand {
+  return {
+    name: CLOSE_COMMAND,
+    description:
+      "校验任务状态，把 plan 的 `> 工作流状态` 写为完成，并把关闭清单交给当前会话",
+    async execute(input) {
       try {
-        rules = await readRules();
+        await closeTask(ctx, input);
       } catch (error) {
-        console.error(`[${PLUGIN_ID}] 无法读取插件总则，跳过注入:`, error);
-        return;
+        await handleCommandFailure(ctx, input.sessionID, CLOSE_COMMAND, error);
       }
+    },
+  };
+}
 
-      const alreadyPresent = event.system.some(
-        (part) => part.type === "text" && part.text === rules,
-      );
-      if (alreadyPresent) return;
+/** 同一请求只推一份总则；标记对应的两份文件都不存在时清标记并跳过注入。 */
+async function registerContextHook(ctx: Plugin.Context): Promise<void> {
+  await ctx.session.hook("context", async (event) => {
+    let active: unknown;
+    try {
+      active = await ctx.storage.get(storageKey(event.sessionID));
+    } catch (error) {
+      console.error(`[${PLUGIN_ID}] 无法读取激活标记:`, error);
+      return;
+    }
+    if (active === undefined || active === null) return;
 
-      event.system.push({ type: "text", text: rules });
-    });
-
-    // 激活标记的生命周期跟随会话：storage 没有 TTL，只有写不回收会随历史会话增长。
-    const deletionWatch = new AbortController();
-    void watchSessionDeletions();
-
-    async function watchSessionDeletions(): Promise<void> {
-      try {
-        for await (const event of ctx.event.subscribe({
-          types: ["session.deleted"],
-          signal: deletionWatch.signal,
-        })) {
-          const deleted = event.data.sessionID;
-          if (typeof deleted !== "string") continue;
+    if (typeof active === "object") {
+      const record = active as { plan?: unknown; memory?: unknown };
+      if (typeof record.plan === "string" && typeof record.memory === "string") {
+        const [planMissing, memoryMissing] = await Promise.all([
+          pathMissing(record.plan),
+          pathMissing(record.memory),
+        ]);
+        if (planMissing && memoryMissing) {
           try {
-            await ctx.storage.remove(storageKey(deleted));
+            await ctx.storage.remove(storageKey(event.sessionID));
           } catch (error) {
             console.error(
-              `[${PLUGIN_ID}] 清理激活标记失败（session ${deleted}）:`,
+              `[${PLUGIN_ID}] 清理已关闭任务的激活标记失败（session ${event.sessionID}）:`,
               error,
             );
           }
+          return;
         }
-      } catch (error) {
-        if (deletionWatch.signal.aborted) return;
-        console.error(
-          `[${PLUGIN_ID}] 订阅 session.deleted 失败，激活标记不会随会话删除回收:`,
-          error,
-        );
       }
     }
 
-    return () => {
-      deletionWatch.abort();
-    };
+    let rules: string;
+    try {
+      rules = await readRules();
+    } catch (error) {
+      console.error(`[${PLUGIN_ID}] 无法读取插件总则，跳过注入:`, error);
+      return;
+    }
+
+    const alreadyPresent = event.system.some(
+      (part) => part.type === "text" && part.text === rules,
+    );
+    if (alreadyPresent) return;
+
+    event.system.push({ type: "text", text: rules });
+  });
+}
+
+/** 激活标记的生命周期跟随会话：storage 没有 TTL，只有写不回收会随历史会话增长。 */
+function startSessionDeletionWatch(ctx: Plugin.Context): () => void {
+  const deletionWatch = new AbortController();
+  void watchSessionDeletions();
+
+  async function watchSessionDeletions(): Promise<void> {
+    try {
+      for await (const event of ctx.event.subscribe({
+        types: ["session.deleted"],
+        signal: deletionWatch.signal,
+      })) {
+        const deleted = event.data.sessionID;
+        if (typeof deleted !== "string") continue;
+        try {
+          await ctx.storage.remove(storageKey(deleted));
+        } catch (error) {
+          console.error(
+            `[${PLUGIN_ID}] 清理激活标记失败（session ${deleted}）:`,
+            error,
+          );
+        }
+      }
+    } catch (error) {
+      if (deletionWatch.signal.aborted) return;
+      console.error(
+        `[${PLUGIN_ID}] 订阅 session.deleted 失败，激活标记不会随会话删除回收:`,
+        error,
+      );
+    }
+  }
+
+  return () => {
+    deletionWatch.abort();
+  };
+}
+
+export default Plugin.define({
+  id: PLUGIN_ID,
+  async setup(ctx) {
+    await ctx.command.transform((editor) => {
+      editor.add(startCommand(ctx));
+      editor.add(closeCommand(ctx));
+    });
+
+    await registerContextHook(ctx);
+
+    return startSessionDeletionWatch(ctx);
   },
 });
