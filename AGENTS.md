@@ -1,22 +1,19 @@
 # AGENTS.md
 
-本仓是全局工作流的 core 仓：流程文档、模板、检查器、agent / command 提示词只在这里维护一份；消费仓不复制（见 `README.md`）。
+本仓正在原地搭一套「精简工作流」：规则不通过 `instructions` 常驻，由用户显式运行命令加载到当前会话；旧工作流已经卸载，旧文件只作历史，不再作为新流程的依据。
 
-## 项目事实
+## Plan 的定位
 
-- 环境：Windows + PowerShell 7、Node.js 20+；本仓没有 CI，门禁都是本地命令。
-- `workflow/`：`core.md`（每次会话由 `instructions` 加载的流程核）、`task-workflow.md`（流程本体）、`templates/`、`scripts/`、`reader-test-card.md`。
-- `global/agents/`、`global/commands/`：安装时复制到 `~/.config/opencode/`；源文件里的 `{{CORE}}` 由 `install.ps1` 替换成 core 仓的绝对路径。
-- `.opencode/commands/reader-test.md`：只在 core 仓可用的读者测试入口。
-- `docs/`：只放本仓自己的任务脚手架（plan / memory），不往这里搬消费仓的规范。
+Plan 是这个工作流唯一的人机接口，也是编码 agent 的交接面（Memory 只给 AI 读）；没有 Todo、没有批次，任务 Plan 放 `docs/plan/<task>.md`，骨架与格式以 `workflow/templates/plan.md` 为准。
 
-## 门禁
+## 当前状态
 
-- 改 `workflow/scripts/`、`package.json`、`package-lock.json`：`npm test`（vitest run）必须绿。
-- 改 `workflow/` 或 `.opencode/commands/reader-test.md` 里的流程文档：读者测试是门，**由人发起**；agent 只准备材料、按结论整改，不自行运行（判定口径见 `workflow/reader-test-card.md`）。
-- 改 `global/agents/` 或 `global/commands/`：重跑 `pwsh -File install.ps1` 才在全局会话里生效；升级前确认没有本地改过的同名副本。
-- 文档机械检查（在本仓根跑，阈值见 `workflow/task-workflow.md`）：
-  - `node workflow/scripts/precheck.mjs <task> --root .`
-  - `node workflow/scripts/plan-lint.mjs <task> --root .`
-  - `node workflow/scripts/doc-lint.mjs --root .`
-- 没有 `todo-*.md` 的任务时，带 `<task>` 的两条不适用。
+新一套只定了 Plan 模板，其余还没建。改之前先分清是新文件还是旧文件。
+
+- **新**：`workflow/templates/plan.md`
+- **待建 / 待改**：Memory 模板、流程文档、注入命令（暂名 `/flow`）、agent 与命令提示词、安装脚本
+- **旧工作流（legacy）**：`workflow/core.md`、`workflow/task-workflow.md`、`workflow/reader-test-card.md`、`workflow/review-contract.md`、`workflow/templates/todo.md`、`workflow/scripts/*`、`global/*`、`.opencode/commands/reader-test.md`
+- **旧任务脚手架**：`docs/plan/backref.md`、`docs/memory/backref.md`；它们是旧流程的产物，不是新 Plan 的样例。
+- **已删除**：`README.md`、`install.ps1`、`todo-backref.md`（随旧工程卸载删除，不要按旧文档去找）
+
+旧文件描述的是已卸载的旧流程。不要顺手改，也不要拿它们当新流程的规则来源；只有任务明确要求迁移或删除时才动。
