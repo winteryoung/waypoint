@@ -16,6 +16,10 @@
 - OpenCode 只发现 `.opencode/commands|skills|plugins/` 与 `~/.config/opencode/commands|skills|plugins/`；`global/` 不是发现路径，只是仓库源。全局插件目录可放直接 `.ts` 文件，复制后自动加载，不需要 `opencode.json` 条目。
 - skill 优先级：项目 `.opencode/skills` 高于全局 `~/.config/opencode/skills`，同名会被静默顶替；skill ID 取目录名，frontmatter `name` 只是展示名。本轮不用 skill。
 - `workflow/scripts/plan-lint.mjs` 认的仍是旧骨架（批次 / 变更清单 / 旧 token / 未验证假设），不能拿来验新模板。
+- `ctx.storage` 是 plugin-scoped 的 durable JSON，不是 session-scoped；激活标记必须按 `sessionID` 建键。
+- `context` hook 的 event 带 `event.sessionID`；`event.system.push` 只影响本次模型调用，不写会话历史。
+- `ctx.location` 是插件位置，不是会话所属项目；项目根需从会话信息取，字段待 spike 确认。
+- 插件命令与项目 `.md` 命令的优先级、单文件全局插件的依赖解析尚未证实。
 
 ## 坑
 
@@ -23,5 +27,5 @@
 - 命令体里不要用 `!` 块读取长规则：它的输出同样展开进 user prompt，等于把难看的那一坨搬了个位置。
 - 方案已改为全局插件 `waypoint`：规则通过 `context` hook 注入 system；不要再用 `/plan-start` 命令模板 + skill 的旧路子。
 - spike 已证明 `context` hook 的 `event.system.push` 进入实际请求 system（4→5 parts），`instructions.entry` 是 experimental，不作为地基；spike 在临时项目里，未入库。
-- 插件注册的命令列表 / 参数传递尚未验证，是进入实现的前置验证。
+- spike 已跑过（代码已删）：命令列表 / 参数传递按 Plan 记录为已验证；参数原文形态、项目根、单文件全局加载、命令优先级未留档，实现时确认。
 - 旧 `global/commands/plan-review.md:11-14` 有现成的参数判定规则（空参列候选、路径取 stem、id 正则），可照抄，别重造。
