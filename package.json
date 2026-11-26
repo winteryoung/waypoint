@@ -3,9 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run --passWithNoTests"
   },
   "devDependencies": {
+    "@opencode/plugin": "2.4.2",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
     "vitest": "^3.0.0"
   }
 }
