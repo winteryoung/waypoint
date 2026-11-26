@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run",
+    "install:waypoint": "node scripts/install.mjs"
   },
   "devDependencies": {
     "@opencode/plugin": "2.4.2",

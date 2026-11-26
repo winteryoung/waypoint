@@ -7,9 +7,12 @@
     "types": ["node"],
     "strict": true,
     "noEmit": true,
+    "noUnusedLocals": true,
+    "allowJs": true,
+    "checkJs": true,
     "skipLibCheck": true,
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["global/**/*.ts"]
+  "include": ["global/**/*.ts", "scripts/**/*.mjs"]
 }
