@@ -32,9 +32,40 @@ function conventionSections(): string[] {
   );
 }
 
+/** 取 `##` 标题下的正文，到下一个二、三级标题为止。 */
+function sectionBody(content: string, heading: string): string {
+  const lines = content.split(/\r?\n/);
+  const start = lines.findIndex((line) => line.trim() === heading);
+  expect(start).toBeGreaterThanOrEqual(0);
+
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => /^#{2,3}\s/.test(line));
+  return (end === -1 ? rest : rest.slice(0, end)).join("\n");
+}
+
+/** 取 `**标签**` 引导的一段正文，到下一个加粗标签或标题为止。 */
+function labeledBlock(body: string, label: string): string {
+  const lines = body.split(/\r?\n/);
+  const start = lines.findIndex((line) => line.trim() === label);
+  expect(start).toBeGreaterThanOrEqual(0);
+
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex(
+    (line) => /^(\*\*[^*]+\*\*|#{2,3}\s)/.test(line.trim()),
+  );
+  return (end === -1 ? rest : rest.slice(0, end)).join("\n");
+}
+
 describe("plan 约定", () => {
   it("各节职责与模板标题一一对应，顺序一致", () => {
     expect(conventionSections()).toEqual(templateSections());
+  });
+
+  it("范围只说明两段各用一张表，不复述模板表头", () => {
+    const file = read("plan-conventions.md");
+    expect(file).toContain("两段各用一张表");
+    expect(file).not.toContain("| # | 内容 |");
+    expect(file).not.toContain("| 路径 | 做什么 |");
   });
 });
 
@@ -61,5 +92,24 @@ describe("plan 模板", () => {
 
   it("两节待办默认已清空，可直接通过关闭校验", () => {
     expect(sectionsCleared(template())).toBe(true);
+  });
+
+  it("范围节用两张表：不做一行一条，落点一行一个文件", () => {
+    const body = sectionBody(template(), "## 范围");
+    const notDo = labeledBlock(body, "**不做**");
+    const targets = labeledBlock(body, "**落点**");
+
+    expect(body).not.toMatch(/^\s*[-*] /m);
+    expect(body.indexOf("**不做**")).toBeLessThan(body.indexOf("**落点**"));
+
+    expect(notDo).toContain("| # | 内容 |");
+    expect(notDo).toContain("|---|---|");
+    expect(notDo).not.toContain("| 路径 |");
+    expect(notDo).toMatch(/^\|\s*\d+\s*\|.+\|\s*$/m);
+
+    expect(targets).toContain("| 路径 | 做什么 |");
+    expect(targets).toContain("|---|---|");
+    expect(targets).not.toContain("| # | 内容 |");
+    expect(targets).toMatch(/^\|\s*`[^`]+`\s*\|.+\|\s*$/m);
   });
 });
