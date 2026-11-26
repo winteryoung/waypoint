@@ -26,6 +26,7 @@
 - `ctx.storage` 没有 TTL / 过期，键只增不减；`StorageDomain` 有 `get / set / remove / scan({ prefix, after, limit })`；`setup` 可以返回 cleanup 函数。
 - `ctx.event.subscribe({ types, signal })` 返回 AsyncIterable；`session.deleted` 事件带 `data.sessionID`，插件用它回收 `active/<sessionID>`。
 - `ctx.session.update({ metadata })` 能写 `Session.Metadata`（durable、core 不解释），但子会话与 fork 会继承父会话当前 metadata，且 update 是整段替换——不适合存激活标记（会漏进 subagent，还要自己合并）。
+- 2026-11-26 收尾：人说完成，实现复核通过，`docs/plan/plan-start.md` 状态写 `完成`。收尾复核结果：`npx tsc --noEmit` 通过、`npm test` 退出码 0、`index.ts` 无内嵌骨架常量与“通过后进入”类规则、`workflow/` 与 `global/commands|agents` 均已删除、`rules.md` 只含四条总则。剩余待办（门禁命令、节点 agent 提示词、安装脚本）按 Plan 的「后续待办」另开任务。
 
 ## 坑
 
