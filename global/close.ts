@@ -160,8 +160,8 @@ function isClearedSection(body: string | undefined): boolean {
 
 export function sectionsCleared(content: string): boolean {
   return (
-    isClearedSection(sectionBody(content, "### 待决策")) &&
-    isClearedSection(sectionBody(content, "### 后续待办"))
+    isClearedSection(sectionBody(content, "## 待决策")) &&
+    isClearedSection(sectionBody(content, "## 后续待办"))
   );
 }
 
@@ -346,7 +346,7 @@ export async function deleteTaskFiles(
   if (!sectionsCleared(planContent)) {
     return failure(
       [
-        "Plan 的 `### 待决策` / `### 后续待办` 未清空：两节都必须去掉注释与空行后恰好只剩 `- 无`。",
+        "Plan 的 `## 待决策` / `## 后续待办` 未清空：两节都必须去掉注释与空行后恰好只剩 `- 无`。",
         "请先运行 `/plan-sediment` 处置待办并把两节改成 `- 无`，再运行 `/plan-close`。已停止，未删除任何文件。",
       ].join("\n"),
     );

@@ -28,15 +28,14 @@ function planText(
   return [
     `# 方案：${TASK}`,
     "",
+    `> 记忆：\`docs/memory/${TASK}.md\``,
     `> 工作流状态：${status}`,
     "",
-    "## 现状",
-    "",
-    "### 待决策",
+    "## 待决策",
     "",
     pending,
     "",
-    "### 后续待办",
+    "## 后续待办",
     "",
     backlog,
     "",
@@ -88,7 +87,7 @@ describe("sectionsCleared", () => {
     expect(sectionsCleared(planText("- 无。"))).toBe(false);
     expect(sectionsCleared(planText("- 无\n- 还有一条"))).toBe(false);
     expect(
-      sectionsCleared("### 待决策\n\n- 无\n\n## 范围\n"),
+      sectionsCleared("## 待决策\n\n- 无\n\n## 范围\n"),
     ).toBe(false);
   });
 });

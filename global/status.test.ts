@@ -24,6 +24,12 @@ describe("locateStatus", () => {
     expect(content.slice(location!.start, location!.end)).toBe("执行中");
   });
 
+  it("reads the status line right under the memory line", () => {
+    const content =
+      "# 方案：demo\r\n\r\n> 记忆：`docs/memory/demo.md`\r\n> 工作流状态：执行中\r\n\r\n## 目标\r\n";
+    expect(locateStatus(content)?.status).toBe("执行中");
+  });
+
   it("tolerates a BOM before the status marker", () => {
     const content = "\uFEFF> 工作流状态：方案讨论\n";
     expect(locateStatus(content)?.status).toBe("方案讨论");
