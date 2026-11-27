@@ -350,7 +350,7 @@ describe("plugin setup", () => {
 
     const criteria = reviews["code-review.md"].split("## 实现复核判据")[1]
       .split("## 输出")[0];
-    expect(criteria.match(/^\d+\. /gm)).toHaveLength(13);
+    expect(criteria.match(/^\d+\. /gm)).toHaveLength(14);
     for (const dimension of [
       "正确性与边界",
       "并发与状态",
@@ -361,9 +361,28 @@ describe("plugin setup", () => {
       "测试充分性",
       "规模与抽象",
       "可读性",
+      "魔法常量",
     ]) {
       expect(criteria).toContain(dimension);
     }
+  });
+});
+
+describe("sediment prompt", () => {
+  const content = fs.readFileSync(
+    path.join(HERE, "plan-sediment.md"),
+    "utf8",
+  );
+
+  it("confirms todos and candidates one at a time before moving on", () => {
+    expect(content).toContain("一次只摆一条");
+    expect(content).toContain("得到用户的明确答复后再进下一条");
+    expect(content).toContain("停在这一条继续确认");
+    expect(content).toContain("全部条目确认后统一落盘");
+    expect(content).toContain("一条一条摆给用户");
+    expect(content).toContain("全部候选确认后统一写入");
+    expect(content).toContain("算作对整份候选清单的明确回答");
+    expect(content).not.toContain("用户确认清单后由流程落盘");
   });
 });
 
