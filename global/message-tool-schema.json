@@ -3,10 +3,10 @@
   "properties": {
     "topic": {
       "type": "string",
-      "description": "处理器名；当前只注册 `<topic>`。"
+      "description": "处理器名；当前注册 `<topic>`、`<planReview>`、`<codeReview>`。"
     },
     "payload": {
-      "description": "结构化数据。<topic> 认 {status: \"ok\" | \"fail\", task}。"
+      "description": "结构化数据。`<topic>` 认 {status: \"ok\" | \"fail\", task}；`<planReview>` 与 `<codeReview>` 认 {task, conclusion: \"pass\" | \"fail\"}。"
     },
     "to": {
       "type": "string",

@@ -67,6 +67,17 @@ describe("plan 约定", () => {
     expect(file).not.toContain("| # | 内容 |");
     expect(file).not.toContain("| 路径 | 做什么 |");
   });
+
+  it("待决策要求讨论中先写进本节", () => {
+    const body = sectionBody(read("plan-start-conventions.md"), "## 各节职责");
+    const line = body
+      .split(/\r?\n/)
+      .find((item) => item.includes("`## 待决策`"));
+
+    expect(line).toBeDefined();
+    expect(line).toContain("讨论中");
+    expect(line).toContain("先写进本节");
+  });
 });
 
 describe("plan 模板", () => {

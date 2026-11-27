@@ -8,7 +8,10 @@ import {
   recoverPartialClose,
 } from "./close.ts";
 import {
+  IMPLEMENTATION_REVIEWING_STATUS,
+  PLAN_APPROVED_STATUS,
   PLAN_DISCUSSION_STATUS,
+  PLAN_REVIEWING_STATUS,
   SEDIMENT_STATUS,
   decideClose,
   decideCode,
@@ -33,7 +36,8 @@ import type { CodeDecision } from "./status.ts";
  *
  * `/plan-review` 认 `方案讨论` 与 `方案复核中`：前者启动时只把状态行写成
  * `方案复核中`，其余字节不动；放行后把 `plan-review.md` 的复核协议交给当前会话，
- * 由模型起只读子代理复核方案，通过时由提示词写回 `方案复核通过`。
+ * 由模型起只读子代理复核方案；结论确定后由主代理用 `waypoint_message` 的
+ * `plan-review.result` 上报，插件写入 `方案复核通过`。
  *
  * `/plan-sediment` 复用同一条任务定位规则：只认 `实现复核通过`，
  * 把 `plan-sediment.md` 的沉淀清单交给模型；沉淀由人提交，命令不写任何文件。
@@ -45,16 +49,19 @@ import type { CodeDecision } from "./status.ts";
  *
  * `/code-review` 认 `执行中` 与 `实现复核中`：前者启动时只把状态行写成
  * `实现复核中`，其余字节不动；放行后把 `code-review.md` 的复核协议交给当前会话，
- * 由模型起只读子代理复核实现，通过时由提示词写回 `实现复核通过`。
+ * 由模型起只读子代理复核实现；结论确定后由主代理用 `waypoint_message` 的
+ * `code-review.result` 上报，插件写入 `实现复核通过`。
  *
  * `/plan-close` 只认 `知识已沉淀`，不交给模型：由代码校验两节、工作区与入库
  * 状态后删除任务文件并提交，成功用 synthetic 报告，失败直接抛错。
  *
  * `waypoint_message` 工具按 `topic` 交给插件处理器，或把信封转发给父会话；
- * 自动复核在工具调用内复用既有实现复核门禁推进状态。
+ * `auto-review.result` 在工具调用内复用既有实现复核门禁推进状态，
+ * `plan-review.result` / `code-review.result` 的 `pass` 由插件原子写入通过态。
  *
- * `context` hook 只对激活会话把 plan 约定 push 进本次请求的 system；
- * 标记对应的两份文件都不存在时清理标记并跳过注入。
+ * `context` hook 只按会话标记决定可见性：本会话有标记时注入 plan 约定并保留工具；
+ * 本会话无、父会话有标记时只保留工具；两边都无时从本次请求删除
+ * `waypoint_message`；父会话查询或父标记读取失败时保留工具（fail open）。
  * 约定、命令提示词与 plan / memory 模板随插件安装，运行时从本文件同目录读取。
  */
 
@@ -67,6 +74,8 @@ const SEDIMENT_COMMAND = "plan-sediment";
 const CLOSE_COMMAND = "plan-close";
 const MESSAGE_TOOL_NAME = "waypoint_message";
 const AUTO_REVIEW_TOPIC = "auto-review.result";
+const PLAN_REVIEW_RESULT_TOPIC = "plan-review.result";
+const CODE_REVIEW_RESULT_TOPIC = "code-review.result";
 const MESSAGE_TO_PLUGIN = "plugin";
 const MESSAGE_TO_PARENT = "parent";
 const CODE_AUTO_REVIEW_FLAG = "--auto-review";
@@ -498,22 +507,7 @@ async function entryKind(
   }
 }
 
-/** 只回答“是否存在”；无法判断（非 ENOENT）时抛错，由调用方决定兜底。 */
-async function pathMissing(absolute: string): Promise<boolean> {
-  try {
-    await lstat(absolute);
-    return false;
-  } catch (error) {
-    if (isErrno(error, "ENOENT")) return true;
-    throw new StopError(
-      `无法判断路径是否存在：\`${absolute}\`（${describeFsError(
-        error,
-        "读取文件",
-      )}）。`,
-    );
-  }
-}
-
+/** 校验解析出的目标仍位于项目根下的 plan / memory 目录内。 */
 function assertTargetLayout(projectRoot: string, target: Target): void {
   if (!isInside(target.planAbsolute, path.join(projectRoot, "docs", "plan"))) {
     throw new StopError(
@@ -884,6 +878,45 @@ type TransitionCommand = {
   decide: (status: string | undefined) => CodeDecision;
 };
 
+/**
+ * 读→判之后重读一次，确认状态没被人或另一个会话改过，再只替换状态值。
+ * 复核结论的 `pass` 与各命令共用这一段，保证并发变化时停下不覆盖。
+ */
+async function rewriteStatusAfterReread(
+  target: Target,
+  originalStatus: string | undefined,
+  next: string,
+  command: string,
+): Promise<void> {
+  const latestPlan = await readPlanOrStop(target.planAbsolute);
+  const latestLocation = locateStatus(latestPlan);
+  if (
+    latestLocation === undefined ||
+    latestLocation.status !== originalStatus
+  ) {
+    throw new StopError(
+      `Plan 的状态在读取后发生了变化（现在是 \`${
+        latestLocation?.status ?? "缺失"
+      }\`）。已停止，未写入任何文件；请确认后重跑 \`/${command}\`。`,
+    );
+  }
+
+  try {
+    await writeFile(
+      target.planAbsolute,
+      replaceStatus(latestPlan, latestLocation, next),
+      "utf8",
+    );
+  } catch (error) {
+    throw new StopError(
+      `写入 plan 状态失败：\`${target.planAbsolute}\`（${describeFsError(
+        error,
+        "写入文件",
+      )}）。已停止，状态未改变。`,
+    );
+  }
+}
+
 /** 放行后只在需要推进时改写状态行；提示词读不到就停，不先改状态。 */
 async function runTransitionCommand(
   ctx: Plugin.Context,
@@ -918,33 +951,12 @@ async function runTransitionCommand(
   let advancedStatus: string | undefined;
   if (decision.next !== undefined) {
     // 约定要求改写前重读：这期间 plan 可能被人或另一个会话改过。
-    const latestPlan = await readPlanOrStop(target.planAbsolute);
-    const latestLocation = locateStatus(latestPlan);
-    if (
-      latestLocation === undefined ||
-      latestLocation.status !== originalStatus
-    ) {
-      throw new StopError(
-        `Plan 的状态在读取后发生了变化（现在是 \`${
-          latestLocation?.status ?? "缺失"
-        }\`）。已停止，未写入任何文件；请确认后重跑 \`/${step.command}\`。`,
-      );
-    }
-
-    try {
-      await writeFile(
-        target.planAbsolute,
-        replaceStatus(latestPlan, latestLocation, decision.next),
-        "utf8",
-      );
-    } catch (error) {
-      throw new StopError(
-        `写入 plan 状态失败：\`${target.planAbsolute}\`（${describeFsError(
-          error,
-          "写入文件",
-        )}）。已停止，状态未改变。`,
-      );
-    }
+    await rewriteStatusAfterReread(
+      target,
+      originalStatus,
+      decision.next,
+      step.command,
+    );
     advancedStatus = decision.next;
   }
 
@@ -1110,7 +1122,7 @@ async function finishCloseReport(
     "",
     cleaned
       ? "已清理激活标记，不再写入或删除任何文件。"
-      : "激活标记未清理；它会在下次请求或会话删除时再被清理。",
+      : "激活标记未清理；它只会在会话删除时再被清理。",
   ].join("\n");
 
   try {
@@ -1345,6 +1357,140 @@ async function handleAutoReviewResult(
   return "已收到 ok 上报，主会话已进入实现复核。";
 }
 
+type ReviewResultConfig = {
+  command: string;
+  reviewing: string;
+  passed: string;
+};
+
+const REVIEW_RESULT_TOPICS: Record<string, ReviewResultConfig> = {
+  [PLAN_REVIEW_RESULT_TOPIC]: {
+    command: PLAN_REVIEW_COMMAND,
+    reviewing: PLAN_REVIEWING_STATUS,
+    passed: PLAN_APPROVED_STATUS,
+  },
+  [CODE_REVIEW_RESULT_TOPIC]: {
+    command: CODE_REVIEW_COMMAND,
+    reviewing: IMPLEMENTATION_REVIEWING_STATUS,
+    passed: SEDIMENT_STATUS,
+  },
+};
+
+/** 复核结论只能由当前激活会话上报；它自己的标记就是任务来源。 */
+async function resolveReviewTarget(
+  ctx: Plugin.Context,
+  callerSessionID: string,
+): Promise<Target> {
+  const projectRoot = await resolveProjectRoot(ctx, callerSessionID);
+
+  let active: unknown;
+  try {
+    active = await ctx.storage.get(storageKey(callerSessionID));
+  } catch (error) {
+    throw new Error(
+      `无法读取当前会话的激活标记（session ${callerSessionID}）：${errorMessage(error)}`,
+    );
+  }
+  if (active === undefined || active === null) {
+    throw new Error(
+      "当前会话没有激活任务，无法确认本次复核结论。请先运行 `/plan-start <任务名>`。",
+    );
+  }
+
+  const target = targetFromMarker(projectRoot, active);
+  if (target === undefined) {
+    throw new Error("当前会话的激活标记不可解析，无法确认本次复核结论。");
+  }
+  return target;
+}
+
+function parseReviewPayload(
+  rawPayload: unknown,
+  activeTask: string,
+  topic: string,
+): "pass" | "fail" {
+  const payload = recordOf(rawPayload);
+  const conclusion = payload?.conclusion;
+  const task = payload?.task;
+  if (
+    (conclusion !== "pass" && conclusion !== "fail") ||
+    typeof task !== "string" ||
+    task.length === 0
+  ) {
+    throw new Error(
+      `\`${topic}\` 的 payload 必须是 {task, conclusion: \"pass\" | \"fail\"}。`,
+    );
+  }
+  if (task !== activeTask) {
+    throw new Error(
+      `上报的 task \`${task}\` 与当前激活任务 \`${activeTask}\` 不一致。`,
+    );
+  }
+  return conclusion;
+}
+
+/**
+ * `plan-review.result` / `code-review.result`：校验调用方就是激活会话、task 一致后，
+ * `pass` 只在对应复核态把状态原子改为通过态（已是目标通过态时幂等），
+ * `fail` 只确认仍在复核态，不改状态。
+ */
+async function handleReviewResult(
+  ctx: Plugin.Context,
+  callerSessionID: string,
+  topic: string,
+  rawPayload: unknown,
+): Promise<string> {
+  const config = Object.hasOwn(REVIEW_RESULT_TOPICS, topic)
+    ? REVIEW_RESULT_TOPICS[topic]
+    : undefined;
+  if (config === undefined) {
+    throw new Error(`未知的复核 topic \`${topic}\`。`);
+  }
+
+  const target = await resolveReviewTarget(ctx, callerSessionID);
+  const conclusion = parseReviewPayload(rawPayload, target.task, topic);
+
+  const originalPlan = await readPlanOrStop(target.planAbsolute);
+  const status = locateStatus(originalPlan)?.status;
+  const current =
+    status === undefined
+      ? "缺失"
+      : status.length === 0
+        ? "空串"
+        : `\`${status}\``;
+
+  if (conclusion === "fail") {
+    if (status !== config.reviewing) {
+      throw new Error(
+        `当前状态：${current}，只有 \`${config.reviewing}\` 时才能上报 fail；未写入任何文件。`,
+      );
+    }
+    return "已收到 fail 上报；状态保持不变。";
+  }
+
+  if (status === config.passed) {
+    return `已收到 pass 上报；当前已经是 \`${config.passed}\`，无需重复写入。`;
+  }
+  if (status !== config.reviewing) {
+    throw new Error(
+      `当前状态：${current}，只有 \`${config.reviewing}\` 可以上报 pass；未写入任何文件。`,
+    );
+  }
+
+  try {
+    await rewriteStatusAfterReread(
+      target,
+      status,
+      config.passed,
+      config.command,
+    );
+  } catch (error) {
+    throw new Error(`复核结论写回失败：${errorMessage(error)}`);
+  }
+
+  return `已收到 pass 上报，状态已写入 \`${config.passed}\`。`;
+}
+
 async function executeMessageTool(
   ctx: Plugin.Context,
   input: unknown,
@@ -1372,18 +1518,28 @@ async function executeMessageTool(
     return { content: "已转发给父会话。" };
   }
 
-  if (topic !== AUTO_REVIEW_TOPIC) {
-    throw new Error(
-      `未知 topic \`${topic}\`；当前只注册 \`${AUTO_REVIEW_TOPIC}\`。`,
+  if (topic === AUTO_REVIEW_TOPIC) {
+    const content = await handleAutoReviewResult(
+      ctx,
+      callerSessionID,
+      record.payload,
     );
+    return { content };
   }
 
-  const content = await handleAutoReviewResult(
-    ctx,
-    callerSessionID,
-    record.payload,
+  if (Object.hasOwn(REVIEW_RESULT_TOPICS, topic)) {
+    const content = await handleReviewResult(
+      ctx,
+      callerSessionID,
+      topic,
+      record.payload,
+    );
+    return { content };
+  }
+
+  throw new Error(
+    `未知 topic \`${topic}\`；当前注册 \`${AUTO_REVIEW_TOPIC}\`、\`${PLAN_REVIEW_RESULT_TOPIC}\` 与 \`${CODE_REVIEW_RESULT_TOPIC}\`。`,
   );
-  return { content };
 }
 
 // ---------------------------------------------------------------------------
@@ -1411,9 +1567,12 @@ function makeCommand(
 }
 
 /**
- * 同一请求只推一份约定；标记对应的两份文件都不存在时清标记并跳过注入。
- * 读取激活标记、判断文件是否存在或读取约定失败时直接抛错，停止本次请求：
- * 约定加载不到就不要再让模型裸跑。
+ * `waypoint_message` 只在有激活标记的会话里可见。本会话有标记 → 注入约定并保留工具；
+ * 本会话无、父会话（只查一层）有标记 → 只保留工具；两边都无 → 从本次请求删除工具；
+ * 父会话查询或父标记读取失败 → 保留工具（fail open）。
+ *
+ * 本会话标记读取失败或约定读取失败时抛错，停止本次请求：约定加载不到就不要让模型裸跑。
+ * 标记由 `/plan-start` 写、`/plan-close` 删、`session.deleted` 兜底；这里不检查任务文件。
  */
 export async function registerContextHook(
   ctx: Plugin.Context,
@@ -1428,35 +1587,15 @@ export async function registerContextHook(
         `无法读取工作流激活标记，已停止本次请求：${errorMessage(error)}`,
       );
     }
-    if (active === undefined || active === null) return;
 
-    if (typeof active === "object") {
-      const record = active as { plan?: unknown; memory?: unknown };
-      if (typeof record.plan === "string" && typeof record.memory === "string") {
-        let planMissing: boolean;
-        let memoryMissing: boolean;
-        try {
-          [planMissing, memoryMissing] = await Promise.all([
-            pathMissing(record.plan),
-            pathMissing(record.memory),
-          ]);
-        } catch (error) {
-          throw new StopError(
-            `无法判断任务文件是否已关闭，已停止本次请求：${errorMessage(error)}`,
-          );
-        }
-        if (planMissing && memoryMissing) {
-          try {
-            await ctx.storage.remove(storageKey(event.sessionID));
-          } catch (error) {
-            console.error(
-              `[${PLUGIN_ID}] 清理已关闭任务的激活标记失败（session ${event.sessionID}）:`,
-              error,
-            );
-          }
-          return;
-        }
+    const ownActive = active !== undefined && active !== null;
+
+    if (!ownActive) {
+      const parentActive = await parentHasActiveMarker(ctx, event.sessionID);
+      if (parentActive === false) {
+        delete event.tools[MESSAGE_TOOL_NAME];
       }
+      return;
     }
 
     let conventions: string;
@@ -1476,6 +1615,40 @@ export async function registerContextHook(
 
     event.system.push({ type: "text", text: conventions });
   });
+}
+
+/**
+ * 只查一层父会话是否有激活标记。查询或读取失败时返回 undefined，
+ * 由 `context` hook 保留工具（fail open），不让一次元数据失败把编码子代理的通道掐掉。
+ */
+async function parentHasActiveMarker(
+  ctx: Plugin.Context,
+  sessionID: string,
+): Promise<boolean | undefined> {
+  let parentID: unknown;
+  try {
+    const session = await ctx.session.get({ sessionID });
+    parentID = session?.parentID;
+  } catch (error) {
+    console.error(
+      `[${PLUGIN_ID}] 读取会话父级失败，保留 ${MESSAGE_TOOL_NAME}（session ${sessionID}）:`,
+      error,
+    );
+    return undefined;
+  }
+
+  if (typeof parentID !== "string" || parentID.length === 0) return false;
+
+  try {
+    const active = await ctx.storage.get(storageKey(parentID));
+    return active !== undefined && active !== null;
+  } catch (error) {
+    console.error(
+      `[${PLUGIN_ID}] 读取父会话激活标记失败，保留 ${MESSAGE_TOOL_NAME}（session ${parentID}）:`,
+      error,
+    );
+    return undefined;
+  }
 }
 
 /** 激活标记的生命周期跟随会话：storage 没有 TTL，只有写不回收会随历史会话增长。 */
@@ -1578,6 +1751,8 @@ export default Plugin.define({
       ),
       {
         topic: AUTO_REVIEW_TOPIC,
+        planReview: PLAN_REVIEW_RESULT_TOPIC,
+        codeReview: CODE_REVIEW_RESULT_TOPIC,
         plugin: MESSAGE_TO_PLUGIN,
         parent: MESSAGE_TO_PARENT,
       },
@@ -1594,6 +1769,8 @@ export default Plugin.define({
           ),
           {
             topic: AUTO_REVIEW_TOPIC,
+            planReview: PLAN_REVIEW_RESULT_TOPIC,
+            codeReview: CODE_REVIEW_RESULT_TOPIC,
             plugin: MESSAGE_TO_PLUGIN,
             parent: MESSAGE_TO_PARENT,
           },

@@ -48,6 +48,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 type ContextEvent = {
   sessionID: string;
   system: Array<{ type: "text"; text: string }>;
+  tools: Record<string, { description: string; input: unknown }>;
 };
 type ContextHook = (event: ContextEvent) => Promise<void>;
 
@@ -75,31 +76,154 @@ describe("handleCommandFailure", () => {
 });
 
 describe("registerContextHook", () => {
-  it("stops the request when the activation marker cannot be read", async () => {
+  function event(sessionID: string): ContextEvent {
+    return {
+      sessionID,
+      system: [],
+      tools: {
+        waypoint_message: { description: "waypoint_message", input: {} },
+        other_tool: { description: "other", input: {} },
+      },
+    };
+  }
+
+  async function makeHook(
+    options: {
+      markers?: Record<string, unknown>;
+      markerReadFailsFor?: string[];
+      session?: (sessionID: string) => Promise<{ parentID?: string }>;
+    } = {},
+  ): Promise<{ hook: ContextHook; markers: Record<string, unknown> }> {
     let hook: ContextHook | undefined;
+    const markers = options.markers ?? {};
     const ctx = {
       session: {
         hook: async (_name: string, callback: ContextHook) => {
           hook = callback;
         },
+        get: options.session ?? (async () => ({})),
       },
       storage: {
-        get: async () => {
-          throw new Error("storage down");
+        get: async (key: string) => {
+          if (options.markerReadFailsFor?.includes(key)) {
+            throw new Error("storage down");
+          }
+          return markers[key];
         },
       },
     } as unknown as Parameters<typeof registerContextHook>[0];
 
+    await registerContextHook(ctx);
+    if (hook === undefined) throw new Error("context hook was not registered");
+    return { hook, markers };
+  }
+
+  it("stops the request when the activation marker cannot be read", async () => {
+    const { hook } = await makeHook({
+      markerReadFailsFor: ["active/ses_test"],
+    });
+
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      await registerContextHook(ctx);
-      expect(hook).toBeDefined();
-      await expect(
-        hook!({ sessionID: "ses_test", system: [] }),
-      ).rejects.toThrow("无法读取工作流激活标记");
+      await expect(hook(event("ses_test"))).rejects.toThrow(
+        "无法读取工作流激活标记",
+      );
     } finally {
       logged.mockRestore();
     }
+  });
+
+  it("injects conventions and keeps the tool when this session has a marker", async () => {
+    const { hook } = await makeHook({
+      markers: { "active/ses_test": { task: TASK } },
+    });
+    const context = event("ses_test");
+
+    await hook(context);
+
+    expect(context.system).toHaveLength(1);
+    expect(context.system[0].text).toContain("# plan 的约定");
+    expect(context.tools).toHaveProperty("waypoint_message");
+  });
+
+  it("keeps conventions when the marker points at missing task files", async () => {
+    const { hook } = await makeHook({
+      markers: {
+        "active/ses_test": {
+          task: TASK,
+          plan: path.join(HERE, "docs", "plan", "missing.md"),
+          memory: path.join(HERE, "docs", "memory", "missing.md"),
+        },
+      },
+    });
+    const context = event("ses_test");
+
+    await hook(context);
+
+    expect(context.system).toHaveLength(1);
+    expect(context.system[0].text).toContain("# plan 的约定");
+    expect(context.tools).toHaveProperty("waypoint_message");
+  });
+
+  it("keeps the tool without conventions when only the parent has a marker", async () => {
+    const { hook } = await makeHook({
+      markers: { "active/ses_parent": { task: TASK } },
+      session: async () => ({ parentID: "ses_parent" }),
+    });
+    const context = event("ses_child");
+
+    await hook(context);
+
+    expect(context.system).toEqual([]);
+    expect(context.tools).toHaveProperty("waypoint_message");
+  });
+
+  it("keeps the tool when the parent session lookup fails", async () => {
+    const { hook } = await makeHook({
+      session: async () => {
+        throw new Error("session get boom");
+      },
+    });
+    const context = event("ses_child");
+
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await hook(context);
+    } finally {
+      logged.mockRestore();
+    }
+
+    expect(context.system).toEqual([]);
+    expect(context.tools).toHaveProperty("waypoint_message");
+  });
+
+  it("keeps the tool when the parent marker cannot be read", async () => {
+    const { hook } = await makeHook({
+      markerReadFailsFor: ["active/ses_parent"],
+      session: async () => ({ parentID: "ses_parent" }),
+    });
+    const context = event("ses_child");
+
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await hook(context);
+    } finally {
+      logged.mockRestore();
+    }
+
+    expect(context.system).toEqual([]);
+    expect(context.tools).toHaveProperty("waypoint_message");
+  });
+
+  it("removes the tool when neither this session nor its parent has a marker", async () => {
+    const { hook } = await makeHook();
+    const context = event("ses_child");
+
+    await hook(context);
+
+    expect(context.system).toEqual([]);
+    expect(context.tools).not.toHaveProperty("waypoint_message");
+    expect(context.tools).toHaveProperty("other_tool");
   });
 });
 
@@ -171,6 +295,11 @@ describe("plugin setup", () => {
 
     expect(tools.map((tool) => tool.name)).toEqual(["waypoint_message"]);
     expect(tools[0].description).toContain("auto-review.result");
+    expect(tools[0].description).toContain("plan-review.result");
+    expect(tools[0].description).toContain("code-review.result");
+    const schemaText = JSON.stringify(tools[0].input);
+    expect(schemaText).toContain("plan-review.result");
+    expect(schemaText).toContain("code-review.result");
     expect(tools[0].input).toMatchObject({
       type: "object",
       required: ["topic"],
@@ -213,6 +342,9 @@ describe("plugin setup", () => {
       expect(content).toContain("全仓只读检索");
       expect(content).toContain("还有没有别处");
       expect(content).toContain("一次修全");
+      expect(content).toContain("waypoint_message");
+      expect(content).toContain("不要手改状态行");
+      expect(content).toContain("不调用工具");
     }
     expect(reviews["plan-review.md"]).toMatch(/^### 交付前自检$/m);
 
@@ -480,6 +612,7 @@ type GateInput = Parameters<GateRun>[1];
 function describeReviewCommand(config: {
   label: string;
   command: string;
+  topic: string;
   summary: string;
   run: GateRun;
   advanceFrom: string;
@@ -588,6 +721,9 @@ function describeReviewCommand(config: {
       expect(text).not.toContain("<memory>");
       expect(text).toContain(config.promptReviewing);
       expect(text).toContain(config.promptPassed);
+      expect(text).toContain("waypoint_message");
+      expect(text).toContain(config.topic);
+      expect(text).not.toContain("才只把值改成");
     });
 
     it("reruns without touching the plan bytes", async () => {
@@ -688,6 +824,7 @@ function describeReviewCommand(config: {
 describeReviewCommand({
   label: "planReviewTask",
   command: "plan-review",
+  topic: "plan-review.result",
   summary: "方案复核",
   run: planReviewTask,
   advanceFrom: PLAN_DISCUSSION_STATUS,
@@ -699,6 +836,7 @@ describeReviewCommand({
 describeReviewCommand({
   label: "codeReviewTask",
   command: "code-review",
+  topic: "code-review.result",
   summary: "实现复核",
   run: codeReviewTask,
   advanceFrom: CODING_STATUS,
@@ -749,6 +887,7 @@ describe("waypoint_message", () => {
     options: {
       active?: unknown;
       activeSequence?: unknown[];
+      childActive?: unknown;
       parentID?: string | null;
       callerGetFails?: boolean;
       syntheticFails?: boolean;
@@ -793,6 +932,11 @@ describe("waypoint_message", () => {
       },
       storage: {
         get: async (key: string) => {
+          if (key === "active/ses_child") {
+            return Object.hasOwn(options, "childActive")
+              ? options.childActive
+              : undefined;
+          }
           if (key !== "active/ses_parent") return undefined;
           if (options.activeSequence !== undefined) {
             return options.activeSequence.shift();
@@ -1058,6 +1202,194 @@ describe("waypoint_message", () => {
     expect(synthetic[0].text).not.toContain(other);
   });
 
+  it("writes 方案复核通过 on a plan-review pass", async () => {
+    fs.writeFileSync(planPath, planText(PLAN_REVIEWING_STATUS));
+    const { tool, synthetic } = await makeHarness();
+
+    const result = await tool.execute(
+      {
+        topic: "plan-review.result",
+        payload: { task: TASK, conclusion: "pass" },
+      },
+      { sessionID: "ses_parent" },
+    );
+
+    expect(result.content).toContain(PLAN_APPROVED_STATUS);
+    expect(fs.readFileSync(planPath, "utf8")).toBe(
+      planText(PLAN_APPROVED_STATUS),
+    );
+    expect(synthetic).toEqual([]);
+  });
+
+  it("writes 实现复核通过 on a code-review pass", async () => {
+    fs.writeFileSync(planPath, planText(IMPLEMENTATION_REVIEWING_STATUS));
+    const { tool, synthetic } = await makeHarness();
+
+    const result = await tool.execute(
+      {
+        topic: "code-review.result",
+        payload: { task: TASK, conclusion: "pass" },
+      },
+      { sessionID: "ses_parent" },
+    );
+
+    expect(result.content).toContain(SEDIMENT_STATUS);
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText(SEDIMENT_STATUS));
+    expect(synthetic).toEqual([]);
+  });
+
+  it("accepts a repeated pass when already at the target status", async () => {
+    const content = planText(PLAN_APPROVED_STATUS);
+    fs.writeFileSync(planPath, content);
+    const { tool } = await makeHarness();
+
+    const result = await tool.execute(
+      {
+        topic: "plan-review.result",
+        payload: { task: TASK, conclusion: "pass" },
+      },
+      { sessionID: "ses_parent" },
+    );
+
+    expect(result.content).toContain("无需重复写入");
+    expect(fs.readFileSync(planPath, "utf8")).toBe(content);
+  });
+
+  it("rejects pass outside the matching reviewing status", async () => {
+    const content = planText(CODING_STATUS);
+    fs.writeFileSync(planPath, content);
+    const { tool } = await makeHarness();
+
+    await expect(
+      tool.execute(
+        {
+          topic: "plan-review.result",
+          payload: { task: TASK, conclusion: "pass" },
+        },
+        { sessionID: "ses_parent" },
+      ),
+    ).rejects.toThrow(PLAN_REVIEWING_STATUS);
+    expect(fs.readFileSync(planPath, "utf8")).toBe(content);
+  });
+
+  it("reports an empty status without blank quotes", async () => {
+    const content = planText("");
+    fs.writeFileSync(planPath, content);
+    const { tool } = await makeHarness();
+
+    await expect(
+      tool.execute(
+        {
+          topic: "plan-review.result",
+          payload: { task: TASK, conclusion: "pass" },
+        },
+        { sessionID: "ses_parent" },
+      ),
+    ).rejects.toThrow("空串");
+    expect(fs.readFileSync(planPath, "utf8")).toBe(content);
+  });
+
+  it("rejects a review result whose task does not match", async () => {
+    const content = planText(PLAN_REVIEWING_STATUS);
+    fs.writeFileSync(planPath, content);
+    const { tool } = await makeHarness();
+
+    await expect(
+      tool.execute(
+        {
+          topic: "plan-review.result",
+          payload: { task: "other", conclusion: "pass" },
+        },
+        { sessionID: "ses_parent" },
+      ),
+    ).rejects.toThrow("不一致");
+    expect(fs.readFileSync(planPath, "utf8")).toBe(content);
+  });
+
+  it("rejects a review result from a subagent even when the parent has a marker", async () => {
+    const content = planText(PLAN_REVIEWING_STATUS);
+    fs.writeFileSync(planPath, content);
+    const { tool } = await makeHarness();
+
+    await expect(
+      tool.execute(
+        {
+          topic: "plan-review.result",
+          payload: { task: TASK, conclusion: "pass" },
+        },
+        { sessionID: "ses_child" },
+      ),
+    ).rejects.toThrow("/plan-start");
+    expect(fs.readFileSync(planPath, "utf8")).toBe(content);
+  });
+
+  it("accepts a fail review result without changing the plan", async () => {
+    const content = planText(IMPLEMENTATION_REVIEWING_STATUS);
+    fs.writeFileSync(planPath, content);
+    const { tool } = await makeHarness();
+
+    const result = await tool.execute(
+      {
+        topic: "code-review.result",
+        payload: { task: TASK, conclusion: "fail" },
+      },
+      { sessionID: "ses_parent" },
+    );
+
+    expect(result.content).toContain("fail");
+    expect(fs.readFileSync(planPath, "utf8")).toBe(content);
+  });
+
+  it("rejects fail outside the matching reviewing status", async () => {
+    const content = planText(SEDIMENT_STATUS);
+    fs.writeFileSync(planPath, content);
+    const { tool } = await makeHarness();
+
+    await expect(
+      tool.execute(
+        {
+          topic: "code-review.result",
+          payload: { task: TASK, conclusion: "fail" },
+        },
+        { sessionID: "ses_parent" },
+      ),
+    ).rejects.toThrow(IMPLEMENTATION_REVIEWING_STATUS);
+    expect(fs.readFileSync(planPath, "utf8")).toBe(content);
+  });
+
+  it("stops a review pass when the status changes between the two reads", async () => {
+    fs.writeFileSync(planPath, planText(PLAN_REVIEWING_STATUS));
+    let planReads = 0;
+    readFileHook.beforeRead = (file) => {
+      if (path.resolve(file) !== path.resolve(planPath)) return;
+      planReads += 1;
+      if (planReads === 2) {
+        fs.writeFileSync(planPath, planText("知识已沉淀"));
+      }
+    };
+
+    try {
+      const { tool } = await makeHarness();
+
+      const error = await tool
+        .execute(
+          {
+            topic: "plan-review.result",
+            payload: { task: TASK, conclusion: "pass" },
+          },
+          { sessionID: "ses_parent" },
+        )
+        .catch((reason) => reason);
+
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain("状态在读取后发生了变化");
+      expect((error as Error).message).toContain("重跑 `/plan-review`");
+      expect(fs.readFileSync(planPath, "utf8")).toBe(planText("知识已沉淀"));
+    } finally {
+      readFileHook.beforeRead = undefined;
+    }
+  });
+
   it("leaves the plan unchanged when the tool is not called", () => {
     expect(fs.readFileSync(planPath, "utf8")).toBe(planText("执行中"));
   });
@@ -1252,6 +1584,8 @@ describe("closeTask", () => {
       await expect(closeTask(ctx, input)).resolves.toBeUndefined();
       expect(synthetic).toHaveLength(1);
       expect(synthetic[0].text).toContain("未清理");
+      expect(synthetic[0].text).toContain("只会在会话删除时");
+      expect(synthetic[0].text).not.toContain("下次请求");
     } finally {
       logged.mockRestore();
     }

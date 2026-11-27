@@ -8,13 +8,13 @@
 
 /** 方案复核门禁的入口状态；`/plan-review` 认它并推进。 */
 export const PLAN_DISCUSSION_STATUS = "方案讨论";
-/** 方案复核中：复核启动时由 `/plan-review` 写入，通过时由提示词写回通过态。 */
+/** 方案复核中：复核启动时由 `/plan-review` 写入，通过时由插件写入通过态。 */
 export const PLAN_REVIEWING_STATUS = "方案复核中";
 /** 方案复核通过：编码门禁的入口状态。 */
 export const PLAN_APPROVED_STATUS = "方案复核通过";
 /** 编码门禁放行后写回的状态；再次运行 `/code` 时也认它。 */
 export const CODING_STATUS = "执行中";
-/** 实现复核中：复核启动时由 `/code-review` 写入，通过时由提示词写回通过态。 */
+/** 实现复核中：复核启动时由 `/code-review` 写入，通过时由插件写入通过态。 */
 export const IMPLEMENTATION_REVIEWING_STATUS = "实现复核中";
 /** 沉淀门禁：由人写；`/plan-sediment` 只认它。 */
 export const SEDIMENT_STATUS = "实现复核通过";
