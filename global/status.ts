@@ -1,16 +1,21 @@
 /**
- * Plan 的 `> 工作流状态` 行：定位状态值，并判定编码 / 沉淀 / 关闭三个门禁。
+ * Plan 的 `> 工作流状态` 行：定位状态值，并判定方案复核 / 编码 / 实现复核 /
+ * 沉淀 / 关闭五个门禁。
  *
  * 只做纯文本读取，不读写文件；所有偏移量都基于传入的完整内容，
  * 因此 BOM、行尾（`\r\n` / `\n`）、冒号样式与空白都能原样保留。
  */
 
-/** 编码门禁的入口状态：方案复核由人拍板后写入。 */
+/** 方案复核门禁的入口状态；`/plan-review` 认它并推进。 */
+export const PLAN_DISCUSSION_STATUS = "方案讨论";
+/** 方案复核中：复核启动时由 `/plan-review` 写入，通过时由提示词写回通过态。 */
+export const PLAN_REVIEWING_STATUS = "方案复核中";
+/** 方案复核通过：编码门禁的入口状态。 */
 export const PLAN_APPROVED_STATUS = "方案复核通过";
 /** 编码门禁放行后写回的状态；再次运行 `/code` 时也认它。 */
 export const CODING_STATUS = "执行中";
-/** 编码阶段之后的状态；`/code` 在这些状态下停下，并提示先改回 `执行中`。 */
-const REVIEWING_STATUS = "实现复核中";
+/** 实现复核中：复核启动时由 `/code-review` 写入，通过时由提示词写回通过态。 */
+export const IMPLEMENTATION_REVIEWING_STATUS = "实现复核中";
 /** 沉淀门禁：由人写；`/plan-sediment` 只认它。 */
 export const SEDIMENT_STATUS = "实现复核通过";
 /** 删除门禁：沉淀收尾由提示词写入；`/plan-close` 只认它。 */
@@ -33,7 +38,7 @@ export type StatusDecision =
   | { action: "continue" }
   | { action: "stop"; reason: string };
 
-/** 编码门禁：放行时用 `next` 指出要写回的状态值；已在执行中则不带 `next`。 */
+/** 编码与复核门禁：放行时用 `next` 指出要写回的状态值；已在该状态则不带 `next`。 */
 export type CodeDecision =
   | { action: "continue"; next?: string }
   | { action: "stop"; reason: string };
@@ -88,6 +93,120 @@ export function replaceStatus(
 }
 
 /**
+ * 方案复核门禁：`方案讨论` 放行，并要求把状态写成 `方案复核中`；
+ * `方案复核中` 放行，重复运行不再改状态。已经越过复核的状态停下并指路：
+ * `方案复核通过` 指向 `/code`，`执行中` 指向 `/code`，`实现复核中` 指向
+ * `/code-review`，`实现复核通过` 指向 `/plan-sediment`，`知识已沉淀` 指向关闭。
+ */
+export function decidePlanReview(status: string | undefined): CodeDecision {
+  if (status === undefined) return missingLine();
+  if (status.length === 0) return emptyStatus();
+
+  if (status === PLAN_DISCUSSION_STATUS) {
+    return { action: "continue", next: PLAN_REVIEWING_STATUS };
+  }
+
+  if (status === PLAN_REVIEWING_STATUS) return { action: "continue" };
+
+  if (status === PLAN_APPROVED_STATUS) {
+    return {
+      action: "stop",
+      reason: `当前状态是 \`${PLAN_APPROVED_STATUS}\`，方案复核已经通过。请直接运行 \`/code\` 开始编码。已停止，未写入任何文件。`,
+    };
+  }
+
+  if (status === CODING_STATUS) {
+    return {
+      action: "stop",
+      reason: `当前状态是 \`${CODING_STATUS}\`，方案复核已经通过，正在编码。请直接运行 \`/code\` 继续。已停止，未写入任何文件。`,
+    };
+  }
+
+  if (status === IMPLEMENTATION_REVIEWING_STATUS) {
+    return {
+      action: "stop",
+      reason: `当前状态是 \`${IMPLEMENTATION_REVIEWING_STATUS}\`，方案复核已经通过，正在实现复核。请运行 \`/code-review\`。已停止，未写入任何文件。`,
+    };
+  }
+
+  if (status === SEDIMENT_STATUS) {
+    return {
+      action: "stop",
+      reason: `当前状态是 \`${SEDIMENT_STATUS}\`，实现复核已经通过。请直接运行 \`/plan-sediment\` 进入沉淀。已停止，未写入任何文件。`,
+    };
+  }
+
+  if (status === CLOSE_STATUS) {
+    return {
+      action: "stop",
+      reason: `当前状态是 \`${CLOSE_STATUS}\`，任务已完成。请直接运行 \`/plan-close\` 删除任务文件。已停止，未写入任何文件。`,
+    };
+  }
+
+  return {
+    action: "stop",
+    reason: `当前状态是 \`${status}\`，只有 \`${PLAN_DISCUSSION_STATUS}\` 或 \`${PLAN_REVIEWING_STATUS}\` 可以开始方案复核。新任务请先运行 \`/plan-start\`；方案已经复核通过请运行 \`/code\`。已停止，未写入任何文件。`,
+  };
+}
+
+/**
+ * 实现复核门禁：`执行中` 放行，并要求把状态写成 `实现复核中`；`实现复核中`
+ * 放行，重复运行不再改状态。已经越过复核的状态停下并指路：`实现复核通过`
+ * 指向沉淀，`知识已沉淀` 指向关闭；`方案讨论` / `方案复核中` 指向 `/plan-review`，
+ * `方案复核通过` 指向 `/code`。
+ */
+export function decideCodeReview(status: string | undefined): CodeDecision {
+  if (status === undefined) return missingLine();
+  if (status.length === 0) return emptyStatus();
+
+  if (status === CODING_STATUS) {
+    return { action: "continue", next: IMPLEMENTATION_REVIEWING_STATUS };
+  }
+
+  if (status === IMPLEMENTATION_REVIEWING_STATUS) return { action: "continue" };
+
+  if (status === SEDIMENT_STATUS) {
+    return {
+      action: "stop",
+      reason: `当前状态是 \`${SEDIMENT_STATUS}\`，实现复核已经通过。请直接运行 \`/plan-sediment\` 进入沉淀。已停止，未写入任何文件。`,
+    };
+  }
+
+  if (status === CLOSE_STATUS) {
+    return {
+      action: "stop",
+      reason: `当前状态是 \`${CLOSE_STATUS}\`，沉淀已完成。请直接运行 \`/plan-close\` 删除任务文件。已停止，未写入任何文件。`,
+    };
+  }
+
+  if (status === PLAN_DISCUSSION_STATUS) {
+    return {
+      action: "stop",
+      reason: `当前状态是 \`${PLAN_DISCUSSION_STATUS}\`，还没有进入编码阶段。请先运行 \`/plan-review\` 完成方案复核。已停止，未写入任何文件。`,
+    };
+  }
+
+  if (status === PLAN_REVIEWING_STATUS) {
+    return {
+      action: "stop",
+      reason: `当前状态是 \`${PLAN_REVIEWING_STATUS}\`，方案复核还在进行。请运行 \`/plan-review\`。已停止，未写入任何文件。`,
+    };
+  }
+
+  if (status === PLAN_APPROVED_STATUS) {
+    return {
+      action: "stop",
+      reason: `当前状态是 \`${PLAN_APPROVED_STATUS}\`，还没有进入编码阶段。请先运行 \`/code\` 开始编码。已停止，未写入任何文件。`,
+    };
+  }
+
+  return {
+    action: "stop",
+    reason: `当前状态是 \`${status}\`，只有 \`${CODING_STATUS}\` 或 \`${IMPLEMENTATION_REVIEWING_STATUS}\` 可以开始实现复核。请先运行 \`/code\` 完成编码。已停止，未写入任何文件。`,
+  };
+}
+
+/**
  * 编码门禁：`方案复核通过` 放行，并要求把状态写成 `执行中`；`执行中` 放行，
  * 重复运行不再改状态；复核中的状态提示改回 `执行中`；`知识已沉淀` 指向关闭。
  */
@@ -108,7 +227,10 @@ export function decideCode(status: string | undefined): CodeDecision {
     };
   }
 
-  if (status === REVIEWING_STATUS || status === SEDIMENT_STATUS) {
+  if (
+    status === IMPLEMENTATION_REVIEWING_STATUS ||
+    status === SEDIMENT_STATUS
+  ) {
     return {
       action: "stop",
       reason: `当前状态是 \`${status}\`，编码阶段已经结束。如需继续编码，请先把状态改回 \`${CODING_STATUS}\`；否则请继续复核流程。已停止，未写入任何文件。`,

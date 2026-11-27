@@ -24,7 +24,7 @@ function templateSections(): string[] {
 
 /** 约定文件「各节职责」里以反引号标出的标题，按出现顺序。 */
 function conventionSections(): string[] {
-  const file = read("plan-conventions.md");
+  const file = read("plan-start-conventions.md");
   const start = file.indexOf("## 各节职责");
   const section = file.slice(start).split(/\n## /)[0];
   return [...section.matchAll(/^\s*- `(#{2,3} [^`]+)`/gm)].map(([, heading]) =>
@@ -62,7 +62,7 @@ describe("plan 约定", () => {
   });
 
   it("范围只说明两段各用一张表，不复述模板表头", () => {
-    const file = read("plan-conventions.md");
+    const file = read("plan-start-conventions.md");
     expect(file).toContain("两段各用一张表");
     expect(file).not.toContain("| # | 内容 |");
     expect(file).not.toContain("| 路径 | 做什么 |");

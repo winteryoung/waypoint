@@ -8,22 +8,29 @@ import {
   recoverPartialClose,
 } from "./close.ts";
 import {
-  CODING_STATUS,
+  PLAN_DISCUSSION_STATUS,
   SEDIMENT_STATUS,
   decideClose,
   decideCode,
+  decideCodeReview,
+  decidePlanReview,
   decideSediment,
   locateStatus,
   replaceStatus,
 } from "./status.ts";
+import type { CodeDecision } from "./status.ts";
 
 /**
- * waypoint：工作流起点、编码、沉淀与收尾。
+ * waypoint：工作流起点、方案复核、编码、实现复核、沉淀与收尾。
  *
  * `/plan-start [task]` 只在当前会话执行：
  * 1. 从调用会话解析项目根，确保 `docs/plan/<task>.md` 与 `docs/memory/<task>.md` 存在；
  * 2. 按 sessionID 写入激活标记；
  * 3. 以 synthetic 消息交接，要求当前会话实际读取两份文件并报告 `> 工作流状态`。
+ *
+ * `/plan-review [task]` 认 `方案讨论` 与 `方案复核中`：前者启动时只把状态行写成
+ * `方案复核中`，其余字节不动；放行后把 `plan-review.md` 的复核协议交给当前会话，
+ * 由模型起只读子代理复核方案，通过时由提示词写回 `方案复核通过`。
  *
  * `/plan-sediment [task]` 复用同一条任务定位规则：只认 `实现复核通过`，
  * 把 `plan-sediment.md` 的沉淀清单交给模型；沉淀由人提交，命令不写任何文件。
@@ -31,6 +38,10 @@ import {
  * `/code [task]` 认 `方案复核通过` 与 `执行中`：前者启动时只把状态行写成
  * `执行中`，其余字节不动；放行后把 `code.md` 的一句话交接交给当前会话，
  * 由模型起子代理完成编码与测试。
+ *
+ * `/code-review [task]` 认 `执行中` 与 `实现复核中`：前者启动时只把状态行写成
+ * `实现复核中`，其余字节不动；放行后把 `code-review.md` 的复核协议交给当前会话，
+ * 由模型起只读子代理复核实现，通过时由提示词写回 `实现复核通过`。
  *
  * `/plan-close [task]` 只认 `知识已沉淀`，不交给模型：由代码校验两节、工作区与入库
  * 状态后删除任务文件并提交，成功用 synthetic 报告，失败直接抛错。
@@ -42,10 +53,12 @@ import {
 
 const PLUGIN_ID = "waypoint";
 const START_COMMAND = "plan-start";
+const PLAN_REVIEW_COMMAND = "plan-review";
 const CODE_COMMAND = "code";
+const CODE_REVIEW_COMMAND = "code-review";
 const SEDIMENT_COMMAND = "plan-sediment";
 const CLOSE_COMMAND = "plan-close";
-const INITIAL_STATUS = "方案讨论";
+const INITIAL_STATUS = PLAN_DISCUSSION_STATUS;
 const TASK_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
 const STORAGE_PREFIX = "active/";
 const PLAN_PREFIX = "docs/plan/";
@@ -312,8 +325,8 @@ async function readPluginFile(
 
 async function readConventions(suffix = ""): Promise<string> {
   return readPluginFile(
-    path.join(pluginDirectory(suffix), "plan-conventions.md"),
-    "plan-conventions.md",
+    path.join(pluginDirectory(suffix), "plan-start-conventions.md"),
+    "plan-start-conventions.md",
     "约定",
     suffix,
   );
@@ -723,7 +736,7 @@ async function resolveTaskTarget(
   return { ok: true, target };
 }
 
-/** 解析并校验当前会话的任务；`/code`、`/plan-sediment` 与 `/plan-close` 共用的前置步骤。 */
+/** 解析并校验当前会话的任务；各门禁命令与 `/plan-close` 共用的前置步骤。 */
 async function resolveTaskContext(
   ctx: Plugin.Context,
   input: CommandInput,
@@ -821,28 +834,39 @@ async function startTask(
 }
 
 // ---------------------------------------------------------------------------
-// /code：编码门禁、推进状态，并把一句话交接交给当前会话。
+// 状态推进与交接的共用例程：读 plan → 判门禁 → 读提示词 → 重读校验 → 只改状态值 → 交接。
+// `/code`、`/plan-review` 与 `/code-review` 共用，顺序与既有 `/code` 行为一致。
 // ---------------------------------------------------------------------------
 
+type TransitionCommand = {
+  /** 命令名（不含 `/`），用于失败文案里的“请重跑”。 */
+  command: string;
+  /** 插件目录下的提示词文件名。 */
+  promptFile: string;
+  /** 门禁判定；返回 `next` 时在本例程内推进状态。 */
+  decide: (status: string | undefined) => CodeDecision;
+};
+
 /** 放行后只在需要推进时改写状态行；提示词读不到就停，不先改状态。 */
-export async function codeTask(
+async function runTransitionCommand(
   ctx: Plugin.Context,
   input: CommandInput,
+  step: TransitionCommand,
 ): Promise<void> {
   const { target } = await resolveTaskContext(ctx, input);
 
   const originalPlan = await readPlanOrStop(target.planAbsolute);
   const originalStatus = locateStatus(originalPlan)?.status;
-  const decision = decideCode(originalStatus);
+  const decision = step.decide(originalStatus);
   if (decision.action === "stop") throw new StopError(decision.reason);
 
-  const codeTemplate = await readPluginFile(
-    path.join(pluginDirectory(), "code.md"),
-    "code.md",
+  const template = await readPluginFile(
+    path.join(pluginDirectory(), step.promptFile),
+    step.promptFile,
     "提示词",
   );
 
-  let advanced = false;
+  let advancedStatus: string | undefined;
   if (decision.next !== undefined) {
     // 约定要求改写前重读：这期间 plan 可能被人或另一个会话改过。
     const latestPlan = await readPlanOrStop(target.planAbsolute);
@@ -854,7 +878,7 @@ export async function codeTask(
       throw new StopError(
         `Plan 的状态在读取后发生了变化（现在是 \`${
           latestLocation?.status ?? "缺失"
-        }\`）。已停止，未写入任何文件；请确认后重跑 \`/code\`。`,
+        }\`）。已停止，未写入任何文件；请确认后重跑 \`/${step.command}\`。`,
       );
     }
 
@@ -872,30 +896,75 @@ export async function codeTask(
         )}）。已停止，状态未改变。`,
       );
     }
-    advanced = true;
+    advancedStatus = decision.next;
   }
 
   try {
     await ctx.session.synthetic({
       sessionID: input.sessionID,
-      text: fillPrompt(codeTemplate, {
+      text: fillPrompt(template, {
         task: target.task,
         plan: target.planAbsolute,
         memory: target.memoryAbsolute,
       }),
-      description: summarizePrompt(codeTemplate),
+      description: summarizePrompt(template),
       resume: true,
       delivery: input.delivery,
     });
   } catch (error) {
     throw new StopError(
-      advanced
-        ? `状态已写入 \`${CODING_STATUS}\`，但交接没有发出（${errorMessage(
+      advancedStatus !== undefined
+        ? `状态已写入 \`${advancedStatus}\`，但交接没有发出（${errorMessage(
             error,
-          )}）。已停止；直接重跑 \`/code\` 即可补发，无需改状态。`
+          )}）。已停止；直接重跑 \`/${step.command}\` 即可补发，无需改状态。`
         : `交接没有发出（${errorMessage(error)}）。已停止，状态未改变。`,
     );
   }
+}
+
+// ---------------------------------------------------------------------------
+// /plan-review：方案复核门禁、推进状态，并把复核协议交给当前会话。
+// ---------------------------------------------------------------------------
+
+export async function planReviewTask(
+  ctx: Plugin.Context,
+  input: CommandInput,
+): Promise<void> {
+  await runTransitionCommand(ctx, input, {
+    command: PLAN_REVIEW_COMMAND,
+    promptFile: "plan-review.md",
+    decide: decidePlanReview,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// /code：编码门禁、推进状态，并把一句话交接交给当前会话。
+// ---------------------------------------------------------------------------
+
+export async function codeTask(
+  ctx: Plugin.Context,
+  input: CommandInput,
+): Promise<void> {
+  await runTransitionCommand(ctx, input, {
+    command: CODE_COMMAND,
+    promptFile: "code.md",
+    decide: decideCode,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// /code-review：实现复核门禁、推进状态，并把复核协议交给当前会话。
+// ---------------------------------------------------------------------------
+
+export async function codeReviewTask(
+  ctx: Plugin.Context,
+  input: CommandInput,
+): Promise<void> {
+  await runTransitionCommand(ctx, input, {
+    command: CODE_REVIEW_COMMAND,
+    promptFile: "code-review.md",
+    decide: decideCodeReview,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1050,7 +1119,7 @@ export async function closeTask(
 // 命令与 hook 注册。
 // ---------------------------------------------------------------------------
 
-/** 四个命令共用同一层：捕获任务异常并交给 `handleCommandFailure` 收口。 */
+/** 所有命令共用同一层：捕获任务异常并交给 `handleCommandFailure` 收口。 */
 function makeCommand(
   ctx: Plugin.Context,
   name: string,
@@ -1189,9 +1258,27 @@ export default Plugin.define({
       editor.add(
         makeCommand(
           ctx,
+          PLAN_REVIEW_COMMAND,
+          // 与 plan-review.md 首行一致，由 index.test.ts 绑定。
+          "方案复核",
+          planReviewTask,
+        ),
+      );
+      editor.add(
+        makeCommand(
+          ctx,
           CODE_COMMAND,
           "校验处于方案复核通过或执行中，把编码与测试交给当前会话；前者把状态推进到执行中",
           codeTask,
+        ),
+      );
+      editor.add(
+        makeCommand(
+          ctx,
+          CODE_REVIEW_COMMAND,
+          // 与 code-review.md 首行一致，由 index.test.ts 绑定。
+          "实现复核",
+          codeReviewTask,
         ),
       );
       editor.add(

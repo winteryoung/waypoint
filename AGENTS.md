@@ -20,7 +20,7 @@
 
 ## plan 模板与约定
 
-改 `global/templates/plan.md` 的标题结构时，同步 `global/plan-conventions.md` 的「各节职责」；两边由 `global/plan-conventions.test.ts` 校验。
+改 `global/templates/plan.md` 的标题结构时，同步 `global/plan-start-conventions.md` 的「各节职责」；两边由 `global/plan-start-conventions.test.ts` 校验。
 
 ## 手动安装原则
 

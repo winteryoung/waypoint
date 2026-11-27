@@ -2,10 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   CLOSE_STATUS,
   CODING_STATUS,
+  IMPLEMENTATION_REVIEWING_STATUS,
   PLAN_APPROVED_STATUS,
+  PLAN_DISCUSSION_STATUS,
+  PLAN_REVIEWING_STATUS,
   SEDIMENT_STATUS,
   decideClose,
   decideCode,
+  decideCodeReview,
+  decidePlanReview,
   decideSediment,
   locateStatus,
   replaceStatus,
@@ -98,7 +103,7 @@ describe("decideCode", () => {
     expect(decideCode(CODING_STATUS)).toEqual({ action: "continue" });
   });
 
-  it.each(["方案讨论", "方案复核中", "完成"])(
+  it.each([PLAN_DISCUSSION_STATUS, PLAN_REVIEWING_STATUS, "完成"])(
     "stops on %s and points to plan review",
     (status) => {
       const decision = decideCode(status);
@@ -141,6 +146,176 @@ describe("decideCode", () => {
 
   it("stops when the value is empty", () => {
     const decision = decideCode("");
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") expect(decision.reason).toContain("为空");
+  });
+});
+
+describe("decidePlanReview", () => {
+  it("advances from plan discussion", () => {
+    expect(decidePlanReview(PLAN_DISCUSSION_STATUS)).toEqual({
+      action: "continue",
+      next: PLAN_REVIEWING_STATUS,
+    });
+  });
+
+  it("allows a second run while plan review is in progress", () => {
+    expect(decidePlanReview(PLAN_REVIEWING_STATUS)).toEqual({
+      action: "continue",
+    });
+  });
+
+  it("points to /code once plan review has passed", () => {
+    const decision = decidePlanReview(PLAN_APPROVED_STATUS);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain(PLAN_APPROVED_STATUS);
+      expect(decision.reason).toContain("/code");
+    }
+  });
+
+  it("stops during coding and points only to /code", () => {
+    const decision = decidePlanReview(CODING_STATUS);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain(CODING_STATUS);
+      expect(decision.reason).toContain("`/code`");
+      expect(decision.reason).not.toContain("/code-review");
+    }
+  });
+
+  it("stops during implementation review and points to /code-review", () => {
+    const decision = decidePlanReview(IMPLEMENTATION_REVIEWING_STATUS);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain(IMPLEMENTATION_REVIEWING_STATUS);
+      expect(decision.reason).toContain("/code-review");
+      expect(decision.reason).not.toContain("`/code`");
+      expect(decision.reason).not.toContain("/plan-sediment");
+    }
+  });
+
+  it("stops after implementation review and points to /plan-sediment", () => {
+    const decision = decidePlanReview(SEDIMENT_STATUS);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain(SEDIMENT_STATUS);
+      expect(decision.reason).toContain("/plan-sediment");
+      expect(decision.reason).not.toContain("`/code`");
+    }
+  });
+
+  it("points to /plan-close once the task is done", () => {
+    const decision = decidePlanReview(CLOSE_STATUS);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain(CLOSE_STATUS);
+      expect(decision.reason).toContain("/plan-close");
+    }
+  });
+
+  it("stops on an unknown status and points at the workflow commands", () => {
+    const decision = decidePlanReview("完成");
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain("完成");
+      expect(decision.reason).toContain("/plan-start");
+      expect(decision.reason).toContain("/code");
+    }
+  });
+
+  it("stops when the line is missing", () => {
+    const decision = decidePlanReview(undefined);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") expect(decision.reason).toContain("缺少");
+  });
+
+  it("stops when the value is empty", () => {
+    const decision = decidePlanReview("");
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") expect(decision.reason).toContain("为空");
+  });
+});
+
+describe("decideCodeReview", () => {
+  it("advances from coding", () => {
+    expect(decideCodeReview(CODING_STATUS)).toEqual({
+      action: "continue",
+      next: IMPLEMENTATION_REVIEWING_STATUS,
+    });
+  });
+
+  it("allows a second run while implementation review is in progress", () => {
+    expect(decideCodeReview(IMPLEMENTATION_REVIEWING_STATUS)).toEqual({
+      action: "continue",
+    });
+  });
+
+  it("points to /plan-sediment once implementation review has passed", () => {
+    const decision = decideCodeReview(SEDIMENT_STATUS);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain(SEDIMENT_STATUS);
+      expect(decision.reason).toContain("/plan-sediment");
+    }
+  });
+
+  it("points to /plan-close once the task is done", () => {
+    const decision = decideCodeReview(CLOSE_STATUS);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain(CLOSE_STATUS);
+      expect(decision.reason).toContain("/plan-close");
+    }
+  });
+
+  it("stops during plan discussion and points to /plan-review", () => {
+    const decision = decideCodeReview(PLAN_DISCUSSION_STATUS);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain(PLAN_DISCUSSION_STATUS);
+      expect(decision.reason).toContain("/plan-review");
+      expect(decision.reason).not.toContain("`/code`");
+    }
+  });
+
+  it("stops during plan review and points to /plan-review", () => {
+    const decision = decideCodeReview(PLAN_REVIEWING_STATUS);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain(PLAN_REVIEWING_STATUS);
+      expect(decision.reason).toContain("/plan-review");
+      expect(decision.reason).not.toContain("`/code`");
+    }
+  });
+
+  it("stops on plan approval and points to /code", () => {
+    const decision = decideCodeReview(PLAN_APPROVED_STATUS);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain(PLAN_APPROVED_STATUS);
+      expect(decision.reason).toContain("`/code`");
+      expect(decision.reason).not.toContain("/code-review");
+    }
+  });
+
+  it("stops on an unknown status and points at the workflow commands", () => {
+    const decision = decideCodeReview("完成");
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain("完成");
+      expect(decision.reason).toContain("/code");
+    }
+  });
+
+  it("stops when the line is missing", () => {
+    const decision = decideCodeReview(undefined);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") expect(decision.reason).toContain("缺少");
+  });
+
+  it("stops when the value is empty", () => {
+    const decision = decideCodeReview("");
     expect(decision.action).toBe("stop");
     if (decision.action === "stop") expect(decision.reason).toContain("为空");
   });
