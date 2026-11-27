@@ -8,14 +8,17 @@ import {
   recoverPartialClose,
 } from "./close.ts";
 import {
+  CODING_STATUS,
   SEDIMENT_STATUS,
   decideClose,
+  decideCode,
   decideSediment,
   locateStatus,
+  replaceStatus,
 } from "./status.ts";
 
 /**
- * waypoint：工作流起点、沉淀与收尾。
+ * waypoint：工作流起点、编码、沉淀与收尾。
  *
  * `/plan-start [task]` 只在当前会话执行：
  * 1. 从调用会话解析项目根，确保 `docs/plan/<task>.md` 与 `docs/memory/<task>.md` 存在；
@@ -24,6 +27,10 @@ import {
  *
  * `/plan-sediment [task]` 复用同一条任务定位规则：只认 `实现复核通过`，
  * 把 `plan-sediment.md` 的沉淀清单交给模型；沉淀由人提交，命令不写任何文件。
+ *
+ * `/code [task]` 认 `方案复核通过` 与 `执行中`：前者启动时只把状态行写成
+ * `执行中`，其余字节不动；放行后把 `code.md` 的一句话交接交给当前会话，
+ * 由模型起子代理完成编码与测试。
  *
  * `/plan-close [task]` 只认 `知识已沉淀`，不交给模型：由代码校验两节、工作区与入库
  * 状态后删除任务文件并提交，成功用 synthetic 报告，失败直接抛错。
@@ -35,6 +42,7 @@ import {
 
 const PLUGIN_ID = "waypoint";
 const START_COMMAND = "plan-start";
+const CODE_COMMAND = "code";
 const SEDIMENT_COMMAND = "plan-sediment";
 const CLOSE_COMMAND = "plan-close";
 const INITIAL_STATUS = "方案讨论";
@@ -705,7 +713,7 @@ async function resolveTaskTarget(
     return {
       ok: false,
       message: [
-        "未指定任务，当前会话没有可用的激活任务。请传入任务名或 plan 路径，例如 `/plan-sediment my-task` 或 `/plan-close my-task`。",
+        "未指定任务，当前会话没有可用的激活任务。请传入任务名或 plan 路径，例如 `my-task` 或 `docs/plan/my-task.md`。",
         "",
         candidates,
       ].join("\n"),
@@ -715,7 +723,7 @@ async function resolveTaskTarget(
   return { ok: true, target };
 }
 
-/** 解析并校验当前会话的任务；`/plan-sediment` 与 `/plan-close` 共用的前置步骤。 */
+/** 解析并校验当前会话的任务；`/code`、`/plan-sediment` 与 `/plan-close` 共用的前置步骤。 */
 async function resolveTaskContext(
   ctx: Plugin.Context,
   input: CommandInput,
@@ -810,6 +818,84 @@ async function startTask(
     resume: true,
     delivery: input.delivery,
   });
+}
+
+// ---------------------------------------------------------------------------
+// /code：编码门禁、推进状态，并把一句话交接交给当前会话。
+// ---------------------------------------------------------------------------
+
+/** 放行后只在需要推进时改写状态行；提示词读不到就停，不先改状态。 */
+export async function codeTask(
+  ctx: Plugin.Context,
+  input: CommandInput,
+): Promise<void> {
+  const { target } = await resolveTaskContext(ctx, input);
+
+  const originalPlan = await readPlanOrStop(target.planAbsolute);
+  const originalStatus = locateStatus(originalPlan)?.status;
+  const decision = decideCode(originalStatus);
+  if (decision.action === "stop") throw new StopError(decision.reason);
+
+  const codeTemplate = await readPluginFile(
+    path.join(pluginDirectory(), "code.md"),
+    "code.md",
+    "提示词",
+  );
+
+  let advanced = false;
+  if (decision.next !== undefined) {
+    // 约定要求改写前重读：这期间 plan 可能被人或另一个会话改过。
+    const latestPlan = await readPlanOrStop(target.planAbsolute);
+    const latestLocation = locateStatus(latestPlan);
+    if (
+      latestLocation === undefined ||
+      latestLocation.status !== originalStatus
+    ) {
+      throw new StopError(
+        `Plan 的状态在读取后发生了变化（现在是 \`${
+          latestLocation?.status ?? "缺失"
+        }\`）。已停止，未写入任何文件；请确认后重跑 \`/code\`。`,
+      );
+    }
+
+    try {
+      await writeFile(
+        target.planAbsolute,
+        replaceStatus(latestPlan, latestLocation, decision.next),
+        "utf8",
+      );
+    } catch (error) {
+      throw new StopError(
+        `写入 plan 状态失败：\`${target.planAbsolute}\`（${describeFsError(
+          error,
+          "写入文件",
+        )}）。已停止，状态未改变。`,
+      );
+    }
+    advanced = true;
+  }
+
+  try {
+    await ctx.session.synthetic({
+      sessionID: input.sessionID,
+      text: fillPrompt(codeTemplate, {
+        task: target.task,
+        plan: target.planAbsolute,
+        memory: target.memoryAbsolute,
+      }),
+      description: summarizePrompt(codeTemplate),
+      resume: true,
+      delivery: input.delivery,
+    });
+  } catch (error) {
+    throw new StopError(
+      advanced
+        ? `状态已写入 \`${CODING_STATUS}\`，但交接没有发出（${errorMessage(
+            error,
+          )}）。已停止；直接重跑 \`/code\` 即可补发，无需改状态。`
+        : `交接没有发出（${errorMessage(error)}）。已停止，状态未改变。`,
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -964,7 +1050,7 @@ export async function closeTask(
 // 命令与 hook 注册。
 // ---------------------------------------------------------------------------
 
-/** 三个命令共用同一层：捕获任务异常并交给 `handleCommandFailure` 收口。 */
+/** 四个命令共用同一层：捕获任务异常并交给 `handleCommandFailure` 收口。 */
 function makeCommand(
   ctx: Plugin.Context,
   name: string,
@@ -1098,6 +1184,14 @@ export default Plugin.define({
           START_COMMAND,
           "加载 plan 约定，准备任务的 plan 与 memory，并交给当前会话读取与报告状态",
           startTask,
+        ),
+      );
+      editor.add(
+        makeCommand(
+          ctx,
+          CODE_COMMAND,
+          "校验处于方案复核通过或执行中，把编码与测试交给当前会话；前者把状态推进到执行中",
+          codeTask,
         ),
       );
       editor.add(

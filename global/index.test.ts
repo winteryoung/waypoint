@@ -3,9 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
+import plugin, {
   StopError,
   closeTask,
+  codeTask,
   handleCommandFailure,
   registerContextHook,
 } from "./index.ts";
@@ -65,6 +66,204 @@ describe("registerContextHook", () => {
     } finally {
       logged.mockRestore();
     }
+  });
+});
+
+type RegisteredCommand = {
+  name: string;
+  description?: string;
+  execute: (input: unknown) => Promise<void>;
+};
+
+describe("plugin setup", () => {
+  it("registers /code alongside the existing workflow commands", async () => {
+    const commands: RegisteredCommand[] = [];
+    const ctx = {
+      command: {
+        transform: async (
+          edit: (editor: {
+            add: (definition: RegisteredCommand) => void;
+          }) => void,
+        ) => {
+          edit({ add: (definition) => commands.push(definition) });
+        },
+      },
+      session: { hook: async () => {} },
+      event: { subscribe: async function* () {} },
+    } as unknown as Parameters<typeof plugin.setup>[0];
+
+    await plugin.setup(ctx);
+
+    expect(commands.map((command) => command.name)).toEqual([
+      "plan-start",
+      "code",
+      "plan-sediment",
+      "plan-close",
+    ]);
+  });
+});
+
+describe("codeTask", () => {
+  let root: string;
+
+  function planText(status: string): string {
+    return [
+      `# 方案：${TASK}`,
+      "",
+      `> 记忆：\`docs/memory/${TASK}.md\``,
+      `> 工作流状态：${status}`,
+      "",
+      "## 目标",
+      "",
+      "跑通编码交接。",
+      "",
+    ].join("\n");
+  }
+
+  function absolute(relative: string): string {
+    return path.join(root, ...relative.split("/"));
+  }
+
+  type SyntheticInput = {
+    text: string;
+    resume?: boolean;
+    description?: string;
+    delivery?: unknown;
+  };
+
+  function makeContext(
+    beforePush?: (input: SyntheticInput, call: number) => void,
+  ) {
+    const synthetic: SyntheticInput[] = [];
+    const delivery = { kind: "test-delivery" };
+    const ctx = {
+      session: {
+        get: async () => ({ location: { directory: root } }),
+        synthetic: async (input: SyntheticInput) => {
+          beforePush?.(input, synthetic.length);
+          synthetic.push(input);
+        },
+      },
+      storage: {
+        get: async () => undefined,
+      },
+    } as unknown as Parameters<typeof codeTask>[0];
+    const input = {
+      sessionID: "ses_test",
+      prompt: { text: TASK },
+      delivery,
+    } as unknown as Parameters<typeof codeTask>[1];
+    return { ctx, input, synthetic, delivery };
+  }
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "waypoint-code-"));
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
+    fs.writeFileSync(path.join(root, MEMORY), "# 记忆\n");
+  });
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("advances plan review approval to coding and hands off", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("方案复核通过"));
+    const { ctx, input, synthetic, delivery } = makeContext();
+
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
+      planText("执行中"),
+    );
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].resume).toBe(true);
+    expect(synthetic[0].description).toBe("开始编码");
+    expect(synthetic[0].delivery).toBe(delivery);
+    expect(synthetic[0].text).toContain(TASK);
+    expect(synthetic[0].text).toContain(absolute(PLAN));
+    expect(synthetic[0].text).toContain(absolute(MEMORY));
+  });
+
+  it("keeps running while coding without touching the file bytes", async () => {
+    const content = `\uFEFF# 方案：${TASK}\r\n\r\n> 工作流状态：执行中\r\n\r\n## 目标\r\n\r\n跑通。\r\n`;
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input, synthetic } = makeContext();
+
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
+    expect(synthetic).toHaveLength(1);
+  });
+
+  it("stops before writing or handing off when the status is too early", async () => {
+    const content = planText("方案讨论");
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input, synthetic } = makeContext();
+
+    await expect(codeTask(ctx, input)).rejects.toThrow("只有");
+
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
+    expect(synthetic).toEqual([]);
+  });
+
+  it("stops after coding without touching the plan", async () => {
+    const content = planText("实现复核中");
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input, synthetic } = makeContext();
+
+    await expect(codeTask(ctx, input)).rejects.toThrow("编码阶段已经结束");
+
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
+    expect(synthetic).toEqual([]);
+  });
+
+  it("stops when the plan is missing", async () => {
+    const { ctx, input, synthetic } = makeContext();
+
+    await expect(codeTask(ctx, input)).rejects.toThrow("找不到 plan");
+    expect(synthetic).toEqual([]);
+  });
+
+  it("stops when the status line is missing", async () => {
+    const content = `# 方案：${TASK}\n\n## 目标\n\n跑通。\n`;
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input, synthetic } = makeContext();
+
+    await expect(codeTask(ctx, input)).rejects.toThrow("缺少");
+
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
+    expect(synthetic).toEqual([]);
+  });
+
+  it("rewrites only the status value in a BOM + CRLF plan", async () => {
+    const content = `\uFEFF# 方案：${TASK}\r\n\r\n> 工作流状态：方案复核通过\r\n\r\n## 目标\r\n\r\n跑通。\r\n`;
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input } = makeContext();
+
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
+      content.replace("方案复核通过", "执行中"),
+    );
+  });
+
+  it("recovers by rerunning when the handoff fails after the status advanced", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("方案复核通过"));
+    const failing = makeContext((_input, call) => {
+      if (call === 0) throw new Error("synthetic boom");
+    });
+
+    await expect(codeTask(failing.ctx, failing.input)).rejects.toThrow(
+      "重跑 `/code` 即可补发",
+    );
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
+      planText("执行中"),
+    );
+
+    const retry = makeContext();
+    await expect(codeTask(retry.ctx, retry.input)).resolves.toBeUndefined();
+    expect(retry.synthetic).toHaveLength(1);
   });
 });
 
