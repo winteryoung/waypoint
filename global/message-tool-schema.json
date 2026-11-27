@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "properties": {
+    "topic": {
+      "type": "string",
+      "description": "处理器名；当前只注册 `<topic>`。"
+    },
+    "payload": {
+      "description": "结构化数据。<topic> 认 {status: \"ok\" | \"fail\", task}。"
+    },
+    "to": {
+      "type": "string",
+      "description": "缺省或 `<plugin>` 交给插件；`<parent>` 转发给父会话。"
+    }
+  },
+  "required": ["topic"],
+  "additionalProperties": false
+}

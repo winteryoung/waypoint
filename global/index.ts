@@ -28,23 +28,30 @@ import type { CodeDecision } from "./status.ts";
  * 2. 按 sessionID 写入激活标记；
  * 3. 以 synthetic 消息交接，要求当前会话实际读取两份文件并报告 `> 工作流状态`。
  *
- * `/plan-review [task]` 认 `方案讨论` 与 `方案复核中`：前者启动时只把状态行写成
+ * 只有 `/plan-start` 接收任务参数；其余命令只从 `active/<sessionID>` 取当前任务，
+ * 传任何非空文本都报错并指向 `/plan-start`。
+ *
+ * `/plan-review` 认 `方案讨论` 与 `方案复核中`：前者启动时只把状态行写成
  * `方案复核中`，其余字节不动；放行后把 `plan-review.md` 的复核协议交给当前会话，
  * 由模型起只读子代理复核方案，通过时由提示词写回 `方案复核通过`。
  *
- * `/plan-sediment [task]` 复用同一条任务定位规则：只认 `实现复核通过`，
+ * `/plan-sediment` 复用同一条任务定位规则：只认 `实现复核通过`，
  * 把 `plan-sediment.md` 的沉淀清单交给模型；沉淀由人提交，命令不写任何文件。
  *
- * `/code [task]` 认 `方案复核通过` 与 `执行中`：前者启动时只把状态行写成
- * `执行中`，其余字节不动；放行后把 `code.md` 的一句话交接交给当前会话，
- * 由模型起子代理完成编码与测试。
+ * `/code [--auto-review]` 认 `方案复核通过` 与 `执行中`：前者启动时只把状态行写成
+ * `执行中`，其余字节不动；放行后把 `code.md` 的交接交给当前会话，由模型起子代理
+ * 完成编码与测试。`--auto-review` 额外拼接 `code-auto-review.md`，要求子代理结束时
+ * 用 `waypoint_message` 上报结果。
  *
- * `/code-review [task]` 认 `执行中` 与 `实现复核中`：前者启动时只把状态行写成
+ * `/code-review` 认 `执行中` 与 `实现复核中`：前者启动时只把状态行写成
  * `实现复核中`，其余字节不动；放行后把 `code-review.md` 的复核协议交给当前会话，
  * 由模型起只读子代理复核实现，通过时由提示词写回 `实现复核通过`。
  *
- * `/plan-close [task]` 只认 `知识已沉淀`，不交给模型：由代码校验两节、工作区与入库
+ * `/plan-close` 只认 `知识已沉淀`，不交给模型：由代码校验两节、工作区与入库
  * 状态后删除任务文件并提交，成功用 synthetic 报告，失败直接抛错。
+ *
+ * `waypoint_message` 工具按 `topic` 交给插件处理器，或把信封转发给父会话；
+ * 自动复核在工具调用内复用既有实现复核门禁推进状态。
  *
  * `context` hook 只对激活会话把 plan 约定 push 进本次请求的 system；
  * 标记对应的两份文件都不存在时清理标记并跳过注入。
@@ -58,6 +65,11 @@ const CODE_COMMAND = "code";
 const CODE_REVIEW_COMMAND = "code-review";
 const SEDIMENT_COMMAND = "plan-sediment";
 const CLOSE_COMMAND = "plan-close";
+const MESSAGE_TOOL_NAME = "waypoint_message";
+const AUTO_REVIEW_TOPIC = "auto-review.result";
+const MESSAGE_TO_PLUGIN = "plugin";
+const MESSAGE_TO_PARENT = "parent";
+const CODE_AUTO_REVIEW_FLAG = "--auto-review";
 const INITIAL_STATUS = PLAN_DISCUSSION_STATUS;
 const TASK_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
 const STORAGE_PREFIX = "active/";
@@ -689,28 +701,12 @@ type TaskTarget =
   | { ok: true; target: Target }
   | { ok: false; message: string };
 
+/** 只从 `active/<sessionID>` 取当前任务；任务参数只由 `/plan-start` 接收。 */
 async function resolveTaskTarget(
   ctx: Plugin.Context,
   sessionID: string,
   projectRoot: string,
-  raw: string,
 ): Promise<TaskTarget> {
-  if (raw.length > 0) {
-    const parsed = parseTarget(projectRoot, raw);
-    if (!parsed.ok) {
-      const candidates = await describePlanCandidates(projectRoot);
-      return {
-        ok: false,
-        message: [
-          `无法解析任务参数 \`${raw}\`：${parsed.reason}。`,
-          "",
-          candidates,
-        ].join("\n"),
-      };
-    }
-    return { ok: true, target: parsed.target };
-  }
-
   let active: unknown;
   try {
     active = await ctx.storage.get(storageKey(sessionID));
@@ -726,7 +722,7 @@ async function resolveTaskTarget(
     return {
       ok: false,
       message: [
-        "未指定任务，当前会话没有可用的激活任务。请传入任务名或 plan 路径，例如 `my-task` 或 `docs/plan/my-task.md`。",
+        "当前会话没有激活任务。请先运行 `/plan-start <任务名>` 激活任务，再运行本命令。",
         "",
         candidates,
       ].join("\n"),
@@ -746,7 +742,6 @@ async function resolveTaskContext(
     ctx,
     input.sessionID,
     projectRoot,
-    input.prompt.text.trim(),
   );
   if (!resolved.ok) throw new StopError(resolved.message);
 
@@ -764,6 +759,44 @@ async function readPlanOrStop(absolute: string): Promise<string> {
     );
   }
   return content;
+}
+
+/** 非 `/plan-start` 命令不接受任何剩余文本；错误指向 `/plan-start`。 */
+function rejectTaskArgument(command: string, raw: string): void {
+  const value = raw.trim();
+  if (value.length === 0) return;
+  throw new StopError(
+    `\`/${command}\` 不接受任务参数（收到 \`${value}\`），只使用当前会话的激活任务。请先运行 \`/plan-start <任务名>\` 激活任务，再运行 \`/${command}\`。`,
+  );
+}
+
+type CodeArguments =
+  | { ok: true; autoReview: boolean }
+  | { ok: false; reason: string };
+
+/** `/code` 只接受独立的 `--auto-review`；其余文本或未知 `--` 参数都报错。 */
+function parseCodeArguments(raw: string): CodeArguments {
+  const tokens = raw.match(/\S+/g) ?? [];
+  let autoReview = false;
+
+  for (const token of tokens) {
+    if (token === CODE_AUTO_REVIEW_FLAG) {
+      autoReview = true;
+      continue;
+    }
+    if (token.startsWith("--")) {
+      return {
+        ok: false,
+        reason: `未知参数 \`${token}\`，只支持 \`${CODE_AUTO_REVIEW_FLAG}\`。`,
+      };
+    }
+    return {
+      ok: false,
+      reason: `不接受任务参数（收到 \`${token}\`），只使用当前会话的激活任务。`,
+    };
+  }
+
+  return { ok: true, autoReview };
 }
 
 // ---------------------------------------------------------------------------
@@ -843,6 +876,10 @@ type TransitionCommand = {
   command: string;
   /** 插件目录下的提示词文件名。 */
   promptFile: string;
+  /** 可选的追加提示词；与主提示词一起读取并拼接。 */
+  appendPromptFile?: string;
+  /** 已解析并校验的目标；处理器内部用它钉住任务，避免再次读 active 标记。 */
+  target?: Target;
   /** 门禁判定；返回 `next` 时在本例程内推进状态。 */
   decide: (status: string | undefined) => CodeDecision;
 };
@@ -853,18 +890,30 @@ async function runTransitionCommand(
   input: CommandInput,
   step: TransitionCommand,
 ): Promise<void> {
-  const { target } = await resolveTaskContext(ctx, input);
+  const { target } =
+    step.target !== undefined
+      ? { target: step.target }
+      : await resolveTaskContext(ctx, input);
 
   const originalPlan = await readPlanOrStop(target.planAbsolute);
   const originalStatus = locateStatus(originalPlan)?.status;
   const decision = step.decide(originalStatus);
   if (decision.action === "stop") throw new StopError(decision.reason);
 
-  const template = await readPluginFile(
+  const mainTemplate = await readPluginFile(
     path.join(pluginDirectory(), step.promptFile),
     step.promptFile,
     "提示词",
   );
+  let template = mainTemplate;
+  if (step.appendPromptFile !== undefined) {
+    const appended = await readPluginFile(
+      path.join(pluginDirectory(), step.appendPromptFile),
+      step.appendPromptFile,
+      "提示词",
+    );
+    template = `${mainTemplate.replace(/\s+$/, "")}\n\n${appended}`;
+  }
 
   let advancedStatus: string | undefined;
   if (decision.next !== undefined) {
@@ -930,6 +979,7 @@ export async function planReviewTask(
   ctx: Plugin.Context,
   input: CommandInput,
 ): Promise<void> {
+  rejectTaskArgument(PLAN_REVIEW_COMMAND, input.prompt.text);
   await runTransitionCommand(ctx, input, {
     command: PLAN_REVIEW_COMMAND,
     promptFile: "plan-review.md",
@@ -945,9 +995,17 @@ export async function codeTask(
   ctx: Plugin.Context,
   input: CommandInput,
 ): Promise<void> {
+  const parsed = parseCodeArguments(input.prompt.text);
+  if (!parsed.ok) {
+    throw new StopError(
+      `\`/${CODE_COMMAND}\` ${parsed.reason}请先运行 \`/plan-start <任务名>\` 激活任务，再运行 \`/${CODE_COMMAND}\`。`,
+    );
+  }
+
   await runTransitionCommand(ctx, input, {
     command: CODE_COMMAND,
     promptFile: "code.md",
+    appendPromptFile: parsed.autoReview ? "code-auto-review.md" : undefined,
     decide: decideCode,
   });
 }
@@ -960,6 +1018,7 @@ export async function codeReviewTask(
   ctx: Plugin.Context,
   input: CommandInput,
 ): Promise<void> {
+  rejectTaskArgument(CODE_REVIEW_COMMAND, input.prompt.text);
   await runTransitionCommand(ctx, input, {
     command: CODE_REVIEW_COMMAND,
     promptFile: "code-review.md",
@@ -971,10 +1030,11 @@ export async function codeReviewTask(
 // /plan-sediment：沉淀门禁、交接沉淀清单。命令不写文件、不提交。
 // ---------------------------------------------------------------------------
 
-async function sedimentTask(
+export async function sedimentTask(
   ctx: Plugin.Context,
   input: CommandInput,
 ): Promise<void> {
+  rejectTaskArgument(SEDIMENT_COMMAND, input.prompt.text);
   const { projectRoot, target } = await resolveTaskContext(ctx, input);
 
   const originalPlan = await readPlanOrStop(target.planAbsolute);
@@ -1067,6 +1127,7 @@ export async function closeTask(
   ctx: Plugin.Context,
   input: CommandInput,
 ): Promise<void> {
+  rejectTaskArgument(CLOSE_COMMAND, input.prompt.text);
   const { projectRoot, target } = await resolveTaskContext(ctx, input);
 
   const planKind = await entryKind(target.planAbsolute, "plan");
@@ -1113,6 +1174,216 @@ export async function closeTask(
   if (!result.ok) throw new StopError(result.message);
 
   await finishCloseReport(ctx, input, result.message);
+}
+
+// ---------------------------------------------------------------------------
+// waypoint_message：按 topic 交给插件处理器，或把信封转发给父会话。
+// 不新增插件自有消息存储；自动复核在工具调用内推进既有状态门禁。
+// ---------------------------------------------------------------------------
+
+function recordOf(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  return value as Record<string, unknown>;
+}
+
+/** 读调用方的父会话；没有父会话时这是工具错误。 */
+async function callerParentID(
+  ctx: Plugin.Context,
+  callerSessionID: string,
+): Promise<string> {
+  let session: { parentID?: unknown } | undefined;
+  try {
+    session = await ctx.session.get({ sessionID: callerSessionID });
+  } catch (error) {
+    throw new Error(
+      `无法读取调用方会话（session.get 失败）：${errorMessage(error)}`,
+    );
+  }
+
+  const parentID = session?.parentID;
+  if (typeof parentID !== "string" || parentID.length === 0) {
+    throw new Error("当前会话没有父会话，waypoint_message 无法定位主会话。");
+  }
+  return parentID;
+}
+
+function renderParentMessage(
+  from: string,
+  topic: string,
+  payload: unknown,
+): string {
+  const body =
+    payload === undefined
+      ? "（无）"
+      : (JSON.stringify(payload, null, 2) ?? String(payload));
+  return [
+    "来自子会话的 waypoint_message：",
+    "",
+    `- from：${from}`,
+    `- topic：${topic}`,
+    "",
+    "payload：",
+    "```json",
+    body,
+    "```",
+  ].join("\n");
+}
+
+async function forwardToParent(
+  ctx: Plugin.Context,
+  callerSessionID: string,
+  topic: string,
+  payload: unknown,
+): Promise<void> {
+  const parentID = await callerParentID(ctx, callerSessionID);
+  try {
+    await ctx.session.synthetic({
+      sessionID: parentID,
+      text: renderParentMessage(callerSessionID, topic, payload),
+      description: `waypoint_message: ${topic}`,
+      resume: true,
+      delivery: "queue",
+    });
+  } catch (error) {
+    throw new Error(`转发给父会话失败：${errorMessage(error)}`);
+  }
+}
+
+/** 从调用方的父会话与激活标记还原主会话任务；缺任何一环都是工具错误。 */
+async function resolveAutoReviewTarget(
+  ctx: Plugin.Context,
+  callerSessionID: string,
+): Promise<{ parentID: string; target: Target }> {
+  const parentID = await callerParentID(ctx, callerSessionID);
+  const projectRoot = await resolveProjectRoot(ctx, parentID);
+
+  let active: unknown;
+  try {
+    active = await ctx.storage.get(storageKey(parentID));
+  } catch (error) {
+    throw new Error(
+      `无法读取主会话的激活标记（session ${parentID}）：${errorMessage(error)}`,
+    );
+  }
+  if (active === undefined || active === null) {
+    throw new Error(
+      "主会话没有激活任务，无法确认本次上报。请先让主会话运行 `/plan-start <任务名>`。",
+    );
+  }
+
+  const target = targetFromMarker(projectRoot, active);
+  if (target === undefined) {
+    throw new Error("主会话的激活标记不可解析，无法确认本次上报。");
+  }
+  return { parentID, target };
+}
+
+function parseAutoReviewPayload(
+  rawPayload: unknown,
+  activeTask: string,
+): { status: "ok" | "fail" } {
+  const payload = recordOf(rawPayload);
+  const status = payload?.status;
+  const task = payload?.task;
+  if (
+    (status !== "ok" && status !== "fail") ||
+    typeof task !== "string" ||
+    task.length === 0
+  ) {
+    throw new Error(
+      `\`${AUTO_REVIEW_TOPIC}\` 的 payload 必须是 {status: \"ok\" | \"fail\", task}。`,
+    );
+  }
+  if (task !== activeTask) {
+    throw new Error(
+      `上报的 task \`${task}\` 与主会话当前任务 \`${activeTask}\` 不一致。`,
+    );
+  }
+  return { status };
+}
+
+/**
+ * `auto-review.result`：校验调用方、父会话、激活任务与 payload，`ok` 时复用
+ * 既有实现复核门禁推进状态；`fail` 是有效上报，不改任何状态。
+ */
+async function handleAutoReviewResult(
+  ctx: Plugin.Context,
+  callerSessionID: string,
+  rawPayload: unknown,
+): Promise<string> {
+  const { parentID, target } = await resolveAutoReviewTarget(
+    ctx,
+    callerSessionID,
+  );
+  const { status } = parseAutoReviewPayload(rawPayload, target.task);
+
+  if (status === "fail") {
+    return "已收到 fail 上报；不改任何状态。";
+  }
+
+  try {
+    await runTransitionCommand(
+      ctx,
+      {
+        sessionID: parentID,
+        prompt: { text: target.task },
+        delivery: "queue",
+      },
+      {
+        command: CODE_REVIEW_COMMAND,
+        promptFile: "code-review.md",
+        decide: decideCodeReview,
+        target,
+      },
+    );
+  } catch (error) {
+    throw new Error(`自动复核推进失败：${errorMessage(error)}`);
+  }
+
+  return "已收到 ok 上报，主会话已进入实现复核。";
+}
+
+async function executeMessageTool(
+  ctx: Plugin.Context,
+  input: unknown,
+  callerSessionID: string,
+): Promise<{ content: string }> {
+  const record = recordOf(input);
+  if (record === undefined) {
+    throw new Error("waypoint_message 的输入必须是对象。");
+  }
+
+  const topic = record.topic;
+  if (typeof topic !== "string" || topic.length === 0) {
+    throw new Error("waypoint_message 需要非空字符串 topic。");
+  }
+
+  const to = record.to;
+  if (to !== undefined && to !== MESSAGE_TO_PLUGIN && to !== MESSAGE_TO_PARENT) {
+    throw new Error(
+      `未知的 to 值 \`${String(to)}\`；只接受缺省、\`${MESSAGE_TO_PLUGIN}\` 或 \`${MESSAGE_TO_PARENT}\`。`,
+    );
+  }
+
+  if (to === MESSAGE_TO_PARENT) {
+    await forwardToParent(ctx, callerSessionID, topic, record.payload);
+    return { content: "已转发给父会话。" };
+  }
+
+  if (topic !== AUTO_REVIEW_TOPIC) {
+    throw new Error(
+      `未知 topic \`${topic}\`；当前只注册 \`${AUTO_REVIEW_TOPIC}\`。`,
+    );
+  }
+
+  const content = await handleAutoReviewResult(
+    ctx,
+    callerSessionID,
+    record.payload,
+  );
+  return { content };
 }
 
 // ---------------------------------------------------------------------------
@@ -1297,6 +1568,63 @@ export default Plugin.define({
           closeTask,
         ),
       );
+    });
+
+    const messageToolDescription = fillPrompt(
+      await readPluginFile(
+        path.join(pluginDirectory(), "message-tool-description.md"),
+        "message-tool-description.md",
+        "提示词",
+      ),
+      {
+        topic: AUTO_REVIEW_TOPIC,
+        plugin: MESSAGE_TO_PLUGIN,
+        parent: MESSAGE_TO_PARENT,
+      },
+    );
+
+    let messageToolSchema: any;
+    try {
+      messageToolSchema = JSON.parse(
+        fillPrompt(
+          await readPluginFile(
+            path.join(pluginDirectory(), "message-tool-schema.json"),
+            "message-tool-schema.json",
+            "提示词",
+          ),
+          {
+            topic: AUTO_REVIEW_TOPIC,
+            plugin: MESSAGE_TO_PLUGIN,
+            parent: MESSAGE_TO_PARENT,
+          },
+        ),
+      );
+    } catch (error) {
+      throw new StopError(
+        `工具声明 \`message-tool-schema.json\` 不是合法 JSON：${errorMessage(
+          error,
+        )}`,
+      );
+    }
+    if (
+      typeof messageToolSchema !== "object" ||
+      messageToolSchema === null ||
+      Array.isArray(messageToolSchema)
+    ) {
+      throw new StopError(
+        "`message-tool-schema.json` 必须是 JSON 对象。",
+      );
+    }
+
+    await ctx.tool.transform((editor) => {
+      editor.add({
+        name: MESSAGE_TOOL_NAME,
+        description: messageToolDescription,
+        input: messageToolSchema,
+        async execute(input, context) {
+          return executeMessageTool(ctx, input, context.sessionID);
+        },
+      });
     });
 
     await registerContextHook(ctx);

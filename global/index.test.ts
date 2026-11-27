@@ -32,6 +32,7 @@ import plugin, {
   handleCommandFailure,
   planReviewTask,
   registerContextHook,
+  sedimentTask,
 } from "./index.ts";
 import {
   CODING_STATUS,
@@ -108,22 +109,46 @@ type RegisteredCommand = {
   execute: (input: unknown) => Promise<void>;
 };
 
+type RegisteredTool = {
+  name: string;
+  description?: string;
+  input?: unknown;
+  execute: (
+    input: unknown,
+    context: { sessionID: string },
+  ) => Promise<{ content?: string }>;
+};
+
+function makeSetupContext(
+  commands: RegisteredCommand[],
+  tools: RegisteredTool[] = [],
+): Parameters<typeof plugin.setup>[0] {
+  return {
+    command: {
+      transform: async (
+        edit: (editor: {
+          add: (definition: RegisteredCommand) => void;
+        }) => void,
+      ) => {
+        edit({ add: (definition) => commands.push(definition) });
+      },
+    },
+    tool: {
+      transform: async (
+        edit: (editor: { add: (definition: RegisteredTool) => void }) => void,
+      ) => {
+        edit({ add: (definition) => tools.push(definition) });
+      },
+    },
+    session: { hook: async () => {} },
+    event: { subscribe: async function* () {} },
+  } as unknown as Parameters<typeof plugin.setup>[0];
+}
+
 describe("plugin setup", () => {
   it("registers /code alongside the existing workflow commands", async () => {
     const commands: RegisteredCommand[] = [];
-    const ctx = {
-      command: {
-        transform: async (
-          edit: (editor: {
-            add: (definition: RegisteredCommand) => void;
-          }) => void,
-        ) => {
-          edit({ add: (definition) => commands.push(definition) });
-        },
-      },
-      session: { hook: async () => {} },
-      event: { subscribe: async function* () {} },
-    } as unknown as Parameters<typeof plugin.setup>[0];
+    const ctx = makeSetupContext(commands);
 
     await plugin.setup(ctx);
 
@@ -137,21 +162,24 @@ describe("plugin setup", () => {
     ]);
   });
 
+  it("registers the waypoint_message tool", async () => {
+    const commands: RegisteredCommand[] = [];
+    const tools: RegisteredTool[] = [];
+    const ctx = makeSetupContext(commands, tools);
+
+    await plugin.setup(ctx);
+
+    expect(tools.map((tool) => tool.name)).toEqual(["waypoint_message"]);
+    expect(tools[0].description).toContain("auto-review.result");
+    expect(tools[0].input).toMatchObject({
+      type: "object",
+      required: ["topic"],
+    });
+  });
+
   it("uses each review prompt's first line as its command summary", async () => {
     const commands: RegisteredCommand[] = [];
-    const ctx = {
-      command: {
-        transform: async (
-          edit: (editor: {
-            add: (definition: RegisteredCommand) => void;
-          }) => void,
-        ) => {
-          edit({ add: (definition) => commands.push(definition) });
-        },
-      },
-      session: { hook: async () => {} },
-      event: { subscribe: async function* () {} },
-    } as unknown as Parameters<typeof plugin.setup>[0];
+    const ctx = makeSetupContext(commands);
 
     await plugin.setup(ctx);
 
@@ -235,11 +263,23 @@ describe("codeTask", () => {
     delivery?: unknown;
   };
 
+  function activeMarker() {
+    return {
+      task: TASK,
+      plan: absolute(PLAN),
+      memory: absolute(MEMORY),
+    };
+  }
+
   function makeContext(
     beforePush?: (input: SyntheticInput, call: number) => void,
+    options: { active?: unknown; prompt?: string } = {},
   ) {
     const synthetic: SyntheticInput[] = [];
     const delivery = { kind: "test-delivery" };
+    const active = Object.hasOwn(options, "active")
+      ? options.active
+      : activeMarker();
     const ctx = {
       session: {
         get: async () => ({ location: { directory: root } }),
@@ -249,12 +289,12 @@ describe("codeTask", () => {
         },
       },
       storage: {
-        get: async () => undefined,
+        get: async () => active,
       },
     } as unknown as Parameters<typeof codeTask>[0];
     const input = {
       sessionID: "ses_test",
-      prompt: { text: TASK },
+      prompt: { text: options.prompt ?? "" },
       delivery,
     } as unknown as Parameters<typeof codeTask>[1];
     return { ctx, input, synthetic, delivery };
@@ -287,6 +327,7 @@ describe("codeTask", () => {
     expect(synthetic[0].text).toContain(TASK);
     expect(synthetic[0].text).toContain(absolute(PLAN));
     expect(synthetic[0].text).toContain(absolute(MEMORY));
+    expect(synthetic[0].text).not.toContain("waypoint_message");
   });
 
   it("keeps running while coding without touching the file bytes", async () => {
@@ -369,6 +410,67 @@ describe("codeTask", () => {
     await expect(codeTask(retry.ctx, retry.input)).resolves.toBeUndefined();
     expect(retry.synthetic).toHaveLength(1);
   });
+
+  it("rejects a task argument and points to /plan-start", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    const { ctx, input, synthetic } = makeContext(undefined, { prompt: TASK });
+
+    await expect(codeTask(ctx, input)).rejects.toThrow("/plan-start");
+    expect(synthetic).toEqual([]);
+  });
+
+  it("points to /plan-start when no task is active", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    const { ctx, input, synthetic } = makeContext(undefined, { active: null });
+
+    await expect(codeTask(ctx, input)).rejects.toThrow("/plan-start");
+    expect(synthetic).toEqual([]);
+  });
+
+  it("accepts --auto-review before or after other whitespace", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    const { ctx, input, synthetic } = makeContext(undefined, {
+      prompt: "\t --auto-review  ",
+    });
+
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].text).toContain("waypoint_message");
+    expect(synthetic[0].text).toContain("auto-review.result");
+    expect(synthetic[0].text).toContain(TASK);
+  });
+
+  it("treats a repeated --auto-review as one flag", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    const { ctx, input, synthetic } = makeContext(undefined, {
+      prompt: "--auto-review --auto-review",
+    });
+
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].text).toContain("waypoint_message");
+  });
+
+  it("rejects an unknown -- flag", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    const { ctx, input, synthetic } = makeContext(undefined, {
+      prompt: "--auto-fix",
+    });
+
+    await expect(codeTask(ctx, input)).rejects.toThrow("未知参数");
+    expect(synthetic).toEqual([]);
+  });
+
+  it("rejects extra text after --auto-review", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    const { ctx, input, synthetic } = makeContext(undefined, {
+      prompt: "--auto-review extra",
+    });
+
+    await expect(codeTask(ctx, input)).rejects.toThrow("不接受任务参数");
+    expect(synthetic).toEqual([]);
+  });
 });
 
 type GateRun = typeof planReviewTask;
@@ -414,11 +516,23 @@ function describeReviewCommand(config: {
       delivery?: unknown;
     };
 
+    function activeMarker() {
+      return {
+        task: TASK,
+        plan: path.join(root, PLAN),
+        memory: path.join(root, MEMORY),
+      };
+    }
+
     function makeContext(
       beforePush?: (input: SyntheticInput, call: number) => void,
+      options: { active?: unknown; prompt?: string } = {},
     ) {
       const synthetic: SyntheticInput[] = [];
       const delivery = { kind: "test-delivery" };
+      const active = Object.hasOwn(options, "active")
+        ? options.active
+        : activeMarker();
       const ctx = {
         session: {
           get: async () => ({ location: { directory: root } }),
@@ -428,12 +542,12 @@ function describeReviewCommand(config: {
           },
         },
         storage: {
-          get: async () => undefined,
+          get: async () => active,
         },
       } as unknown as GateContext;
       const input = {
         sessionID: "ses_test",
-        prompt: { text: TASK },
+        prompt: { text: options.prompt ?? "" },
         delivery,
       } as unknown as GateInput;
       return { ctx, input, synthetic, delivery };
@@ -542,6 +656,32 @@ function describeReviewCommand(config: {
       await expect(config.run(retry.ctx, retry.input)).resolves.toBeUndefined();
       expect(retry.synthetic).toHaveLength(1);
     });
+
+    it("rejects a task argument and points to /plan-start", async () => {
+      fs.writeFileSync(planPath, planText(config.advanceFrom));
+      const { ctx, input, synthetic } = makeContext(undefined, {
+        prompt: TASK,
+      });
+
+      await expect(config.run(ctx, input)).rejects.toThrow("/plan-start");
+      expect(synthetic).toEqual([]);
+      expect(fs.readFileSync(planPath, "utf8")).toBe(
+        planText(config.advanceFrom),
+      );
+    });
+
+    it("points to /plan-start when no task is active", async () => {
+      fs.writeFileSync(planPath, planText(config.advanceFrom));
+      const { ctx, input, synthetic } = makeContext(undefined, {
+        active: null,
+      });
+
+      await expect(config.run(ctx, input)).rejects.toThrow("/plan-start");
+      expect(synthetic).toEqual([]);
+      expect(fs.readFileSync(planPath, "utf8")).toBe(
+        planText(config.advanceFrom),
+      );
+    });
   });
 }
 
@@ -565,6 +705,431 @@ describeReviewCommand({
   reviewing: IMPLEMENTATION_REVIEWING_STATUS,
   promptReviewing: IMPLEMENTATION_REVIEWING_STATUS,
   promptPassed: SEDIMENT_STATUS,
+});
+
+describe("waypoint_message", () => {
+  let root: string;
+  let planPath: string;
+
+  type MessageSynthetic = {
+    sessionID: string;
+    text: string;
+    description?: string;
+    resume?: boolean;
+    delivery?: unknown;
+  };
+
+  function planTextFor(task: string, status: string): string {
+    return [
+      `# 方案：${task}`,
+      "",
+      `> 记忆：\`docs/memory/${task}.md\``,
+      `> 工作流状态：${status}`,
+      "",
+      "## 目标",
+      "",
+      "跑通自动复核。",
+      "",
+    ].join("\n");
+  }
+
+  function planText(status: string): string {
+    return planTextFor(TASK, status);
+  }
+
+  function marker() {
+    return {
+      task: TASK,
+      plan: path.join(root, PLAN),
+      memory: path.join(root, MEMORY),
+    };
+  }
+
+  async function makeHarness(
+    options: {
+      active?: unknown;
+      activeSequence?: unknown[];
+      parentID?: string | null;
+      callerGetFails?: boolean;
+      syntheticFails?: boolean;
+    } = {},
+  ) {
+    const tools: RegisteredTool[] = [];
+    const synthetic: MessageSynthetic[] = [];
+    const sessions: Record<
+      string,
+      { parentID?: string; location: { directory: string } }
+    > = {
+      ses_child: { location: { directory: root } },
+      ses_parent: { location: { directory: root } },
+    };
+    if (options.parentID !== null) {
+      sessions.ses_child.parentID = options.parentID ?? "ses_parent";
+    }
+
+    const ctx = {
+      command: { transform: async () => {} },
+      tool: {
+        transform: async (
+          edit: (editor: { add: (definition: RegisteredTool) => void }) => void,
+        ) => {
+          edit({ add: (definition) => tools.push(definition) });
+        },
+      },
+      session: {
+        get: async ({ sessionID }: { sessionID: string }) => {
+          if (options.callerGetFails && sessionID === "ses_child") {
+            throw new Error("session get boom");
+          }
+          const session = sessions[sessionID];
+          if (session === undefined) throw new Error("session not found");
+          return session;
+        },
+        synthetic: async (input: MessageSynthetic) => {
+          if (options.syntheticFails) throw new Error("synthetic boom");
+          synthetic.push(input);
+        },
+        hook: async () => {},
+      },
+      storage: {
+        get: async (key: string) => {
+          if (key !== "active/ses_parent") return undefined;
+          if (options.activeSequence !== undefined) {
+            return options.activeSequence.shift();
+          }
+          return Object.hasOwn(options, "active")
+            ? options.active
+            : marker();
+        },
+      },
+      event: { subscribe: async function* () {} },
+    } as unknown as Parameters<typeof plugin.setup>[0];
+
+    await plugin.setup(ctx);
+    const tool = tools.find((item) => item.name === "waypoint_message");
+    if (tool === undefined) throw new Error("waypoint_message was not registered");
+    return { tool, synthetic };
+  }
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "waypoint-message-"));
+    planPath = path.join(root, PLAN);
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
+    fs.writeFileSync(path.join(root, MEMORY), "# 记忆\n");
+    fs.writeFileSync(planPath, planText("执行中"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("rejects an unknown topic", async () => {
+    const { tool } = await makeHarness();
+
+    await expect(
+      tool.execute({ topic: "unknown.result" }, { sessionID: "ses_child" }),
+    ).rejects.toThrow("未知 topic");
+  });
+
+  it("rejects an unknown to target", async () => {
+    const { tool } = await makeHarness();
+
+    await expect(
+      tool.execute(
+        { topic: "auto-review.result", to: "other" },
+        { sessionID: "ses_child" },
+      ),
+    ).rejects.toThrow("未知的 to");
+  });
+
+  it("forwards an envelope to the parent session", async () => {
+    const { tool, synthetic } = await makeHarness();
+
+    const result = await tool.execute(
+      {
+        topic: "note",
+        payload: { value: 1 },
+        to: "parent",
+      },
+      { sessionID: "ses_child" },
+    );
+
+    expect(result.content).toContain("父会话");
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].sessionID).toBe("ses_parent");
+    expect(synthetic[0].resume).toBe(true);
+    expect(synthetic[0].delivery).toBe("queue");
+    expect(synthetic[0].text).toContain("ses_child");
+    expect(synthetic[0].text).toContain("note");
+    expect(synthetic[0].text).toContain('"value": 1');
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("执行中"));
+  });
+
+  it("rejects forwarding when the caller has no parent", async () => {
+    const { tool } = await makeHarness({ parentID: null });
+
+    await expect(
+      tool.execute({ topic: "note", to: "parent" }, { sessionID: "ses_child" }),
+    ).rejects.toThrow("没有父会话");
+  });
+
+  it("rejects forwarding when the parent injection fails", async () => {
+    const { tool } = await makeHarness({ syntheticFails: true });
+
+    await expect(
+      tool.execute({ topic: "note", to: "parent" }, { sessionID: "ses_child" }),
+    ).rejects.toThrow("转发给父会话失败");
+  });
+
+  it("dispatches when to is explicitly plugin", async () => {
+    const { tool, synthetic } = await makeHarness();
+
+    const result = await tool.execute(
+      {
+        topic: "auto-review.result",
+        payload: { status: "fail", task: TASK },
+        to: "plugin",
+      },
+      { sessionID: "ses_child" },
+    );
+
+    expect(result.content).toContain("fail");
+    expect(synthetic).toEqual([]);
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("执行中"));
+  });
+
+  it("rejects an auto-review report when session.get fails", async () => {
+    const { tool } = await makeHarness({ callerGetFails: true });
+
+    await expect(
+      tool.execute(
+        {
+          topic: "auto-review.result",
+          payload: { status: "ok", task: TASK },
+        },
+        { sessionID: "ses_child" },
+      ),
+    ).rejects.toThrow("session.get");
+  });
+
+  it("rejects an auto-review report when the parent has no active task", async () => {
+    const { tool } = await makeHarness({ active: null });
+
+    await expect(
+      tool.execute(
+        {
+          topic: "auto-review.result",
+          payload: { status: "ok", task: TASK },
+        },
+        { sessionID: "ses_child" },
+      ),
+    ).rejects.toThrow("/plan-start");
+  });
+
+  it("rejects an unparseable activation marker", async () => {
+    const { tool } = await makeHarness({ active: { task: TASK } });
+
+    await expect(
+      tool.execute(
+        {
+          topic: "auto-review.result",
+          payload: { status: "ok", task: TASK },
+        },
+        { sessionID: "ses_child" },
+      ),
+    ).rejects.toThrow("不可解析");
+  });
+
+  it("rejects a report whose task does not match the active task", async () => {
+    const { tool } = await makeHarness();
+
+    await expect(
+      tool.execute(
+        {
+          topic: "auto-review.result",
+          payload: { status: "ok", task: "other" },
+        },
+        { sessionID: "ses_child" },
+      ),
+    ).rejects.toThrow("不一致");
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("执行中"));
+  });
+
+  it("accepts a fail report without changing the plan", async () => {
+    const { tool, synthetic } = await makeHarness();
+
+    const result = await tool.execute(
+      {
+        topic: "auto-review.result",
+        payload: { status: "fail", task: TASK },
+      },
+      { sessionID: "ses_child" },
+    );
+
+    expect(result.content).toContain("fail");
+    expect(synthetic).toEqual([]);
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("执行中"));
+  });
+
+  it("advances to implementation review on ok through the existing gate", async () => {
+    const { tool, synthetic } = await makeHarness();
+
+    const result = await tool.execute(
+      {
+        topic: "auto-review.result",
+        payload: { status: "ok", task: TASK },
+      },
+      { sessionID: "ses_child" },
+    );
+
+    expect(result.content).toContain("实现复核");
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("实现复核中"));
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].sessionID).toBe("ses_parent");
+    expect(synthetic[0].resume).toBe(true);
+    expect(synthetic[0].delivery).toBe("queue");
+    expect(synthetic[0].text).toContain(TASK);
+    expect(synthetic[0].text).toContain("实现复核");
+  });
+
+  it("stops on ok when the existing gate rejects the status", async () => {
+    fs.writeFileSync(planPath, planText("方案复核通过"));
+    const { tool, synthetic } = await makeHarness();
+
+    await expect(
+      tool.execute(
+        {
+          topic: "auto-review.result",
+          payload: { status: "ok", task: TASK },
+        },
+        { sessionID: "ses_child" },
+      ),
+    ).rejects.toThrow("自动复核推进失败");
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("方案复核通过"));
+    expect(synthetic).toEqual([]);
+  });
+
+  it("injects again on a repeated ok without deduplicating", async () => {
+    fs.writeFileSync(planPath, planText("实现复核中"));
+    const { tool, synthetic } = await makeHarness();
+
+    await expect(
+      tool.execute(
+        {
+          topic: "auto-review.result",
+          payload: { status: "ok", task: TASK },
+        },
+        { sessionID: "ses_child" },
+      ),
+    ).resolves.toHaveProperty("content");
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("实现复核中"));
+    expect(synthetic).toHaveLength(1);
+  });
+
+  it("pins the task it validated when the active marker changes", async () => {
+    const other = "other";
+    const otherPlan = path.join(root, "docs", "plan", `${other}.md`);
+    const otherMemory = path.join(root, "docs", "memory", `${other}.md`);
+    fs.writeFileSync(otherPlan, planTextFor(other, "执行中"));
+    fs.writeFileSync(otherMemory, "# 记忆\n");
+
+    const first = marker();
+    const second = { task: other, plan: otherPlan, memory: otherMemory };
+    const { tool, synthetic } = await makeHarness({
+      activeSequence: [first, second],
+    });
+
+    const result = await tool.execute(
+      {
+        topic: "auto-review.result",
+        payload: { status: "ok", task: TASK },
+      },
+      { sessionID: "ses_child" },
+    );
+
+    expect(result.content).toContain("实现复核");
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("实现复核中"));
+    expect(fs.readFileSync(otherPlan, "utf8")).toBe(
+      planTextFor(other, "执行中"),
+    );
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].text).toContain(TASK);
+    expect(synthetic[0].text).not.toContain(other);
+  });
+
+  it("leaves the plan unchanged when the tool is not called", () => {
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("执行中"));
+  });
+});
+
+describe("sedimentTask", () => {
+  let root: string;
+
+  function planText(status: string): string {
+    return [
+      `# 方案：${TASK}`,
+      "",
+      `> 记忆：\`docs/memory/${TASK}.md\``,
+      `> 工作流状态：${status}`,
+      "",
+    ].join("\n");
+  }
+
+  function makeContext(options: { active?: unknown; prompt?: string } = {}) {
+    const synthetic: Array<{ text: string; resume?: boolean }> = [];
+    const active = Object.hasOwn(options, "active")
+      ? options.active
+      : {
+          task: TASK,
+          plan: path.join(root, PLAN),
+          memory: path.join(root, MEMORY),
+        };
+    const ctx = {
+      session: {
+        get: async () => ({ location: { directory: root } }),
+        synthetic: async (input: { text: string; resume?: boolean }) => {
+          synthetic.push(input);
+        },
+      },
+      storage: { get: async () => active },
+    } as unknown as Parameters<typeof sedimentTask>[0];
+    const input = {
+      sessionID: "ses_test",
+      prompt: { text: options.prompt ?? "" },
+      delivery: undefined,
+    } as unknown as Parameters<typeof sedimentTask>[1];
+    return { ctx, input, synthetic };
+  }
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "waypoint-sediment-"));
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
+    fs.writeFileSync(path.join(root, MEMORY), "# 记忆\n");
+  });
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("rejects a task argument and points to /plan-start", async () => {
+    const planPath = path.join(root, PLAN);
+    const before = planText("实现复核通过");
+    fs.writeFileSync(planPath, before);
+    const { ctx, input, synthetic } = makeContext({ prompt: TASK });
+
+    await expect(sedimentTask(ctx, input)).rejects.toThrow("/plan-start");
+    expect(synthetic).toEqual([]);
+    expect(fs.readFileSync(planPath, "utf8")).toBe(before);
+  });
+
+  it("points to /plan-start when no task is active", async () => {
+    const { ctx, input, synthetic } = makeContext({ active: null });
+
+    await expect(sedimentTask(ctx, input)).rejects.toThrow("/plan-start");
+    expect(synthetic).toEqual([]);
+  });
 });
 
 describe("closeTask", () => {
@@ -592,9 +1157,16 @@ describe("closeTask", () => {
     ].join("\n");
   }
 
-  function makeContext() {
+  function makeContext(options: { active?: unknown; prompt?: string } = {}) {
     const removed: string[] = [];
     const synthetic: Array<{ text: string; resume?: boolean }> = [];
+    const active = Object.hasOwn(options, "active")
+      ? options.active
+      : {
+          task: TASK,
+          plan: path.join(root, PLAN),
+          memory: path.join(root, MEMORY),
+        };
     const ctx = {
       session: {
         get: async () => ({ location: { directory: root } }),
@@ -603,7 +1175,7 @@ describe("closeTask", () => {
         },
       },
       storage: {
-        get: async () => undefined,
+        get: async () => active,
         remove: async (key: string) => {
           removed.push(key);
         },
@@ -611,7 +1183,7 @@ describe("closeTask", () => {
     } as unknown as Parameters<typeof closeTask>[0];
     const input = {
       sessionID: "ses_test",
-      prompt: { text: TASK },
+      prompt: { text: options.prompt ?? "" },
       delivery: undefined,
     } as unknown as Parameters<typeof closeTask>[1];
     return { ctx, input, removed, synthetic };
@@ -698,5 +1270,21 @@ describe("closeTask", () => {
     } finally {
       logged.mockRestore();
     }
+  });
+
+  it("rejects a task argument and points to /plan-start", async () => {
+    const { ctx, input, removed, synthetic } = makeContext({ prompt: TASK });
+
+    await expect(closeTask(ctx, input)).rejects.toThrow("/plan-start");
+    expect(removed).toEqual([]);
+    expect(synthetic).toEqual([]);
+  });
+
+  it("points to /plan-start when no task is active", async () => {
+    const { ctx, input, removed, synthetic } = makeContext({ active: null });
+
+    await expect(closeTask(ctx, input)).rejects.toThrow("/plan-start");
+    expect(removed).toEqual([]);
+    expect(synthetic).toEqual([]);
   });
 });

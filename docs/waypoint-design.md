@@ -9,8 +9,14 @@
 | 方案讨论 | `/plan-start` 创建任务 | `/plan-review` |
 | 方案复核中 | `/plan-review` 启动 | 复核通过后写回，或重跑 |
 | 方案复核通过 | 方案复核通过时由提示词写回 | `/code` |
-| 执行中 | `/code` 启动 | `/code-review` |
-| 实现复核中 | `/code-review` 启动 | 复核通过后写回，或重跑 |
+| 执行中 | `/code` 启动；`/code --auto-review` 会在编码子代理上报 `ok` 后自动进入实现复核 | `/code-review` |
+| 实现复核中 | `/code-review` 启动，或 `/code --auto-review` 收到 `ok` 上报后由插件推进 | 复核通过后写回，或重跑 |
 | 实现复核通过 | 实现复核通过时由提示词写回 | `/plan-sediment` |
 | 知识已沉淀 | 沉淀收尾由提示词写回 | `/plan-close` |
+
+## 工具声明文件
+
+`waypoint_message` 是代理把结构化小结果交给插件处理器、或转发给父会话的通道。
+
+`global/message-tool-description.md` 是 `waypoint_message` 的工具描述，`global/message-tool-schema.json` 是它的 input schema；插件 `setup` 读取两者，填入占位后注册工具。schema 解析后作为工具的输入声明。
 
