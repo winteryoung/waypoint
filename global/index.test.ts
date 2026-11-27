@@ -182,8 +182,28 @@ describe("plugin setup", () => {
       expect(content).not.toContain("最多 5 条");
       expect(content).toContain("列全");
       expect(content).not.toContain("决策");
+      expect(content).toContain("全仓只读检索");
+      expect(content).toContain("还有没有别处");
+      expect(content).toContain("一次修全");
     }
     expect(reviews["plan-review.md"]).toMatch(/^### 交付前自检$/m);
+
+    const criteria = reviews["code-review.md"].split("## 实现复核判据")[1]
+      .split("## 输出")[0];
+    expect(criteria.match(/^\d+\. /gm)).toHaveLength(13);
+    for (const dimension of [
+      "正确性与边界",
+      "并发与状态",
+      "内存与资源",
+      "安全",
+      "平台与编码兼容",
+      "与既有模式一致",
+      "测试充分性",
+      "规模与抽象",
+      "可读性",
+    ]) {
+      expect(criteria).toContain(dimension);
+    }
   });
 });
 
