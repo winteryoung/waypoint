@@ -169,6 +169,22 @@ describe("plugin setup", () => {
     expect(descriptions["plan-review"]).toBe(summary("plan-review.md"));
     expect(descriptions["code-review"]).toBe(summary("code-review.md"));
   });
+
+  it("lists every blocker in both review prompts and drops the old vocabulary", () => {
+    const reviews = Object.fromEntries(
+      ["plan-review.md", "code-review.md"].map((file) => [
+        file,
+        fs.readFileSync(path.join(HERE, file), "utf8"),
+      ]),
+    );
+
+    for (const content of Object.values(reviews)) {
+      expect(content).not.toContain("最多 5 条");
+      expect(content).toContain("列全");
+      expect(content).not.toContain("决策");
+    }
+    expect(reviews["plan-review.md"]).toMatch(/^### 交付前自检$/m);
+  });
 });
 
 describe("codeTask", () => {
