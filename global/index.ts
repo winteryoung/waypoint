@@ -63,6 +63,11 @@ import type { CodeDecision } from "./status.ts";
  * 本会话无、父会话有标记时只保留工具；两边都无时从本次请求删除
  * `waypoint_message`；父会话查询或父标记读取失败时保留工具（fail open）。
  * 约定、命令提示词与 plan / memory 模板随插件安装，运行时从本文件同目录读取。
+ *
+ * 四个交接命令（`/plan-review`、`/code`、`/code-review`、`/plan-sediment`）在交接前
+ * 先压缩主会话历史：写一次性标记 → `compact({ delivery: "queue" })` → 以 `queue`
+ * 交接。`compaction` hook 命中未过期标记时用插件按 plan 拼的摘要代替模型摘要；
+ * 未命中、过期或任何一步失败都回落默认摘要。`/plan-start` 不压缩，仍透传投递方式。
  */
 
 const PLUGIN_ID = "waypoint";
@@ -82,6 +87,16 @@ const CODE_AUTO_REVIEW_FLAG = "--auto-review";
 const INITIAL_STATUS = PLAN_DISCUSSION_STATUS;
 const TASK_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
 const STORAGE_PREFIX = "active/";
+const COMPACTION_PREFIX = "compaction/";
+/**
+ * 压缩是一次性动作：标记只用来区分「waypoint 在交接前排的压缩」与用户手动 `/compact`。
+ * 命令把压缩项放进 inbox 就返回，hook 在另一个回调里执行，两段代码只共享 storage；
+ * 进程重启后残留的标记没有对应压缩，过期即按不存在处理。
+ */
+const COMPACTION_MARKER_TTL_MS = 2 * 60 * 1000;
+const GOAL_HEADING = "目标";
+const DECISIONS_HEADING = "待决策";
+const SUMMARY_SECTION_PATTERN = /^##\s+(.+?)\s*$/;
 const PLAN_PREFIX = "docs/plan/";
 const NO_FILES_CREATED = "已停止，未创建任何任务文件。";
 const CASE_INSENSITIVE_PATHS =
@@ -373,6 +388,176 @@ type WaypointCommand = {
 
 function storageKey(sessionID: string): string {
   return `${STORAGE_PREFIX}${sessionID}`;
+}
+
+/** 压缩标记与激活标记分开命名：两者的生命周期和失败处理都不同。 */
+function compactionKey(sessionID: string): string {
+  return `${COMPACTION_PREFIX}${sessionID}`;
+}
+
+type CompactionMarker = {
+  task: string;
+  command: string;
+  createdAt: number;
+};
+
+function compactionMarkerFrom(value: unknown): CompactionMarker | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const record = value as {
+    task?: unknown;
+    command?: unknown;
+    createdAt?: unknown;
+  };
+  const { task, command, createdAt } = record;
+  if (
+    typeof task !== "string" ||
+    !TASK_ID_PATTERN.test(task) ||
+    typeof command !== "string" ||
+    command.length === 0 ||
+    typeof createdAt !== "number" ||
+    !Number.isFinite(createdAt)
+  ) {
+    return undefined;
+  }
+  return { task, command, createdAt };
+}
+
+/** 时钟回拨或进程重启留下的旧标记都算过期，宁可回落默认摘要。 */
+function isFreshMarker(marker: CompactionMarker, now: number): boolean {
+  const age = now - marker.createdAt;
+  return age >= 0 && age <= COMPACTION_MARKER_TTL_MS;
+}
+
+async function clearCompactionMarker(
+  ctx: Plugin.Context,
+  sessionID: string,
+): Promise<void> {
+  try {
+    await ctx.storage.remove(compactionKey(sessionID));
+  } catch (error) {
+    console.error(
+      `[${PLUGIN_ID}] 清理压缩标记失败（session ${sessionID}）:`,
+      error,
+    );
+  }
+}
+
+/**
+ * 交接前压缩主会话历史。压缩与交接都固定 `queue`，由调用方保证压缩先入队。
+ *
+ * 任何一步失败都不拦交接：标记写不进去就退回默认摘要；`compact` 没入队就清掉标记
+ * 再继续发交接，避免残留标记让下一次手动压缩拿到固定摘要。
+ */
+async function compactBeforeHandoff(
+  ctx: Plugin.Context,
+  sessionID: string,
+  task: string,
+  command: string,
+): Promise<void> {
+  try {
+    await ctx.storage.set(compactionKey(sessionID), {
+      task,
+      command,
+      createdAt: Date.now(),
+    });
+  } catch (error) {
+    console.error(
+      `[${PLUGIN_ID}] 写入压缩标记失败，本次压缩将使用默认摘要（session ${sessionID}）:`,
+      error,
+    );
+  }
+
+  try {
+    await ctx.session.compact({ sessionID, delivery: "queue" });
+  } catch (error) {
+    console.error(
+      `[${PLUGIN_ID}] 交接前压缩没有入队，继续交接（session ${sessionID}）:`,
+      error,
+    );
+    await clearCompactionMarker(ctx, sessionID);
+  }
+}
+
+/** 取 `## <heading>` 下到下一个二级标题前的原文；没有该节返回 undefined。 */
+function extractSection(text: string, heading: string): string | undefined {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((line) => {
+    const match = SUMMARY_SECTION_PATTERN.exec(line);
+    return match !== null && match[1] === heading;
+  });
+  if (start === -1) return undefined;
+
+  const collected: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (SUMMARY_SECTION_PATTERN.test(line)) break;
+    collected.push(line);
+  }
+  return collected.join("\n").trim();
+}
+
+/**
+ * 压缩摘要由插件拼字符串，不发模型请求：模板在 `prompts/handoff-summary.md`，
+ * 素材只有任务、状态、路径与 plan 的「目标」「待决策」原文，确定性可测。
+ * plan/memory 之外的内容会丢，所以摘要明确指向文件本身。
+ */
+function renderHandoffSummary(
+  template: string,
+  input: {
+    task: string;
+    command: string;
+    status: string | undefined;
+    planAbsolute: string;
+    memoryAbsolute: string;
+    planText: string;
+  },
+): string {
+  const goal = extractSection(input.planText, GOAL_HEADING);
+  const decisions = extractSection(input.planText, DECISIONS_HEADING);
+  return fillPrompt(template, {
+    task: input.task,
+    status: input.status === undefined ? "缺失" : `\`${input.status}\``,
+    command: input.command,
+    plan: input.planAbsolute,
+    memory: input.memoryAbsolute,
+    goal:
+      goal === undefined
+        ? `（plan 中没有 \`## ${GOAL_HEADING}\` 一节）`
+        : goal,
+    decisions:
+      decisions === undefined
+        ? `（plan 中没有 \`## ${DECISIONS_HEADING}\` 一节）`
+        : decisions,
+  });
+}
+
+/** 按标记还原 plan；任务对不上或文件读不到都返回 undefined，由调用方回落默认摘要。 */
+async function buildHandoffSummary(
+  ctx: Plugin.Context,
+  sessionID: string,
+  marker: CompactionMarker,
+): Promise<string | undefined> {
+  const projectRoot = await resolveProjectRoot(ctx, sessionID);
+  const active = await ctx.storage.get(storageKey(sessionID));
+  const target = targetFromMarker(projectRoot, active);
+  if (target === undefined || target.task !== marker.task) return undefined;
+
+  const planText = await readExisting(target.planAbsolute, "plan");
+  if (planText === undefined) return undefined;
+
+  const template = await readPluginFile(
+    path.join(pluginDirectory(), "prompts", "handoff-summary.md"),
+    "handoff-summary.md",
+    "模板",
+  );
+
+  return renderHandoffSummary(template, {
+    task: target.task,
+    command: marker.command,
+    status: locateStatus(planText)?.status,
+    planAbsolute: target.planAbsolute,
+    memoryAbsolute: target.memoryAbsolute,
+    planText,
+  });
 }
 
 /**
@@ -960,6 +1145,9 @@ async function runTransitionCommand(
     advancedStatus = decision.next;
   }
 
+  // 先压缩再交接：摘要里能带上刚写入的状态。
+  await compactBeforeHandoff(ctx, input.sessionID, target.task, step.command);
+
   try {
     await ctx.session.synthetic({
       sessionID: input.sessionID,
@@ -970,9 +1158,10 @@ async function runTransitionCommand(
       }),
       description: summarizePrompt(template),
       resume: true,
-      delivery: input.delivery,
+      delivery: "queue",
     });
   } catch (error) {
+    await clearCompactionMarker(ctx, input.sessionID);
     throw new StopError(
       advancedStatus !== undefined
         ? `状态已写入 \`${advancedStatus}\`，但交接没有发出（${errorMessage(
@@ -1062,19 +1251,31 @@ export async function sedimentTask(
     "提示词",
   );
 
-  await ctx.session.synthetic({
-    sessionID: input.sessionID,
-    text: fillPrompt(sedimentTemplate, {
-      task: target.task,
-      plan: target.planAbsolute,
-      memory: target.memoryAbsolute,
-      root: projectRoot,
-      status: SEDIMENT_STATUS,
-    }),
-    description: summarizePrompt(sedimentTemplate),
-    resume: true,
-    delivery: input.delivery,
-  });
+  await compactBeforeHandoff(
+    ctx,
+    input.sessionID,
+    target.task,
+    SEDIMENT_COMMAND,
+  );
+
+  try {
+    await ctx.session.synthetic({
+      sessionID: input.sessionID,
+      text: fillPrompt(sedimentTemplate, {
+        task: target.task,
+        plan: target.planAbsolute,
+        memory: target.memoryAbsolute,
+        root: projectRoot,
+        status: SEDIMENT_STATUS,
+      }),
+      description: summarizePrompt(sedimentTemplate),
+      resume: true,
+      delivery: "queue",
+    });
+  } catch (error) {
+    await clearCompactionMarker(ctx, input.sessionID);
+    throw error;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1651,40 +1852,154 @@ async function parentHasActiveMarker(
   }
 }
 
-/** 激活标记的生命周期跟随会话：storage 没有 TTL，只有写不回收会随历史会话增长。 */
-function startSessionDeletionWatch(ctx: Plugin.Context): () => void {
-  const deletionWatch = new AbortController();
-  void watchSessionDeletions();
+/**
+ * `compaction` hook：只在一次性标记命中且未过期时用自己的摘要，写完后（无论成败）
+ * 删除标记。标记缺失说明是用户手动 `/compact` 或上下文满时的自动压缩，不动 `result`；
+ * 摘要生成抛错、标记形状不对、任务对不上都回落默认摘要（fail open），不让压缩失败。
+ *
+ * hook 事件里没有 inbox 的 `inputID`，无法按项精确关联；关联只能靠标记 + 过期时间，
+ * 残余风险见 plan 的对外契约。
+ */
+export async function registerCompactionHook(
+  ctx: Plugin.Context,
+): Promise<void> {
+  await ctx.session.hook("compaction", async (event) => {
+    const { sessionID } = event;
+    let stored: unknown;
+    try {
+      stored = await ctx.storage.get(compactionKey(sessionID));
+    } catch (error) {
+      console.error(
+        `[${PLUGIN_ID}] 读取压缩标记失败，使用默认摘要（session ${sessionID}）:`,
+        error,
+      );
+      return;
+    }
+    if (stored === undefined || stored === null) return;
 
-  async function watchSessionDeletions(): Promise<void> {
+    const marker = compactionMarkerFrom(stored);
+    if (marker === undefined || !isFreshMarker(marker, Date.now())) {
+      await clearCompactionMarker(ctx, sessionID);
+      return;
+    }
+
+    try {
+      const summary = await buildHandoffSummary(ctx, sessionID, marker);
+      if (summary !== undefined) event.result = { summary };
+    } catch (error) {
+      console.error(
+        `[${PLUGIN_ID}] 生成压缩摘要失败，回落默认摘要（session ${sessionID}）:`,
+        error,
+      );
+    } finally {
+      await clearCompactionMarker(ctx, sessionID);
+    }
+  });
+}
+
+/**
+ * 激活标记的生命周期跟随会话：storage 没有 TTL，只有写不回收会随历史会话增长。
+ * 压缩标记还要跟随压缩结束：`ended` / `failed` 说明这次压缩已经有结果，
+ * 残留标记只会让下一次手动压缩拿到固定摘要。
+ */
+export function startMarkerCleanupWatch(ctx: Plugin.Context): () => void {
+  const markerWatch = new AbortController();
+  void watchMarkerEvents();
+
+  async function watchMarkerEvents(): Promise<void> {
     try {
       for await (const event of ctx.event.subscribe({
-        types: ["session.deleted"],
-        signal: deletionWatch.signal,
+        types: [
+          "session.deleted",
+          "session.compaction.ended",
+          "session.compaction.failed",
+        ],
+        signal: markerWatch.signal,
       })) {
-        const deleted = event.data.sessionID;
-        if (typeof deleted !== "string") continue;
-        try {
-          await ctx.storage.remove(storageKey(deleted));
-        } catch (error) {
-          console.error(
-            `[${PLUGIN_ID}] 清理激活标记失败（session ${deleted}）:`,
-            error,
-          );
+        const sessionID = event.data.sessionID;
+        if (typeof sessionID !== "string") continue;
+
+        if (event.type === "session.deleted") {
+          try {
+            await ctx.storage.remove(storageKey(sessionID));
+          } catch (error) {
+            console.error(
+              `[${PLUGIN_ID}] 清理激活标记失败（session ${sessionID}）:`,
+              error,
+            );
+          }
         }
+        await clearCompactionMarker(ctx, sessionID);
       }
     } catch (error) {
-      if (deletionWatch.signal.aborted) return;
+      if (markerWatch.signal.aborted) return;
       console.error(
-        `[${PLUGIN_ID}] 订阅 session.deleted 失败，激活标记不会随会话删除回收:`,
+        `[${PLUGIN_ID}] 订阅会话事件失败，标记不会随会话删除或压缩结束回收:`,
         error,
       );
     }
   }
 
   return () => {
-    deletionWatch.abort();
+    markerWatch.abort();
   };
+}
+
+/**
+ * `waypoint_message` 的工具声明与注册：描述与 schema 都从插件文件读取后填充 topic。
+ * 任一文件读不到或 schema 不合法都在启动时停住，不让模型拿到半成品工具。
+ */
+async function registerMessageTool(ctx: Plugin.Context): Promise<void> {
+  const topicValues = {
+    topic: AUTO_REVIEW_TOPIC,
+    planReview: PLAN_REVIEW_RESULT_TOPIC,
+    codeReview: CODE_REVIEW_RESULT_TOPIC,
+    plugin: MESSAGE_TO_PLUGIN,
+    parent: MESSAGE_TO_PARENT,
+  };
+
+  const description = fillPrompt(
+    await readPluginFile(
+      path.join(pluginDirectory(), "message-tool-description.md"),
+      "message-tool-description.md",
+      "提示词",
+    ),
+    topicValues,
+  );
+
+  let schema: any;
+  try {
+    schema = JSON.parse(
+      fillPrompt(
+        await readPluginFile(
+          path.join(pluginDirectory(), "message-tool-schema.json"),
+          "message-tool-schema.json",
+          "提示词",
+        ),
+        topicValues,
+      ),
+    );
+  } catch (error) {
+    throw new StopError(
+      `工具声明 \`message-tool-schema.json\` 不是合法 JSON：${errorMessage(
+        error,
+      )}`,
+    );
+  }
+  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
+    throw new StopError("`message-tool-schema.json` 必须是 JSON 对象。");
+  }
+
+  await ctx.tool.transform((editor) => {
+    editor.add({
+      name: MESSAGE_TOOL_NAME,
+      description,
+      input: schema,
+      async execute(input, context) {
+        return executeMessageTool(ctx, input, context.sessionID);
+      },
+    });
+  });
 }
 
 export default Plugin.define({
@@ -1743,69 +2058,11 @@ export default Plugin.define({
       );
     });
 
-    const messageToolDescription = fillPrompt(
-      await readPluginFile(
-        path.join(pluginDirectory(), "message-tool-description.md"),
-        "message-tool-description.md",
-        "提示词",
-      ),
-      {
-        topic: AUTO_REVIEW_TOPIC,
-        planReview: PLAN_REVIEW_RESULT_TOPIC,
-        codeReview: CODE_REVIEW_RESULT_TOPIC,
-        plugin: MESSAGE_TO_PLUGIN,
-        parent: MESSAGE_TO_PARENT,
-      },
-    );
-
-    let messageToolSchema: any;
-    try {
-      messageToolSchema = JSON.parse(
-        fillPrompt(
-          await readPluginFile(
-            path.join(pluginDirectory(), "message-tool-schema.json"),
-            "message-tool-schema.json",
-            "提示词",
-          ),
-          {
-            topic: AUTO_REVIEW_TOPIC,
-            planReview: PLAN_REVIEW_RESULT_TOPIC,
-            codeReview: CODE_REVIEW_RESULT_TOPIC,
-            plugin: MESSAGE_TO_PLUGIN,
-            parent: MESSAGE_TO_PARENT,
-          },
-        ),
-      );
-    } catch (error) {
-      throw new StopError(
-        `工具声明 \`message-tool-schema.json\` 不是合法 JSON：${errorMessage(
-          error,
-        )}`,
-      );
-    }
-    if (
-      typeof messageToolSchema !== "object" ||
-      messageToolSchema === null ||
-      Array.isArray(messageToolSchema)
-    ) {
-      throw new StopError(
-        "`message-tool-schema.json` 必须是 JSON 对象。",
-      );
-    }
-
-    await ctx.tool.transform((editor) => {
-      editor.add({
-        name: MESSAGE_TOOL_NAME,
-        description: messageToolDescription,
-        input: messageToolSchema,
-        async execute(input, context) {
-          return executeMessageTool(ctx, input, context.sessionID);
-        },
-      });
-    });
+    await registerMessageTool(ctx);
 
     await registerContextHook(ctx);
+    await registerCompactionHook(ctx);
 
-    return startSessionDeletionWatch(ctx);
+    return startMarkerCleanupWatch(ctx);
   },
 });

@@ -31,8 +31,10 @@ import plugin, {
   codeTask,
   handleCommandFailure,
   planReviewTask,
+  registerCompactionHook,
   registerContextHook,
   sedimentTask,
+  startMarkerCleanupWatch,
 } from "./index.ts";
 import {
   CODING_STATUS,
@@ -227,6 +229,261 @@ describe("registerContextHook", () => {
   });
 });
 
+type CompactionEvent = {
+  sessionID: string;
+  result?: { summary: string };
+};
+type CompactionHook = (event: CompactionEvent) => Promise<void>;
+
+describe("registerCompactionHook", () => {
+  let root: string;
+
+  function absolute(relative: string): string {
+    return path.join(root, ...relative.split("/"));
+  }
+
+  function planText(status: string): string {
+    return [
+      `# 方案：${TASK}`,
+      "",
+      `> 记忆：\`docs/memory/${TASK}.md\``,
+      `> 工作流状态：${status}`,
+      "",
+      "## 目标",
+      "",
+      "省下交接后的重复读取。",
+      "",
+      "## 待决策",
+      "",
+      "- 是否保留子代理。",
+      "",
+      "## 对外契约",
+      "",
+      "不在摘要里。",
+      "",
+    ].join("\n");
+  }
+
+  function activeMarker() {
+    return {
+      task: TASK,
+      plan: absolute(PLAN),
+      memory: absolute(MEMORY),
+    };
+  }
+
+  async function makeHook(
+    options: {
+      marker?: unknown;
+      active?: unknown;
+      markerReadFails?: boolean;
+    } = {},
+  ) {
+    let hook: CompactionHook | undefined;
+    const removed: string[] = [];
+    const ctx = {
+      session: {
+        hook: async (name: string, callback: CompactionHook) => {
+          if (name === "compaction") hook = callback;
+        },
+        get: async () => ({ location: { directory: root } }),
+      },
+      storage: {
+        get: async (key: string) => {
+          if (key.startsWith("active/")) {
+            return Object.hasOwn(options, "active")
+              ? options.active
+              : activeMarker();
+          }
+          if (options.markerReadFails) throw new Error("storage down");
+          return options.marker;
+        },
+        remove: async (key: string) => {
+          removed.push(key);
+        },
+      },
+    } as unknown as Parameters<typeof registerCompactionHook>[0];
+
+    await registerCompactionHook(ctx);
+    if (hook === undefined) throw new Error("compaction hook was not registered");
+    return { hook, removed };
+  }
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "waypoint-compaction-"));
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
+    fs.writeFileSync(absolute(PLAN), planText("执行中"));
+    fs.writeFileSync(absolute(MEMORY), "# 记忆\n");
+  });
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("writes the plugin summary when a fresh marker matches", async () => {
+    const { hook, removed } = await makeHook({
+      marker: { task: TASK, command: "code", createdAt: Date.now() },
+    });
+    const event: CompactionEvent = { sessionID: "ses_test" };
+
+    await hook(event);
+
+    const summary = event.result?.summary;
+    expect(summary).toContain(TASK);
+    expect(summary).toContain("执行中");
+    expect(summary).toContain(absolute(PLAN));
+    expect(summary).toContain(absolute(MEMORY));
+    expect(summary).toContain("省下交接后的重复读取。");
+    expect(summary).toContain("是否保留子代理。");
+    expect(summary).not.toContain("不在摘要里。");
+    expect(removed).toEqual(["compaction/ses_test"]);
+  });
+
+  it("leaves a manual compaction alone when there is no marker", async () => {
+    const { hook, removed } = await makeHook();
+    const event: CompactionEvent = { sessionID: "ses_test" };
+
+    await hook(event);
+
+    expect(event.result).toBeUndefined();
+    expect(removed).toEqual([]);
+  });
+
+  it("ignores and clears an expired marker", async () => {
+    const { hook, removed } = await makeHook({
+      marker: {
+        task: TASK,
+        command: "code",
+        createdAt: Date.now() - 24 * 60 * 60 * 1000,
+      },
+    });
+    const event: CompactionEvent = { sessionID: "ses_test" };
+
+    await hook(event);
+
+    expect(event.result).toBeUndefined();
+    expect(removed).toEqual(["compaction/ses_test"]);
+  });
+
+  it("falls back when the marker task no longer matches the active task", async () => {
+    const { hook, removed } = await makeHook({
+      marker: { task: "other", command: "code", createdAt: Date.now() },
+    });
+    const event: CompactionEvent = { sessionID: "ses_test" };
+
+    await hook(event);
+
+    expect(event.result).toBeUndefined();
+    expect(removed).toEqual(["compaction/ses_test"]);
+  });
+
+  it("falls back when the plan cannot be read", async () => {
+    fs.rmSync(absolute(PLAN));
+    fs.mkdirSync(absolute(PLAN));
+    const { hook, removed } = await makeHook({
+      marker: { task: TASK, command: "code", createdAt: Date.now() },
+    });
+    const event: CompactionEvent = { sessionID: "ses_test" };
+
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await hook(event);
+    } finally {
+      logged.mockRestore();
+    }
+
+    expect(event.result).toBeUndefined();
+    expect(removed).toEqual(["compaction/ses_test"]);
+  });
+
+  it("falls back when the marker cannot be read", async () => {
+    const { hook } = await makeHook({ markerReadFails: true });
+    const event: CompactionEvent = { sessionID: "ses_test" };
+
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await hook(event);
+    } finally {
+      logged.mockRestore();
+    }
+
+    expect(event.result).toBeUndefined();
+  });
+});
+
+describe("startMarkerCleanupWatch", () => {
+  type WatchedEvent = { type: string; sessionID: string };
+
+  function makeWatchContext(
+    events: WatchedEvent[],
+    removed: string[],
+    subscribed: string[][],
+  ) {
+    return {
+      event: {
+        subscribe: async function* (input: { types?: readonly string[] }) {
+          subscribed.push([...(input.types ?? [])]);
+          for (const event of events) {
+            yield { type: event.type, data: { sessionID: event.sessionID } };
+          }
+        },
+      },
+      storage: {
+        remove: async (key: string) => {
+          removed.push(key);
+        },
+      },
+    } as unknown as Parameters<typeof startMarkerCleanupWatch>[0];
+  }
+
+  it("clears both markers when a session is deleted", async () => {
+    const removed: string[] = [];
+    const subscribed: string[][] = [];
+    const ctx = makeWatchContext(
+      [{ type: "session.deleted", sessionID: "ses_test" }],
+      removed,
+      subscribed,
+    );
+
+    const stop = startMarkerCleanupWatch(ctx);
+    try {
+      await vi.waitFor(() => {
+        expect(removed).toEqual(["active/ses_test", "compaction/ses_test"]);
+      });
+    } finally {
+      stop();
+    }
+  });
+
+  it("clears the compaction marker when a compaction ends or fails", async () => {
+    const removed: string[] = [];
+    const subscribed: string[][] = [];
+    const ctx = makeWatchContext(
+      [
+        { type: "session.compaction.ended", sessionID: "ses_one" },
+        { type: "session.compaction.failed", sessionID: "ses_two" },
+      ],
+      removed,
+      subscribed,
+    );
+
+    const stop = startMarkerCleanupWatch(ctx);
+    try {
+      await vi.waitFor(() => {
+        expect(removed).toEqual([
+          "compaction/ses_one",
+          "compaction/ses_two",
+        ]);
+      });
+      expect(subscribed[0]).toContain("session.compaction.ended");
+      expect(subscribed[0]).toContain("session.compaction.failed");
+    } finally {
+      stop();
+    }
+  });
+});
+
 type RegisteredCommand = {
   name: string;
   description?: string;
@@ -367,6 +624,27 @@ describe("plugin setup", () => {
     }
   });
 
+  it("tells both reviews to read only what the plan or the criteria point to", () => {
+    const planReview = fs.readFileSync(path.join(HERE, "plan-review.md"), "utf8");
+    const codeReview = fs.readFileSync(path.join(HERE, "code-review.md"), "utf8");
+
+    expect(planReview).toContain("plan 与 memory 是复核对象，每轮整读");
+    expect(planReview).toContain("落点表点名");
+    expect(planReview).toContain("300 行");
+    expect(planReview).toContain("按符号取行区间");
+    expect(planReview).toContain("同一文件跨轮不重复整读");
+    expect(planReview).toContain("本轮修复涉及的文件");
+    expect(planReview).toContain("已复核范围");
+
+    expect(codeReview).toContain("从 diff 出发");
+    expect(codeReview).toContain("300 行");
+    expect(codeReview).toContain("按符号取行区间");
+    expect(codeReview).toContain("同一文件跨轮不重复整读");
+    // 复核记录的字段只在 plan-review.md 定义一次，这里只引用。
+    expect(codeReview).toContain("`plan-review.md` 定义");
+    expect(codeReview).not.toContain("轮次：第几轮复核");
+  });
+
   it("has both reviews record human decisions in the plan", () => {
     for (const file of ["plan-review.md", "code-review.md"]) {
       const content = fs.readFileSync(path.join(HERE, file), "utf8");
@@ -377,6 +655,70 @@ describe("plugin setup", () => {
       expect(content).toContain("按影响排序");
       expect(content).toContain("不受上限限制");
     }
+  });
+});
+
+describe("startTask", () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "waypoint-start-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("passes the delivery through and never compacts", async () => {
+    const commands: RegisteredCommand[] = [];
+    const synthetic: Array<{ text: string; delivery?: unknown }> = [];
+    const compacted: unknown[] = [];
+    const stored: Array<[string, unknown]> = [];
+    const delivery = { kind: "test-delivery" };
+
+    const ctx = {
+      command: {
+        transform: async (
+          edit: (editor: {
+            add: (definition: RegisteredCommand) => void;
+          }) => void,
+        ) => {
+          edit({ add: (definition) => commands.push(definition) });
+        },
+      },
+      tool: { transform: async () => {} },
+      session: {
+        hook: async () => {},
+        get: async () => ({ location: { directory: root } }),
+        synthetic: async (input: { text: string; delivery?: unknown }) => {
+          synthetic.push(input);
+        },
+        compact: async (input: unknown) => {
+          compacted.push(input);
+        },
+      },
+      storage: {
+        get: async () => undefined,
+        set: async (key: string, value: unknown) => {
+          stored.push([key, value]);
+        },
+        remove: async () => {},
+      },
+      event: { subscribe: async function* () {} },
+    } as unknown as Parameters<typeof plugin.setup>[0];
+
+    await plugin.setup(ctx);
+    const start = commands.find((command) => command.name === "plan-start");
+    if (start === undefined) throw new Error("/plan-start was not registered");
+
+    await start.execute({ sessionID: "ses_test", prompt: { text: TASK }, delivery });
+
+    expect(compacted).toEqual([]);
+    expect(stored.map(([key]) => key)).toEqual(["active/ses_test"]);
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].delivery).toBe(delivery);
+    expect(fs.existsSync(path.join(root, PLAN))).toBe(true);
+    expect(fs.existsSync(path.join(root, MEMORY))).toBe(true);
   });
 });
 
@@ -439,6 +781,10 @@ describe("codeTask", () => {
     options: { active?: unknown; prompt?: string } = {},
   ) {
     const synthetic: SyntheticInput[] = [];
+    const compacted: Array<{ sessionID: string; delivery?: unknown }> = [];
+    const stored: Array<[string, unknown]> = [];
+    const order: string[] = [];
+    const removed: string[] = [];
     const delivery = { kind: "test-delivery" };
     const active = Object.hasOwn(options, "active")
       ? options.active
@@ -446,13 +792,25 @@ describe("codeTask", () => {
     const ctx = {
       session: {
         get: async () => ({ location: { directory: root } }),
+        compact: async (input: { sessionID: string; delivery?: unknown }) => {
+          order.push("compact");
+          compacted.push(input);
+        },
         synthetic: async (input: SyntheticInput) => {
+          order.push("synthetic");
           beforePush?.(input, synthetic.length);
           synthetic.push(input);
         },
       },
       storage: {
         get: async () => active,
+        set: async (key: string, value: unknown) => {
+          order.push("set");
+          stored.push([key, value]);
+        },
+        remove: async (key: string) => {
+          removed.push(key);
+        },
       },
     } as unknown as Parameters<typeof codeTask>[0];
     const input = {
@@ -460,7 +818,7 @@ describe("codeTask", () => {
       prompt: { text: options.prompt ?? "" },
       delivery,
     } as unknown as Parameters<typeof codeTask>[1];
-    return { ctx, input, synthetic, delivery };
+    return { ctx, input, synthetic, compacted, stored, order, removed, delivery };
   }
 
   beforeEach(() => {
@@ -476,7 +834,7 @@ describe("codeTask", () => {
 
   it("advances plan review approval to coding and hands off", async () => {
     fs.writeFileSync(path.join(root, PLAN), planText("方案复核通过"));
-    const { ctx, input, synthetic, delivery } = makeContext();
+    const { ctx, input, synthetic, compacted, stored, order } = makeContext();
 
     await expect(codeTask(ctx, input)).resolves.toBeUndefined();
 
@@ -486,11 +844,44 @@ describe("codeTask", () => {
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].resume).toBe(true);
     expect(synthetic[0].description).toBe("开始编码");
-    expect(synthetic[0].delivery).toBe(delivery);
+    expect(synthetic[0].delivery).toBe("queue");
     expect(synthetic[0].text).toContain(TASK);
     expect(synthetic[0].text).toContain(absolute(PLAN));
     expect(synthetic[0].text).toContain(absolute(MEMORY));
     expect(synthetic[0].text).not.toContain("waypoint_message");
+    expect(compacted).toEqual([{ sessionID: "ses_test", delivery: "queue" }]);
+    expect(stored).toHaveLength(1);
+    expect(stored[0][0]).toBe("compaction/ses_test");
+    expect(stored[0][1]).toMatchObject({ task: TASK, command: "code" });
+    // 标记 → 压缩 → 交接，顺序不能换。
+    expect(order).toEqual(["set", "compact", "synthetic"]);
+  });
+
+  it("still hands off when the compaction cannot be queued", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("方案复核通过"));
+    const { ctx, input, synthetic } = makeContext();
+    const removed: string[] = [];
+    const harness = ctx as unknown as {
+      session: { compact: () => Promise<void> };
+      storage: { remove: (key: string) => Promise<void> };
+    };
+    harness.session.compact = async () => {
+      throw new Error("compact boom");
+    };
+    harness.storage.remove = async (key: string) => {
+      removed.push(key);
+    };
+
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+    } finally {
+      logged.mockRestore();
+    }
+
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].delivery).toBe("queue");
+    expect(removed).toEqual(["compaction/ses_test"]);
   });
 
   it("keeps running while coding without touching the file bytes", async () => {
@@ -565,6 +956,7 @@ describe("codeTask", () => {
     await expect(codeTask(failing.ctx, failing.input)).rejects.toThrow(
       "重跑 `/code` 即可补发",
     );
+    expect(failing.removed).toContain("compaction/ses_test");
     expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
       planText("执行中"),
     );
@@ -693,6 +1085,9 @@ function describeReviewCommand(config: {
       options: { active?: unknown; prompt?: string } = {},
     ) {
       const synthetic: SyntheticInput[] = [];
+      const compacted: Array<{ sessionID: string; delivery?: unknown }> = [];
+      const order: string[] = [];
+      const removed: string[] = [];
       const delivery = { kind: "test-delivery" };
       const active = Object.hasOwn(options, "active")
         ? options.active
@@ -700,13 +1095,22 @@ function describeReviewCommand(config: {
       const ctx = {
         session: {
           get: async () => ({ location: { directory: root } }),
+          compact: async (input: { sessionID: string; delivery?: unknown }) => {
+            order.push("compact");
+            compacted.push(input);
+          },
           synthetic: async (input: SyntheticInput) => {
+            order.push("synthetic");
             beforePush?.(input, synthetic.length);
             synthetic.push(input);
           },
         },
         storage: {
           get: async () => active,
+          set: async () => {},
+          remove: async (key: string) => {
+            removed.push(key);
+          },
         },
       } as unknown as GateContext;
       const input = {
@@ -714,7 +1118,7 @@ function describeReviewCommand(config: {
         prompt: { text: options.prompt ?? "" },
         delivery,
       } as unknown as GateInput;
-      return { ctx, input, synthetic, delivery };
+      return { ctx, input, synthetic, compacted, order, removed, delivery };
     }
 
     beforeEach(() => {
@@ -731,17 +1135,21 @@ function describeReviewCommand(config: {
 
     it("advances the status and hands off filled placeholders", async () => {
       fs.writeFileSync(planPath, planText(config.advanceFrom));
-      const { ctx, input, synthetic, delivery } = makeContext();
+      const { ctx, input, synthetic, compacted, order } = makeContext();
 
       await expect(config.run(ctx, input)).resolves.toBeUndefined();
 
       expect(fs.readFileSync(planPath, "utf8")).toBe(
         planText(config.reviewing),
       );
+      expect(compacted).toEqual([
+        { sessionID: "ses_test", delivery: "queue" },
+      ]);
+      expect(order).toEqual(["compact", "synthetic"]);
       expect(synthetic).toHaveLength(1);
       expect(synthetic[0].resume).toBe(true);
       expect(synthetic[0].description).toBe(config.summary);
-      expect(synthetic[0].delivery).toBe(delivery);
+      expect(synthetic[0].delivery).toBe("queue");
 
       const text = synthetic[0].text;
       expect(text).toContain(TASK);
@@ -815,6 +1223,7 @@ function describeReviewCommand(config: {
       await expect(config.run(failing.ctx, failing.input)).rejects.toThrow(
         `重跑 \`/${config.command}\` 即可补发`,
       );
+      expect(failing.removed).toContain("compaction/ses_test");
       expect(fs.readFileSync(planPath, "utf8")).toBe(
         planText(config.reviewing),
       );
@@ -926,6 +1335,8 @@ describe("waypoint_message", () => {
   ) {
     const tools: RegisteredTool[] = [];
     const synthetic: MessageSynthetic[] = [];
+    const compacted: Array<{ sessionID: string; delivery?: unknown }> = [];
+    const order: string[] = [];
     const sessions: Record<
       string,
       { parentID?: string; location: { directory: string } }
@@ -957,7 +1368,12 @@ describe("waypoint_message", () => {
         },
         synthetic: async (input: MessageSynthetic) => {
           if (options.syntheticFails) throw new Error("synthetic boom");
+          order.push("synthetic");
           synthetic.push(input);
+        },
+        compact: async (input: { sessionID: string; delivery?: unknown }) => {
+          order.push("compact");
+          compacted.push(input);
         },
         hook: async () => {},
       },
@@ -976,6 +1392,8 @@ describe("waypoint_message", () => {
             ? options.active
             : marker();
         },
+        set: async () => {},
+        remove: async () => {},
       },
       event: { subscribe: async function* () {} },
     } as unknown as Parameters<typeof plugin.setup>[0];
@@ -983,7 +1401,7 @@ describe("waypoint_message", () => {
     await plugin.setup(ctx);
     const tool = tools.find((item) => item.name === "waypoint_message");
     if (tool === undefined) throw new Error("waypoint_message was not registered");
-    return { tool, synthetic };
+    return { tool, synthetic, compacted, order };
   }
 
   beforeEach(() => {
@@ -1148,7 +1566,7 @@ describe("waypoint_message", () => {
   });
 
   it("advances to implementation review on ok through the existing gate", async () => {
-    const { tool, synthetic } = await makeHarness();
+    const { tool, synthetic, compacted, order } = await makeHarness();
 
     const result = await tool.execute(
       {
@@ -1160,6 +1578,10 @@ describe("waypoint_message", () => {
 
     expect(result.content).toContain("实现复核");
     expect(fs.readFileSync(planPath, "utf8")).toBe(planText("实现复核中"));
+    expect(compacted).toEqual([
+      { sessionID: "ses_parent", delivery: "queue" },
+    ]);
+    expect(order).toEqual(["compact", "synthetic"]);
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].sessionID).toBe("ses_parent");
     expect(synthetic[0].resume).toBe(true);
@@ -1436,11 +1858,21 @@ describe("sedimentTask", () => {
       `> 记忆：\`docs/memory/${TASK}.md\``,
       `> 工作流状态：${status}`,
       "",
+      "## 目标",
+      "",
+      "跑通沉淀交接。",
+      "",
     ].join("\n");
   }
 
   function makeContext(options: { active?: unknown; prompt?: string } = {}) {
-    const synthetic: Array<{ text: string; resume?: boolean }> = [];
+    const synthetic: Array<{
+      text: string;
+      resume?: boolean;
+      delivery?: unknown;
+    }> = [];
+    const compacted: Array<{ sessionID: string; delivery?: unknown }> = [];
+    const order: string[] = [];
     const active = Object.hasOwn(options, "active")
       ? options.active
       : {
@@ -1451,18 +1883,31 @@ describe("sedimentTask", () => {
     const ctx = {
       session: {
         get: async () => ({ location: { directory: root } }),
-        synthetic: async (input: { text: string; resume?: boolean }) => {
+        compact: async (input: { sessionID: string; delivery?: unknown }) => {
+          order.push("compact");
+          compacted.push(input);
+        },
+        synthetic: async (input: {
+          text: string;
+          resume?: boolean;
+          delivery?: unknown;
+        }) => {
+          order.push("synthetic");
           synthetic.push(input);
         },
       },
-      storage: { get: async () => active },
+      storage: {
+        get: async () => active,
+        set: async () => {},
+        remove: async () => {},
+      },
     } as unknown as Parameters<typeof sedimentTask>[0];
     const input = {
       sessionID: "ses_test",
       prompt: { text: options.prompt ?? "" },
       delivery: undefined,
     } as unknown as Parameters<typeof sedimentTask>[1];
-    return { ctx, input, synthetic };
+    return { ctx, input, synthetic, compacted, order };
   }
 
   beforeEach(() => {
@@ -1487,11 +1932,28 @@ describe("sedimentTask", () => {
     expect(fs.readFileSync(planPath, "utf8")).toBe(before);
   });
 
+  it("compacts the session before handing the sediment checklist over", async () => {
+    const planPath = path.join(root, PLAN);
+    const content = planText("实现复核通过");
+    fs.writeFileSync(planPath, content);
+    const { ctx, input, synthetic, compacted, order } = makeContext();
+
+    await expect(sedimentTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(compacted).toEqual([{ sessionID: "ses_test", delivery: "queue" }]);
+    expect(order).toEqual(["compact", "synthetic"]);
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].resume).toBe(true);
+    expect(synthetic[0].delivery).toBe("queue");
+    expect(fs.readFileSync(planPath, "utf8")).toBe(content);
+  });
+
   it("points to /plan-start when no task is active", async () => {
-    const { ctx, input, synthetic } = makeContext({ active: null });
+    const { ctx, input, synthetic, compacted } = makeContext({ active: null });
 
     await expect(sedimentTask(ctx, input)).rejects.toThrow("/plan-start");
     expect(synthetic).toEqual([]);
+    expect(compacted).toEqual([]);
   });
 });
 

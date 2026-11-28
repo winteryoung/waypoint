@@ -14,6 +14,10 @@
 | 实现复核通过 | `code-review.result` 的 `pass` 写入 | `/plan-sediment` |
 | 知识已沉淀 | 沉淀收尾由提示词写回 | `/plan-close` |
 
+## 交接前压缩
+
+交接前先 `compact(queue)` 再交接，摘要由插件读 `prompts/handoff-summary.md` 拼出、不调模型。`compaction` hook 拿不到 inbox `inputID`，只能靠一次性标记 + 2 分钟 TTL + `ended` / `failed` 清理区分；窗口内若有他处压缩抢先，抢先的那次会拿到固定摘要，我们这次回落默认摘要。
+
 ## 工具声明文件
 
 `waypoint_message` 是代理把结构化小结果交给插件处理器、或转发给父会话的通道。
