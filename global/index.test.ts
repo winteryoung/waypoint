@@ -335,7 +335,7 @@ describe("registerCompactionHook", () => {
     expect(summary).toContain(absolute(PLAN));
     expect(summary).toContain(absolute(MEMORY));
     expect(summary).toContain("省下交接后的重复读取。");
-    expect(summary).toContain("是否保留子代理。");
+    expect(summary).not.toContain("是否保留子代理。");
     expect(summary).not.toContain("不在摘要里。");
     expect(removed).toEqual(["compaction/ses_test"]);
   });

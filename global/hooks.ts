@@ -28,7 +28,6 @@ import { targetFromMarker } from "./tasks.ts";
 import { locateStatus } from "./status.ts";
 
 const GOAL_HEADING = "目标";
-const DECISIONS_HEADING = "待决策";
 const SUMMARY_SECTION_PATTERN = /^##\s+(.+?)\s*$/;
 
 /** 取 `## <heading>` 下到下一个二级标题前的原文；没有该节返回 undefined。 */
@@ -50,7 +49,7 @@ function extractSection(text: string, heading: string): string | undefined {
 
 /**
  * 压缩摘要由插件拼字符串，不发模型请求：模板在 `prompts/handoff-summary.md`，
- * 素材只有任务、状态、路径与 plan 的「目标」「待决策」原文，确定性可测。
+ * 素材只有任务、状态、路径与 plan 的「目标」原文，确定性可测。
  * plan/memory 之外的内容会丢，所以摘要明确指向文件本身。
  */
 function renderHandoffSummary(
@@ -65,7 +64,6 @@ function renderHandoffSummary(
   },
 ): string {
   const goal = extractSection(input.planText, GOAL_HEADING);
-  const decisions = extractSection(input.planText, DECISIONS_HEADING);
   return fillPrompt(template, {
     task: input.task,
     status: input.status === undefined ? "缺失" : `\`${input.status}\``,
@@ -76,10 +74,6 @@ function renderHandoffSummary(
       goal === undefined
         ? `（plan 中没有 \`## ${GOAL_HEADING}\` 一节）`
         : goal,
-    decisions:
-      decisions === undefined
-        ? `（plan 中没有 \`## ${DECISIONS_HEADING}\` 一节）`
-        : decisions,
   });
 }
 
