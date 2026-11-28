@@ -32,6 +32,8 @@
 
 改 `global/templates/plan.md` 的标题结构时，同步 `global/prompts/plan-start-conventions.md` 的「各节职责」；两边由 `global/plan-start-conventions.test.ts` 校验。
 
+新增 plan 固定节时，同时给复核判据补上对该节的覆盖（完整判据 1、快复核 F1）；测试只校验模板与约定节序，判据是否覆盖靠评审发现。
+
 ## 手动安装原则
 
 在修改本项目的过程中不要自动往 opencode 全局配置中写东西。需要用户同意才执行安装脚本。

@@ -88,6 +88,7 @@ describe("plan 模板", () => {
     expect(templateSections()).toEqual([
       "## 目标",
       "## 待决策",
+      "## 需求",
       "## 实现思路",
       "## 范围",
       "## 对外契约",
