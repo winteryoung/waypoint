@@ -338,7 +338,7 @@ describe("plugin setup", () => {
     for (const content of Object.values(reviews)) {
       expect(content).not.toContain("最多 5 条");
       expect(content).toContain("列全");
-      expect(content).not.toContain("决策");
+      expect(content).not.toContain("决策是否成立");
       expect(content).toContain("全仓只读检索");
       expect(content).toContain("还有没有别处");
       expect(content).toContain("一次修全");
@@ -364,6 +364,15 @@ describe("plugin setup", () => {
       "魔法常量",
     ]) {
       expect(criteria).toContain(dimension);
+    }
+  });
+
+  it("has both reviews record human decisions in the plan", () => {
+    for (const file of ["plan-review.md", "code-review.md"]) {
+      const content = fs.readFileSync(path.join(HERE, file), "utf8");
+
+      expect(content).toContain("`## 待决策`");
+      expect(content).toContain("不要只在会话里列");
     }
   });
 });
