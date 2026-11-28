@@ -83,6 +83,46 @@ describe("plan 约定", () => {
   });
 });
 
+describe("方案讨论阶段约定", () => {
+  function body(): string {
+    return sectionBody(
+      read("prompts/plan-start-conventions.md"),
+      "## 方案讨论阶段",
+    );
+  }
+
+  it("只作用于方案讨论，不覆盖复核态", () => {
+    expect(body()).toContain("`方案讨论`");
+    expect(body()).not.toContain("方案复核中");
+  });
+
+  it("只可写 plan 与 memory，不改代码、不提交", () => {
+    expect(body()).toContain("只可写 plan 与 memory");
+    expect(body()).toContain("不改代码");
+    expect(body()).toContain("不提交");
+  });
+
+  it("状态行只由命令与 waypoint_message 上报结果写入", () => {
+    const text = body();
+    expect(text).toContain("`> 工作流状态`");
+    expect(text).toContain("只由命令与 `waypoint_message` 上报结果写入");
+    expect(text).toContain("模型不得手改");
+  });
+
+  it("是否开工只看命令，不靠上下文推断", () => {
+    const text = body();
+    expect(text).toContain("不是开工指令");
+    expect(text).toContain("是否开工只看命令");
+    expect(text).toContain("不靠上下文推断");
+  });
+
+  it("讨论完成只报告并停下，等 /plan-review", () => {
+    const text = body();
+    expect(text).toContain("需求讨论完成只报告并停下");
+    expect(text).toContain("`/plan-review`");
+  });
+});
+
 describe("plan 模板", () => {
   it("节序固定为扁平结构，且不含 `## 现状`", () => {
     expect(templateSections()).toEqual([
