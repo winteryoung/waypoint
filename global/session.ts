@@ -13,6 +13,7 @@ import { TASK_ID_PATTERN, isAbsolutePath } from "./paths.ts";
 
 export const STORAGE_PREFIX = "active/";
 export const COMPACTION_PREFIX = "compaction/";
+export const AUTO_FAST_PREFIX = "auto-fast/";
 /** 工具名同时用于注册与按会话标记控制可见性。 */
 export const MESSAGE_TOOL_NAME = "waypoint_message";
 /**
@@ -43,6 +44,65 @@ export function storageKey(sessionID: string): string {
 /** 压缩标记与激活标记分开命名：两者的生命周期和失败处理都不同。 */
 export function compactionKey(sessionID: string): string {
   return `${COMPACTION_PREFIX}${sessionID}`;
+}
+
+/**
+ * 自动快复核标记按主会话命名，只活在「`/code --auto-fast-review` 已交接」到
+ * 「`auto-review.result` 的 `ok` 到达」之间；失败、下一次 `/code` 与会话删除都清理。
+ */
+export function autoFastKey(sessionID: string): string {
+  return `${AUTO_FAST_PREFIX}${sessionID}`;
+}
+
+export type AutoFastMarker = {
+  task: string;
+};
+
+export function autoFastMarkerFrom(value: unknown): AutoFastMarker | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const task = (value as { task?: unknown }).task;
+  if (typeof task !== "string" || !TASK_ID_PATTERN.test(task)) return undefined;
+  return { task };
+}
+
+/** 清理失败只记日志：残留标记最迟在会话删除时回收。 */
+export async function clearAutoFastMarker(
+  ctx: Plugin.Context,
+  sessionID: string,
+): Promise<void> {
+  try {
+    await ctx.storage.remove(autoFastKey(sessionID));
+  } catch (error) {
+    console.error(
+      `[${PLUGIN_ID}] 清理自动快复核标记失败（session ${sessionID}）:`,
+      error,
+    );
+  }
+}
+
+/**
+ * 读取并消费自动快复核标记，返回它是否指向当前任务。无论命中与否都先清理；
+ * 读取失败按「没有标记」处理，让调用方回落到完整复核。
+ */
+export async function consumeAutoFastMarker(
+  ctx: Plugin.Context,
+  sessionID: string,
+  task: string,
+): Promise<boolean> {
+  let matched = false;
+  try {
+    const stored = await ctx.storage.get(autoFastKey(sessionID));
+    const marker = autoFastMarkerFrom(stored);
+    matched = marker !== undefined && marker.task === task;
+  } catch (error) {
+    console.error(
+      `[${PLUGIN_ID}] 读取自动快复核标记失败，按完整复核处理（session ${sessionID}）:`,
+      error,
+    );
+  } finally {
+    await clearAutoFastMarker(ctx, sessionID);
+  }
+  return matched;
 }
 
 export type CompactionMarker = {

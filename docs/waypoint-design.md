@@ -7,10 +7,10 @@
 | 状态 | 怎么进入 | 下一步 |
 |---|---|---|
 | 方案讨论 | `/plan-start` 创建任务 | `/plan-review` |
-| 方案复核中 | `/plan-review` 启动 | 复核通过后由插件按 `plan-review.result` 写回，或重跑 |
+| 方案复核中 | `/plan-review` 或 `/plan-review --fast` 启动 | 复核通过后由插件按 `plan-review.result` 写回，或重跑 |
 | 方案复核通过 | `plan-review.result` 的 `pass` 写入 | `/code` |
-| 执行中 | `/code` 启动；`/code --auto-review` 会在编码子代理上报 `ok` 后自动进入实现复核 | `/code-review` |
-| 实现复核中 | `/code-review` 启动，或 `/code --auto-review` 收到 `ok` 上报后由插件推进 | 复核通过后由插件按 `code-review.result` 写回，或重跑 |
+| 执行中 | `/code` 启动；`/code --auto-review` 或 `/code --auto-fast-review` 会在编码子代理上报 `ok` 后自动进入实现复核，后者进入快复核 | `/code-review` |
+| 实现复核中 | `/code-review` 或 `/code-review --fast` 启动，或自动复核收到 `ok` 上报后由插件推进 | 复核通过后由插件按 `code-review.result` 写回，或重跑 |
 | 实现复核通过 | `code-review.result` 的 `pass` 写入 | `/plan-sediment` |
 | 知识已沉淀 | 沉淀收尾由提示词写回 | `/plan-close` |
 

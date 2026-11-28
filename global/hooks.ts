@@ -14,6 +14,7 @@ import {
 } from "./plugin-files.ts";
 import {
   MESSAGE_TOOL_NAME,
+  clearAutoFastMarker,
   clearCompactionMarker,
   compactionKey,
   compactionMarkerFrom,
@@ -240,8 +241,8 @@ export async function registerCompactionHook(
 
 /**
  * 激活标记的生命周期跟随会话：storage 没有 TTL，只有写不回收会随历史会话增长。
- * 压缩标记还要跟随压缩结束：`ended` / `failed` 说明这次压缩已经有结果，
- * 残留标记只会让下一次手动压缩拿到固定摘要。
+ * 自动快复核标记同样跟随会话删除；压缩标记还要跟随压缩结束：`ended` / `failed`
+ * 说明这次压缩已经有结果，残留标记只会让下一次手动压缩拿到固定摘要。
  */
 export function startMarkerCleanupWatch(ctx: Plugin.Context): () => void {
   const markerWatch = new AbortController();
@@ -269,6 +270,7 @@ export function startMarkerCleanupWatch(ctx: Plugin.Context): () => void {
               error,
             );
           }
+          await clearAutoFastMarker(ctx, sessionID);
         }
         await clearCompactionMarker(ctx, sessionID);
       }

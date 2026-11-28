@@ -26,6 +26,8 @@
 
 模型可见的提示词与工具描述放 `global/prompts/`，代码只负责读取并按占位符填充；改文案不改代码。例外：`global/message-tool-schema.json`、`global/templates/` 下的文档骨架，以及代码内的报错文案与命令描述。
 
+模型可见的提示词必须自包含：不引用拼接后才出现的中间概念（如被内联的 common 文件名），也不写插件源码仓库里的相对路径；安装产物里的外部文件路径由代码填绝对路径占位符。
+
 ## plan 模板与约定
 
 改 `global/templates/plan.md` 的标题结构时，同步 `global/prompts/plan-start-conventions.md` 的「各节职责」；两边由 `global/plan-start-conventions.test.ts` 校验。

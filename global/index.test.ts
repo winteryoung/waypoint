@@ -437,7 +437,7 @@ describe("startMarkerCleanupWatch", () => {
     } as unknown as Parameters<typeof startMarkerCleanupWatch>[0];
   }
 
-  it("clears both markers when a session is deleted", async () => {
+  it("clears every per-session marker when a session is deleted", async () => {
     const removed: string[] = [];
     const subscribed: string[][] = [];
     const ctx = makeWatchContext(
@@ -449,7 +449,11 @@ describe("startMarkerCleanupWatch", () => {
     const stop = startMarkerCleanupWatch(ctx);
     try {
       await vi.waitFor(() => {
-        expect(removed).toEqual(["active/ses_test", "compaction/ses_test"]);
+        expect(removed).toEqual([
+          "active/ses_test",
+          "auto-fast/ses_test",
+          "compaction/ses_test",
+        ]);
       });
     } finally {
       stop();
@@ -582,13 +586,96 @@ describe("plugin setup", () => {
     );
     expect(descriptions["plan-review"]).toBe(summary("plan-review.md"));
     expect(descriptions["code-review"]).toBe(summary("code-review.md"));
+    expect(summary("plan-review-fast.md")).toBe("方案快复核");
+    expect(summary("code-review-fast.md")).toBe("实现快复核");
+  });
+
+  it("moves status and reporting into the matching common file", () => {
+    function prompt(file: string): string {
+      return fs.readFileSync(path.join(HERE, "prompts", file), "utf8");
+    }
+
+    const planCommon = prompt("plan-review-common.md");
+    const codeCommon = prompt("code-review-common.md");
+    const planReview = `${prompt("plan-review.md")}\n\n${planCommon}`;
+    const codeReview = `${prompt("code-review.md")}\n\n${codeCommon}`;
+
+    // 完整版读起来必须仍然完整：状态、上报与 git 禁令由追加段补齐，且不引用「common」。
+    for (const content of [planReview, codeReview]) {
+      expect(content).toContain("waypoint_message");
+      expect(content).toContain("不要手改状态行");
+      expect(content).toContain("git add");
+      expect(content).not.toContain("common");
+    }
+    // 两份 common 各管本模式的状态与 topic，不混用。
+    expect(planCommon).toContain("方案复核中");
+    expect(planCommon).toContain("方案复核通过");
+    expect(planCommon).toContain("plan-review.result");
+    expect(planCommon).not.toContain("code-review.result");
+    expect(planCommon).not.toContain("实现复核中");
+    expect(codeCommon).toContain("实现复核中");
+    expect(codeCommon).toContain("实现复核通过");
+    expect(codeCommon).toContain("code-review.result");
+    expect(codeCommon).not.toContain("plan-review.result");
+    expect(codeCommon).not.toContain("方案复核中");
+    // 报告格式与判据留在各提示词，common 不复制。
+    for (const content of [planCommon, codeCommon]) {
+      expect(content).not.toContain("## 输出");
+      expect(content).not.toContain("F1");
+    }
+  });
+
+  it("keeps the fast checklists self-contained and free of fact verification", () => {
+    function prompt(file: string): string {
+      return fs.readFileSync(path.join(HERE, "prompts", file), "utf8");
+    }
+
+    const planFast = prompt("plan-review-fast.md");
+    const codeFast = prompt("code-review-fast.md");
+
+    for (const content of [planFast, codeFast]) {
+      expect(content).toContain("F1");
+      expect(content).toContain("F2");
+      expect(content).toContain("F3");
+      expect(content).toContain("对应完整判据");
+      expect(content).toContain("不启子代理");
+      expect(content).toContain("单轮");
+      expect(content).toContain("不写复核记录");
+      expect(content).toContain("不列普通建议");
+      // 不复制完整版协议与判据正文。
+      expect(content).not.toContain("起一个只读子代理");
+      expect(content).not.toContain("## 复核协议");
+      expect(content).not.toContain("内存与资源");
+      expect(content).not.toContain("魔法常量");
+      // common 由插件内联，提示词不再引用一个模型看不到的文件。
+      expect(content).not.toContain("common");
+    }
+
+    expect(planFast).toContain("禁止事实核验");
+    expect(planFast).toContain("不读实现源码");
+    expect(planFast).toContain("运行命令、测试或搜索");
+    expect(planFast).toContain("AGENTS.md");
+
+    expect(codeFast).toContain("禁止事实核验");
+    expect(codeFast).toContain("不读未改动的实现源码");
+    expect(codeFast).toContain("追调用链");
+    expect(codeFast).toContain("全仓搜索");
+    expect(codeFast).toContain("只跑与改动直接相关的测试");
+    expect(codeFast).toContain("不跑全量");
+    expect(codeFast).toContain("升级完整复核");
   });
 
   it("lists every blocker in both review prompts and drops the old vocabulary", () => {
     const reviews = Object.fromEntries(
-      ["plan-review.md", "code-review.md"].map((file) => [
+      [
+        ["plan-review.md", "plan-review-common.md"],
+        ["code-review.md", "code-review-common.md"],
+      ].map(([file, common]) => [
         file,
-        fs.readFileSync(path.join(HERE, "prompts", file), "utf8"),
+        `${fs.readFileSync(path.join(HERE, "prompts", file), "utf8")}\n\n${fs.readFileSync(
+          path.join(HERE, "prompts", common),
+          "utf8",
+        )}`,
       ]),
     );
 
@@ -749,6 +836,9 @@ describe("sediment prompt", () => {
     expect(content).toContain("全部候选确认后统一写入");
     expect(content).toContain("算作对整份候选清单的明确回答");
     expect(content).not.toContain("用户确认清单后由流程落盘");
+    // 模板路径由插件在交接前填充，提示词里不能写死源码仓库路径。
+    expect(content).toContain("<template>");
+    expect(content).not.toContain("global/templates");
   });
 });
 
@@ -846,7 +936,8 @@ describe("codeTask", () => {
 
   it("advances plan review approval to coding and hands off", async () => {
     fs.writeFileSync(path.join(root, PLAN), planText("方案复核通过"));
-    const { ctx, input, synthetic, compacted, stored, order } = makeContext();
+    const { ctx, input, synthetic, compacted, stored, order, removed } =
+      makeContext();
 
     await expect(codeTask(ctx, input)).resolves.toBeUndefined();
 
@@ -867,6 +958,8 @@ describe("codeTask", () => {
     expect(stored[0][1]).toMatchObject({ task: TASK, command: "code" });
     // 标记 → 压缩 → 交接，顺序不能换。
     expect(order).toEqual(["set", "compact", "synthetic"]);
+    // 非 fast 的 `/code` 先清掉上一次可能留下的自动快复核标记。
+    expect(removed).toEqual(["auto-fast/ses_test"]);
   });
 
   it("still hands off when the compaction cannot be queued", async () => {
@@ -893,7 +986,7 @@ describe("codeTask", () => {
 
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].delivery).toBe("queue");
-    expect(removed).toEqual(["compaction/ses_test"]);
+    expect(removed).toEqual(["auto-fast/ses_test", "compaction/ses_test"]);
   });
 
   it("keeps running while coding without touching the file bytes", async () => {
@@ -1019,6 +1112,75 @@ describe("codeTask", () => {
     expect(synthetic[0].text).toContain("waypoint_message");
   });
 
+  it("writes the auto-fast marker before handoff and implies auto review", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    const { ctx, input, synthetic, stored, order } = makeContext(undefined, {
+      prompt: "--auto-fast-review",
+    });
+
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(stored.map(([key]) => key)).toEqual([
+      "auto-fast/ses_test",
+      "compaction/ses_test",
+    ]);
+    expect(stored[0][1]).toEqual({ task: TASK });
+    // 先写快复核标记，再写压缩标记并交接。
+    expect(order).toEqual(["set", "set", "compact", "synthetic"]);
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].text).toContain("auto-review.result");
+    expect(synthetic[0].text).toContain("waypoint_message");
+  });
+
+  it("rejects --auto-review with --auto-fast-review", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    const { ctx, input, synthetic, stored } = makeContext(undefined, {
+      prompt: "--auto-review --auto-fast-review",
+    });
+
+    await expect(codeTask(ctx, input)).rejects.toThrow("不能同时使用");
+    expect(stored).toEqual([]);
+    expect(synthetic).toEqual([]);
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
+      planText("执行中"),
+    );
+  });
+
+  it("stops before handoff when the auto-fast marker cannot be written", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    const { ctx, input, synthetic } = makeContext(undefined, {
+      prompt: "--auto-fast-review",
+    });
+    const harness = ctx as unknown as {
+      storage: { set: (key: string, value: unknown) => Promise<void> };
+    };
+    harness.storage.set = async (key: string) => {
+      if (key === "auto-fast/ses_test") throw new Error("storage down");
+    };
+
+    await expect(codeTask(ctx, input)).rejects.toThrow("自动快复核标记");
+
+    expect(synthetic).toEqual([]);
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
+      planText("执行中"),
+    );
+  });
+
+  it("clears the auto-fast marker when the coding gate rejects the status", async () => {
+    const content = planText("方案讨论");
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input, synthetic, removed, stored } = makeContext(undefined, {
+      prompt: "--auto-fast-review",
+    });
+
+    await expect(codeTask(ctx, input)).rejects.toThrow("只有");
+
+    expect(stored.map(([key]) => key)).toEqual(["auto-fast/ses_test"]);
+    expect(removed).toEqual(["auto-fast/ses_test", "auto-fast/ses_test"]);
+    expect(synthetic).toEqual([]);
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
+  });
+
   it("rejects an unknown -- flag", async () => {
     fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
     const { ctx, input, synthetic } = makeContext(undefined, {
@@ -1049,6 +1211,8 @@ function describeReviewCommand(config: {
   command: string;
   topic: string;
   summary: string;
+  fastSummary: string;
+  fastMarker: string;
   run: GateRun;
   advanceFrom: string;
   reviewing: string;
@@ -1175,6 +1339,58 @@ function describeReviewCommand(config: {
       expect(text).toContain("waypoint_message");
       expect(text).toContain(config.topic);
       expect(text).not.toContain("才只把值改成");
+      expect(text).toContain("不要手改状态行");
+      expect(text).toContain("git add");
+      expect(text).toContain("起一个只读子代理");
+    });
+
+    it("uses the fast prompt and its common on --fast", async () => {
+      fs.writeFileSync(planPath, planText(config.advanceFrom));
+      const { ctx, input, synthetic } = makeContext(undefined, {
+        prompt: " --fast ",
+      });
+
+      await expect(config.run(ctx, input)).resolves.toBeUndefined();
+
+      expect(fs.readFileSync(planPath, "utf8")).toBe(
+        planText(config.reviewing),
+      );
+      expect(synthetic).toHaveLength(1);
+      expect(synthetic[0].description).toBe(config.fastSummary);
+      const text = synthetic[0].text;
+      expect(text).toContain(config.fastMarker);
+      expect(text).toContain("对应完整判据");
+      expect(text).toContain(config.topic);
+      expect(text).toContain("不要手改状态行");
+      expect(text).not.toContain("起一个只读子代理");
+      expect(text).not.toContain("<task>");
+    });
+
+    it("treats a repeated --fast as one flag and rejects unknown or text arguments", async () => {
+      fs.writeFileSync(planPath, planText(config.advanceFrom));
+
+      const repeated = makeContext(undefined, {
+        prompt: "--fast --fast",
+      });
+      await expect(
+        config.run(repeated.ctx, repeated.input),
+      ).resolves.toBeUndefined();
+      expect(repeated.synthetic).toHaveLength(1);
+
+      const unknown = makeContext(undefined, { prompt: "--slow" });
+      await expect(config.run(unknown.ctx, unknown.input)).rejects.toThrow(
+        "未知参数",
+      );
+      expect(unknown.synthetic).toEqual([]);
+
+      const text = makeContext(undefined, { prompt: TASK });
+      await expect(config.run(text.ctx, text.input)).rejects.toThrow(
+        "/plan-start",
+      );
+      expect(text.synthetic).toEqual([]);
+      expect(fs.readFileSync(planPath, "utf8")).toBe(
+        planText(config.reviewing),
+      );
     });
 
     it("reruns without touching the plan bytes", async () => {
@@ -1278,6 +1494,8 @@ describeReviewCommand({
   command: "plan-review",
   topic: "plan-review.result",
   summary: "方案复核",
+  fastSummary: "方案快复核",
+  fastMarker: "F1 目标/范围",
   run: planReviewTask,
   advanceFrom: PLAN_DISCUSSION_STATUS,
   reviewing: PLAN_REVIEWING_STATUS,
@@ -1290,6 +1508,8 @@ describeReviewCommand({
   command: "code-review",
   topic: "code-review.result",
   summary: "实现复核",
+  fastSummary: "实现快复核",
+  fastMarker: "F1 范围/契约",
   run: codeReviewTask,
   advanceFrom: CODING_STATUS,
   reviewing: IMPLEMENTATION_REVIEWING_STATUS,
@@ -1343,12 +1563,15 @@ describe("waypoint_message", () => {
       parentID?: string | null;
       callerGetFails?: boolean;
       syntheticFails?: boolean;
+      autoFast?: unknown;
+      autoFastReadFails?: boolean;
     } = {},
   ) {
     const tools: RegisteredTool[] = [];
     const synthetic: MessageSynthetic[] = [];
     const compacted: Array<{ sessionID: string; delivery?: unknown }> = [];
     const order: string[] = [];
+    const removed: string[] = [];
     const sessions: Record<
       string,
       { parentID?: string; location: { directory: string } }
@@ -1391,6 +1614,10 @@ describe("waypoint_message", () => {
       },
       storage: {
         get: async (key: string) => {
+          if (key === "auto-fast/ses_parent") {
+            if (options.autoFastReadFails) throw new Error("storage down");
+            return options.autoFast;
+          }
           if (key === "active/ses_child") {
             return Object.hasOwn(options, "childActive")
               ? options.childActive
@@ -1405,7 +1632,9 @@ describe("waypoint_message", () => {
             : marker();
         },
         set: async () => {},
-        remove: async () => {},
+        remove: async (key: string) => {
+          removed.push(key);
+        },
       },
       event: { subscribe: async function* () {} },
     } as unknown as Parameters<typeof plugin.setup>[0];
@@ -1413,7 +1642,7 @@ describe("waypoint_message", () => {
     await plugin.setup(ctx);
     const tool = tools.find((item) => item.name === "waypoint_message");
     if (tool === undefined) throw new Error("waypoint_message was not registered");
-    return { tool, synthetic, compacted, order };
+    return { tool, synthetic, compacted, order, removed };
   }
 
   beforeEach(() => {
@@ -1600,6 +1829,90 @@ describe("waypoint_message", () => {
     expect(synthetic[0].delivery).toBe("queue");
     expect(synthetic[0].text).toContain(TASK);
     expect(synthetic[0].text).toContain("实现复核");
+  });
+
+  it("uses the fast review prompt when the auto-fast marker matches", async () => {
+    const { tool, synthetic, removed } = await makeHarness({
+      autoFast: { task: TASK },
+    });
+
+    const result = await tool.execute(
+      {
+        topic: "auto-review.result",
+        payload: { status: "ok", task: TASK },
+      },
+      { sessionID: "ses_child" },
+    );
+
+    expect(result.content).toContain("实现复核");
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].text).toContain("实现快复核");
+    expect(synthetic[0].text).toContain("F1 范围/契约");
+    expect(synthetic[0].text).toContain("code-review.result");
+    expect(synthetic[0].text).toContain("不要手改状态行");
+    expect(synthetic[0].text).not.toContain("起一个只读子代理");
+    expect(removed).toEqual(["auto-fast/ses_parent"]);
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("实现复核中"));
+  });
+
+  it("falls back to the full prompt and clears a mismatched auto-fast marker", async () => {
+    const { tool, synthetic, removed } = await makeHarness({
+      autoFast: { task: "other" },
+    });
+
+    const result = await tool.execute(
+      {
+        topic: "auto-review.result",
+        payload: { status: "ok", task: TASK },
+      },
+      { sessionID: "ses_child" },
+    );
+
+    expect(result.content).toContain("实现复核");
+    expect(synthetic[0].text).toContain("起一个只读子代理");
+    expect(synthetic[0].text).not.toContain("F1 范围/契约");
+    expect(removed).toEqual(["auto-fast/ses_parent"]);
+  });
+
+  it("falls back to the full prompt when the auto-fast marker cannot be read", async () => {
+    const { tool, synthetic, removed } = await makeHarness({
+      autoFastReadFails: true,
+    });
+
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await tool.execute(
+        {
+          topic: "auto-review.result",
+          payload: { status: "ok", task: TASK },
+        },
+        { sessionID: "ses_child" },
+      );
+    } finally {
+      logged.mockRestore();
+    }
+
+    expect(synthetic[0].text).toContain("起一个只读子代理");
+    expect(synthetic[0].text).not.toContain("F1 范围/契约");
+    expect(removed).toEqual(["auto-fast/ses_parent"]);
+  });
+
+  it("clears the auto-fast marker on a fail report", async () => {
+    const { tool, synthetic, removed } = await makeHarness({
+      autoFast: { task: TASK },
+    });
+
+    const result = await tool.execute(
+      {
+        topic: "auto-review.result",
+        payload: { status: "fail", task: TASK },
+      },
+      { sessionID: "ses_child" },
+    );
+
+    expect(result.content).toContain("fail");
+    expect(synthetic).toEqual([]);
+    expect(removed).toEqual(["auto-fast/ses_parent"]);
   });
 
   it("stops on ok when the existing gate rejects the status", async () => {
@@ -1957,6 +2270,11 @@ describe("sedimentTask", () => {
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].resume).toBe(true);
     expect(synthetic[0].delivery).toBe("queue");
+    // 模板路径必须是安装目录的绝对路径，不能是源码仓库的 `global/templates`。
+    expect(synthetic[0].text).toContain(
+      path.join(HERE, "templates", "plan.md"),
+    );
+    expect(synthetic[0].text).not.toContain("global/templates");
     expect(fs.readFileSync(planPath, "utf8")).toBe(content);
   });
 

@@ -6,6 +6,7 @@
 
 import type { Plugin } from "@opencode/plugin";
 import { writeFile } from "node:fs/promises";
+import path from "node:path";
 import {
   deleteTaskFiles,
   finishClosedTask,
@@ -19,8 +20,16 @@ import {
   handleCommandFailure,
 } from "./errors.ts";
 import type { Target } from "./paths.ts";
-import { fillPrompt, readPrompt, summarizePrompt } from "./plugin-files.ts";
 import {
+  fillPrompt,
+  pluginDirectory,
+  readPluginFile,
+  readPrompt,
+  summarizePrompt,
+} from "./plugin-files.ts";
+import {
+  autoFastKey,
+  clearAutoFastMarker,
   clearCompactionMarker,
   compactBeforeHandoff,
   entryKind,
@@ -47,8 +56,10 @@ export const CODE_REVIEW_COMMAND = "code-review";
 export const SEDIMENT_COMMAND = "plan-sediment";
 export const CLOSE_COMMAND = "plan-close";
 export const CODE_AUTO_REVIEW_FLAG = "--auto-review";
+export const CODE_AUTO_FAST_REVIEW_FLAG = "--auto-fast-review";
+export const FAST_REVIEW_FLAG = "--fast";
 
-/** 非 `/plan-start` 命令不接受任何剩余文本；错误指向 `/plan-start`。 */
+/** 不收开关的命令不接受任何剩余文本；错误指向 `/plan-start`。 */
 function rejectTaskArgument(command: string, raw: string): void {
   const value = raw.trim();
   if (value.length === 0) return;
@@ -58,23 +69,31 @@ function rejectTaskArgument(command: string, raw: string): void {
 }
 
 type CodeArguments =
-  | { ok: true; autoReview: boolean }
+  | { ok: true; autoReview: boolean; autoFastReview: boolean }
   | { ok: false; reason: string };
 
-/** `/code` 只接受独立的 `--auto-review`；其余文本或未知 `--` 参数都报错。 */
+/**
+ * `/code` 只接受独立的 `--auto-review` 与 `--auto-fast-review`：后者隐含自动复核，
+ * 两者不能同时出现；其余文本或未知 `--` 参数都报错，重复同一开关按一次处理。
+ */
 function parseCodeArguments(raw: string): CodeArguments {
   const tokens = raw.match(/\S+/g) ?? [];
   let autoReview = false;
+  let autoFastReview = false;
 
   for (const token of tokens) {
     if (token === CODE_AUTO_REVIEW_FLAG) {
       autoReview = true;
       continue;
     }
+    if (token === CODE_AUTO_FAST_REVIEW_FLAG) {
+      autoFastReview = true;
+      continue;
+    }
     if (token.startsWith("--")) {
       return {
         ok: false,
-        reason: `未知参数 \`${token}\`，只支持 \`${CODE_AUTO_REVIEW_FLAG}\`。`,
+        reason: `未知参数 \`${token}\`，只支持 \`${CODE_AUTO_REVIEW_FLAG}\` 与 \`${CODE_AUTO_FAST_REVIEW_FLAG}\`。`,
       };
     }
     return {
@@ -83,7 +102,54 @@ function parseCodeArguments(raw: string): CodeArguments {
     };
   }
 
-  return { ok: true, autoReview };
+  if (autoReview && autoFastReview) {
+    return {
+      ok: false,
+      reason: `\`${CODE_AUTO_REVIEW_FLAG}\` 与 \`${CODE_AUTO_FAST_REVIEW_FLAG}\` 不能同时使用，二者只能选一个。`,
+    };
+  }
+
+  return { ok: true, autoReview, autoFastReview };
+}
+
+type FastArguments =
+  | { ok: true; fast: boolean }
+  | { ok: false; reason: string };
+
+/** `/plan-review` 与 `/code-review` 只接受独立的 `--fast`；重复按一次处理。 */
+function parseFastArguments(raw: string): FastArguments {
+  const tokens = raw.match(/\S+/g) ?? [];
+  let fast = false;
+
+  for (const token of tokens) {
+    if (token === FAST_REVIEW_FLAG) {
+      fast = true;
+      continue;
+    }
+    if (token.startsWith("--")) {
+      return {
+        ok: false,
+        reason: `未知参数 \`${token}\`，只支持 \`${FAST_REVIEW_FLAG}\`。`,
+      };
+    }
+    return {
+      ok: false,
+      reason: `不接受任务参数（收到 \`${token}\`），只使用当前会话的激活任务。`,
+    };
+  }
+
+  return { ok: true, fast };
+}
+
+/** 解析失败与其余命令一致：指向 `/plan-start`，不发交接。 */
+function parseFastArgumentsOrStop(command: string, raw: string): boolean {
+  const parsed = parseFastArguments(raw);
+  if (!parsed.ok) {
+    throw new StopError(
+      `\`/${command}\` ${parsed.reason}请先运行 \`/plan-start <任务名>\` 激活任务，再运行 \`/${command}\`。`,
+    );
+  }
+  return parsed.fast;
 }
 
 type TransitionCommand = {
@@ -208,10 +274,11 @@ export async function planReviewTask(
   ctx: Plugin.Context,
   input: CommandInput,
 ): Promise<void> {
-  rejectTaskArgument(PLAN_REVIEW_COMMAND, input.prompt.text);
+  const fast = parseFastArgumentsOrStop(PLAN_REVIEW_COMMAND, input.prompt.text);
   await runTransitionCommand(ctx, input, {
     command: PLAN_REVIEW_COMMAND,
-    promptFile: "plan-review.md",
+    promptFile: fast ? "plan-review-fast.md" : "plan-review.md",
+    appendPromptFile: "plan-review-common.md",
     decide: decidePlanReview,
   });
 }
@@ -231,12 +298,44 @@ export async function codeTask(
     );
   }
 
-  await runTransitionCommand(ctx, input, {
-    command: CODE_COMMAND,
-    promptFile: "code.md",
-    appendPromptFile: parsed.autoReview ? "code-auto-review.md" : undefined,
-    decide: decideCode,
-  });
+  // 先钉住目标，标记与交接都指向同一个任务，避免中间 active 标记被改写。
+  const { target } = await resolveTaskContext(ctx, input);
+
+  // 上一次 `/code` 留下的自动快复核标记不能影响本次（不论是否 fast）。
+  await clearAutoFastMarker(ctx, input.sessionID);
+
+  if (parsed.autoFastReview) {
+    try {
+      await ctx.storage.set(autoFastKey(input.sessionID), {
+        task: target.task,
+      });
+    } catch (error) {
+      throw new StopError(
+        `写入自动快复核标记失败（session ${input.sessionID}）：${errorMessage(
+          error,
+        )}。已停止，未交接编码。`,
+      );
+    }
+  }
+
+  try {
+    await runTransitionCommand(ctx, input, {
+      command: CODE_COMMAND,
+      promptFile: "code.md",
+      appendPromptFile:
+        parsed.autoReview || parsed.autoFastReview
+          ? "code-auto-review.md"
+          : undefined,
+      target,
+      decide: decideCode,
+    });
+  } catch (error) {
+    // 交接没建立起来，标记不能留下误导下一次上报。
+    if (parsed.autoFastReview) {
+      await clearAutoFastMarker(ctx, input.sessionID);
+    }
+    throw error;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -247,10 +346,11 @@ export async function codeReviewTask(
   ctx: Plugin.Context,
   input: CommandInput,
 ): Promise<void> {
-  rejectTaskArgument(CODE_REVIEW_COMMAND, input.prompt.text);
+  const fast = parseFastArgumentsOrStop(CODE_REVIEW_COMMAND, input.prompt.text);
   await runTransitionCommand(ctx, input, {
     command: CODE_REVIEW_COMMAND,
-    promptFile: "code-review.md",
+    promptFile: fast ? "code-review-fast.md" : "code-review.md",
+    appendPromptFile: "code-review-common.md",
     decide: decideCodeReview,
   });
 }
@@ -274,6 +374,13 @@ export async function sedimentTask(
   }
 
   const sedimentTemplate = await readPrompt("plan-sediment.md", "提示词");
+  // 模板随插件安装；交接里给绝对路径，模型在用户项目里也能读到。
+  const planTemplatePath = path.join(
+    pluginDirectory(),
+    "templates",
+    "plan.md",
+  );
+  await readPluginFile(planTemplatePath, "templates/plan.md", "模板");
 
   await compactBeforeHandoff(
     ctx,
@@ -290,6 +397,7 @@ export async function sedimentTask(
         plan: target.planAbsolute,
         memory: target.memoryAbsolute,
         root: projectRoot,
+        template: planTemplatePath,
         status: SEDIMENT_STATUS,
       }),
       description: summarizePrompt(sedimentTemplate),

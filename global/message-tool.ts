@@ -24,6 +24,8 @@ import {
 import {
   MESSAGE_TOOL_NAME,
   callerParentID,
+  clearAutoFastMarker,
+  consumeAutoFastMarker,
   forwardToParent,
   resolveProjectRoot,
   storageKey,
@@ -106,7 +108,8 @@ function parseAutoReviewPayload(
 
 /**
  * `auto-review.result`：校验调用方、父会话、激活任务与 payload，`ok` 时复用
- * 既有实现复核门禁推进状态；`fail` 是有效上报，不改任何状态。
+ * 既有实现复核门禁推进状态；有匹配的自动快复核标记时交接快复核提示词。
+ * `fail` 是有效上报，只清理标记，不改任何状态。
  */
 async function handleAutoReviewResult(
   ctx: Plugin.Context,
@@ -120,8 +123,12 @@ async function handleAutoReviewResult(
   const { status } = parseAutoReviewPayload(rawPayload, target.task);
 
   if (status === "fail") {
+    await clearAutoFastMarker(ctx, parentID);
     return "已收到 fail 上报；不改任何状态。";
   }
+
+  // 读取即消费：命中且 task 一致才走快复核，读取失败或不一致回落完整复核。
+  const fast = await consumeAutoFastMarker(ctx, parentID, target.task);
 
   try {
     await runTransitionCommand(
@@ -133,7 +140,8 @@ async function handleAutoReviewResult(
       },
       {
         command: CODE_REVIEW_COMMAND,
-        promptFile: "code-review.md",
+        promptFile: fast ? "code-review-fast.md" : "code-review.md",
+        appendPromptFile: "code-review-common.md",
         decide: decideCodeReview,
         target,
       },
