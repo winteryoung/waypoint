@@ -68,7 +68,7 @@ describe("plan 约定", () => {
     expect(file).not.toContain("| 路径 | 做什么 |");
   });
 
-  it("待决策要求讨论中先写进本节", () => {
+  it("待决策要求讨论中先写进本节并逐条确认", () => {
     const body = sectionBody(read("plan-start-conventions.md"), "## 各节职责");
     const line = body
       .split(/\r?\n/)
@@ -77,6 +77,9 @@ describe("plan 约定", () => {
     expect(line).toBeDefined();
     expect(line).toContain("讨论中");
     expect(line).toContain("先写进本节");
+    expect(line).toContain("逐条跟人交互确认");
+    expect(line).toContain("一次只摆一条");
+    expect(line).toContain("得到人的明确答复后再进下一条");
   });
 });
 
