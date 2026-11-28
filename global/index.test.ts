@@ -571,7 +571,7 @@ describe("plugin setup", () => {
 
     function summary(file: string): string {
       const line = fs
-        .readFileSync(path.join(HERE, file), "utf8")
+        .readFileSync(path.join(HERE, "prompts", file), "utf8")
         .split(/\r?\n/)
         .find((item) => item.trim().length > 0);
       return (line ?? "").replace(/^#+\s*/, "").trim();
@@ -588,7 +588,7 @@ describe("plugin setup", () => {
     const reviews = Object.fromEntries(
       ["plan-review.md", "code-review.md"].map((file) => [
         file,
-        fs.readFileSync(path.join(HERE, file), "utf8"),
+        fs.readFileSync(path.join(HERE, "prompts", file), "utf8"),
       ]),
     );
 
@@ -622,11 +622,20 @@ describe("plugin setup", () => {
     ]) {
       expect(criteria).toContain(dimension);
     }
+    // 判据 12 的文件级阈值：只约束代码文件，文档与模板不卡。
+    expect(criteria).toContain("非空行约 400 行");
+    expect(criteria).toContain("只针对代码文件");
   });
 
   it("tells both reviews to read only what the plan or the criteria point to", () => {
-    const planReview = fs.readFileSync(path.join(HERE, "plan-review.md"), "utf8");
-    const codeReview = fs.readFileSync(path.join(HERE, "code-review.md"), "utf8");
+    const planReview = fs.readFileSync(
+      path.join(HERE, "prompts", "plan-review.md"),
+      "utf8",
+    );
+    const codeReview = fs.readFileSync(
+      path.join(HERE, "prompts", "code-review.md"),
+      "utf8",
+    );
 
     expect(planReview).toContain("plan 与 memory 是复核对象，每轮整读");
     expect(planReview).toContain("落点表点名");
@@ -647,7 +656,10 @@ describe("plugin setup", () => {
 
   it("has both reviews record human decisions in the plan", () => {
     for (const file of ["plan-review.md", "code-review.md"]) {
-      const content = fs.readFileSync(path.join(HERE, file), "utf8");
+      const content = fs.readFileSync(
+        path.join(HERE, "prompts", file),
+        "utf8",
+      );
 
       expect(content).toContain("`## 待决策`");
       expect(content).toContain("不要只在会话里列");
@@ -724,7 +736,7 @@ describe("startTask", () => {
 
 describe("sediment prompt", () => {
   const content = fs.readFileSync(
-    path.join(HERE, "plan-sediment.md"),
+    path.join(HERE, "prompts", "plan-sediment.md"),
     "utf8",
   );
 

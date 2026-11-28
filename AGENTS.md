@@ -22,9 +22,13 @@
 
 做本项目时，同一规则只在一处定义，其余位置只引用、不复述，避免两处漂移。模板的具体形状（表头、占位符等）只在模板里定义，旁边的约定只描述语义，两者是否一致由测试绑定，不在约定里复述模板细节。
 
+## 提示词与工具描述
+
+模型可见的提示词与工具描述放 `global/prompts/`，代码只负责读取并按占位符填充；改文案不改代码。例外：`global/message-tool-schema.json`、`global/templates/` 下的文档骨架，以及代码内的报错文案与命令描述。
+
 ## plan 模板与约定
 
-改 `global/templates/plan.md` 的标题结构时，同步 `global/plan-start-conventions.md` 的「各节职责」；两边由 `global/plan-start-conventions.test.ts` 校验。
+改 `global/templates/plan.md` 的标题结构时，同步 `global/prompts/plan-start-conventions.md` 的「各节职责」；两边由 `global/plan-start-conventions.test.ts` 校验。
 
 ## 手动安装原则
 

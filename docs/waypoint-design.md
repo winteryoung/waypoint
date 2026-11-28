@@ -1,6 +1,6 @@
 # waypoint 工作流设计
 
-> 记录跨任务稳定的设计约束。具体门禁判定与文案以 `global/status.ts`、`global/index.ts` 与各提示词为准，本文不复述实现细节。
+> 记录跨任务稳定的设计约束。具体门禁判定与文案以 `global/status.ts`、`global/close.ts`、拆分后的 `global/commands.ts`、`global/tasks.ts`、`global/message-tool.ts`、`global/hooks.ts` 与 `global/prompts/` 为准，本文不复述实现细节。
 
 ## 状态与命令
 
@@ -22,5 +22,5 @@
 
 `waypoint_message` 是代理把结构化小结果交给插件处理器、或转发给父会话的通道。
 
-`global/message-tool-description.md` 是工具描述，`global/message-tool-schema.json` 是 input schema；插件 `setup` 读取两者，填入占位后注册。
+`global/prompts/message-tool-description.md` 是工具描述，`global/message-tool-schema.json` 是 input schema；插件 `setup` 读取两者，填入占位后注册。
 

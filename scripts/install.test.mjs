@@ -80,17 +80,25 @@ describe("install.mjs", () => {
     expect(listFiles(dest())).toEqual(sourceFiles());
   });
 
-  it("keeps prompts at the plugin root and templates under templates/", () => {
+  it("keeps prompts under prompts/ and templates under templates/", () => {
     const result = install();
 
     expect(result.status, result.stderr).toBe(0);
-    expect(fs.existsSync(path.join(dest(), "plan-start.md"))).toBe(true);
-    expect(fs.existsSync(path.join(dest(), "plan-sediment.md"))).toBe(true);
+    expect(
+      fs.existsSync(path.join(dest(), "prompts", "plan-start.md")),
+    ).toBe(true);
+    expect(
+      fs.existsSync(path.join(dest(), "prompts", "plan-sediment.md")),
+    ).toBe(true);
+    expect(fs.existsSync(path.join(dest(), "plan-start.md"))).toBe(false);
+    expect(fs.existsSync(path.join(dest(), "plan-sediment.md"))).toBe(false);
     expect(fs.existsSync(path.join(dest(), "plan-close.md"))).toBe(false);
     expect(fs.existsSync(path.join(dest(), "plan.md"))).toBe(false);
     expect(fs.existsSync(path.join(dest(), "memory.md"))).toBe(false);
     expect(fs.existsSync(path.join(dest(), "templates", "plan.md"))).toBe(true);
-    expect(fs.existsSync(path.join(dest(), "templates", "memory.md"))).toBe(true);
+    expect(fs.existsSync(path.join(dest(), "templates", "memory.md"))).toBe(
+      true,
+    );
   });
 
   it("is idempotent: second run writes nothing and keeps mtimes", () => {
@@ -112,7 +120,8 @@ describe("install.mjs", () => {
     expect(install().status).toBe(0);
     const untouched = fs.statSync(path.join(dest(), "index.ts")).mtimeMs;
 
-    fs.writeFileSync(path.join(dest(), "plan-start-conventions.md"), "local edit\n");
+    const conventions = path.join(dest(), "prompts", "plan-start-conventions.md");
+    fs.writeFileSync(conventions, "local edit\n");
     fs.writeFileSync(path.join(dest(), "stale.md"), "leftover\n");
     fs.mkdirSync(path.join(dest(), "nested"));
     fs.writeFileSync(path.join(dest(), "nested", "old.ts"), "leftover\n");
@@ -123,6 +132,9 @@ describe("install.mjs", () => {
     expect(result.stdout).toContain("- stale.md");
     expect(result.stdout).toContain("- nested/old.ts");
     expectDestMatchesSource();
+    expect(fs.readFileSync(conventions, "utf8")).toBe(
+      fs.readFileSync(path.join(SOURCE, "prompts", "plan-start-conventions.md"), "utf8"),
+    );
     expect(fs.existsSync(path.join(dest(), "stale.md"))).toBe(false);
     expect(fs.existsSync(path.join(dest(), "nested"))).toBe(false);
     expect(fs.statSync(path.join(dest(), "index.ts")).mtimeMs).toBe(untouched);
