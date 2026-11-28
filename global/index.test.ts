@@ -373,6 +373,9 @@ describe("plugin setup", () => {
 
       expect(content).toContain("`## 待决策`");
       expect(content).toContain("不要只在会话里列");
+      expect(content).toContain("无阻塞项为");
+      expect(content).toContain("按影响排序");
+      expect(content).toContain("不受上限限制");
     }
   });
 });
