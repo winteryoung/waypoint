@@ -1,8 +1,10 @@
 /**
- * `/plan-close` 的删除实现：全部判定走 git，不读写 plan / memory 内容以外的文件。
+ * The deletion implementation behind `/plan-close`: every decision goes through
+ * git; no files other than plan / memory content are read or written.
  *
- * 这里只返回 `{ ok, message }`，不自建 StopError、也不 import `index.ts`；
- * 由调用方决定把失败抛给宿主还是把成功报给用户。提交信息文本只在本文件定义。
+ * This module only returns `{ ok, message }`; it does not create StopError and
+ * does not import `index.ts`. The caller decides whether to throw a failure to the
+ * host or report success to the user. The commit message text is defined only here.
  */
 
 import { execFile } from "node:child_process";
@@ -18,14 +20,14 @@ type GitRun = {
   code: number;
   stdout: string;
   stderr: string;
-  /** 出错时展示给人的完整命令。 */
+  /** The full command shown to a human on error. */
   command: string;
 };
 
 type StatusEntry = {
-  /** porcelain 的两位状态码，第一位移位是暂存区。 */
+  /** The two-character porcelain status code; the first character is the staging area. */
   code: string;
-  /** 仓库相对路径（POSIX 分隔符）。 */
+  /** Repository-relative path (POSIX separators). */
   path: string;
 };
 
@@ -77,7 +79,7 @@ function normalizePath(value: string): string {
   return CASE_INSENSITIVE_PATHS ? normalized.toLowerCase() : normalized;
 }
 
-/** 解析真实路径；短路径（Windows 8.3）与符号链接都归一后再比较。 */
+/** Resolve the real path; short paths (Windows 8.3) and symlinks are normalized before comparison. */
 async function resolveRealPath(value: string): Promise<string> {
   try {
     return await realpath(value);
@@ -86,7 +88,7 @@ async function resolveRealPath(value: string): Promise<string> {
   }
 }
 
-/** 仓库相对路径；越出仓库时返回 undefined。 */
+/** Repository-relative path; undefined when it escapes the repository. */
 function repoPath(root: string, absolute: string): string | undefined {
   const relative = path.relative(root, absolute);
   if (
@@ -104,14 +106,14 @@ function failure(message: string): { ok: false; message: string } {
   return { ok: false, message };
 }
 
-/** 确认 `git -C <root>` 的仓库根就是任务根；返回失败说明或 undefined。 */
+/** Confirm that the repository root of `git -C <root>` is the task root; return a failure message or undefined. */
 async function checkToplevel(root: string): Promise<string | undefined> {
   const result = await git(root, ["rev-parse", "--show-toplevel"]);
   if (result.code !== 0) {
     return [
-      `无法确认仓库根：\`${result.command}\``,
+      `Cannot confirm the repository root: \`${result.command}\``,
       result.stderr.trim(),
-      "请在 git 仓库内运行 `/plan-close`。已停止，未删除任何文件。",
+      "Run `/plan-close` inside a git repository. Stopped without deleting any files.",
     ]
       .filter((line) => line.length > 0)
       .join("\n");
@@ -123,7 +125,7 @@ async function checkToplevel(root: string): Promise<string | undefined> {
     resolveRealPath(root),
   ]);
   if (normalizePath(realTop) !== normalizePath(realRoot)) {
-    return `git 仓库根是 \`${top}\`，与任务根 \`${root}\` 不一致。已停止，未删除任何文件；请在仓库根运行 \`/plan-close\`。`;
+    return `The git repository root is \`${top}\`, which differs from the task root \`${root}\`. Stopped without deleting any files; run \`/plan-close\` from the repository root.`;
   }
 
   return undefined;
@@ -145,7 +147,7 @@ function sectionBody(content: string, heading: string): string | undefined {
   return lines.slice(index + 1, end).join("\n");
 }
 
-/** 去掉注释与空行后恰好只剩 `- 无` 才算清空；缺节、`- 无。`、还有条目都算未清。 */
+/** A section counts as cleared only when, after removing comments and blank lines, exactly `- None` remains; missing sections, `- None.`, or leftover items all count as not cleared. */
 function isClearedSection(body: string | undefined): boolean {
   if (body === undefined) return false;
 
@@ -155,13 +157,13 @@ function isClearedSection(body: string | undefined): boolean {
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
 
-  return lines.length === 1 && lines[0] === "- 无";
+  return lines.length === 1 && lines[0] === "- None";
 }
 
 export function sectionsCleared(content: string): boolean {
   return (
-    isClearedSection(sectionBody(content, "## 待决策")) &&
-    isClearedSection(sectionBody(content, "## 后续待办"))
+    isClearedSection(sectionBody(content, "## Open decisions")) &&
+    isClearedSection(sectionBody(content, "## Follow-ups"))
   );
 }
 
@@ -181,16 +183,16 @@ async function readStatus(root: string): Promise<StatusRead> {
   if (result.code !== 0) {
     return failure(
       [
-        `读取 git status 失败：\`${result.command}\``,
+        `Failed to read git status: \`${result.command}\``,
         result.stderr.trim(),
-        "已停止，未删除任何文件。",
+        "Stopped without deleting any files.",
       ]
         .filter((line) => line.length > 0)
         .join("\n"),
     );
   }
 
-  // `-z` 下条目以 NUL 分隔：`XY <path>`；重命名/复制是 `R  new\0old\0`，要吞掉后一个字段。
+  // With `-z`, entries are NUL-separated: `XY <path>`; renames/copies are `R  new\0old\0`, where the second field must be swallowed.
   const fields = result.stdout.split("\0");
   const entries: StatusEntry[] = [];
   for (let index = 0; index < fields.length; index += 1) {
@@ -206,10 +208,10 @@ async function readStatus(root: string): Promise<StatusRead> {
 
 function commitSubject(relativePlan: string): string {
   const task = path.posix.basename(relativePlan, ".md");
-  return `chore(docs): 关闭 ${task} 任务`;
+  return `chore(docs): close ${task} task`;
 }
 
-/** 只提交指定路径的删除；失败时不回滚，提示重跑可走补提交分支。 */
+/** Commit only the given paths' deletions; on failure nothing is rolled back, and rerunning can take the catch-up commit branch. */
 async function commitDeletes(
   root: string,
   paths: string[],
@@ -227,9 +229,9 @@ async function commitDeletes(
   if (result.code !== 0) {
     return failure(
       [
-        `提交删除失败：\`${result.command}\``,
+        `Failed to commit deletions: \`${result.command}\``,
         result.stderr.trim(),
-        "删除已暂存，未回滚；处理后重跑 `/plan-close` 会补提交。",
+        "The deletions are staged and were not rolled back; rerun `/plan-close` after fixing this to commit them.",
       ]
         .filter((line) => line.length > 0)
         .join("\n"),
@@ -242,8 +244,8 @@ async function commitDeletes(
     ok: true,
     message:
       hash.length > 0
-        ? `已提交删除：\`${hash}\`（${subject}）`
-        : `已提交删除（${subject}）。`,
+        ? `Committed deletions: \`${hash}\` (${subject})`
+        : `Committed deletions (${subject}).`,
   };
 }
 
@@ -255,9 +257,9 @@ async function removePaths(
   if (result.code !== 0) {
     return failure(
       [
-        `删除任务文件失败：\`${result.command}\``,
+        `Failed to delete the task files: \`${result.command}\``,
         result.stderr.trim(),
-        "已停止，未提交、未回滚；请检查工作区后重跑。",
+        "Stopped without committing or rolling back; inspect the worktree and rerun.",
       ]
         .filter((line) => line.length > 0)
         .join("\n"),
@@ -267,9 +269,10 @@ async function removePaths(
 }
 
 /**
- * 把仓库相对路径映射回 git 索引里的真实写法。
- * Windows / macOS 上文件系统不区分大小写，但 `git rm` 的 pathspec 区分，
- * 用 `Demo.md` 去删 `demo.md` 会报 `pathspec did not match`。
+ * Map repository-relative paths back to the exact spelling in the git index.
+ * Windows / macOS filesystems are case-insensitive, but `git rm` pathspecs are
+ * case-sensitive, so deleting `demo.md` with `Demo.md` fails with
+ * `pathspec did not match`.
  */
 async function canonicalPaths(
   root: string,
@@ -279,9 +282,9 @@ async function canonicalPaths(
   if (listed.code !== 0) {
     return failure(
       [
-        `检查文件是否入库失败：\`${listed.command}\``,
+        `Failed to check whether the files are tracked: \`${listed.command}\``,
         listed.stderr.trim(),
-        "已停止，未删除任何文件。",
+        "Stopped without deleting any files.",
       ]
         .filter((line) => line.length > 0)
         .join("\n"),
@@ -301,9 +304,9 @@ async function canonicalPaths(
     if (actual === undefined) {
       return failure(
         [
-          `任务文件未入库：\`${item}\`。`,
-          "未入库的文件删除后无法从 git 恢复，也可能被 `.gitignore` 忽略。",
-          "请先 `git add` 并提交该文件，再运行 `/plan-close`。已停止，未删除任何文件。",
+          `Task file is not tracked: \`${item}\`.`,
+          "Deleting an untracked file cannot be recovered from git, and it may be ignored by `.gitignore`.",
+          "Run `git add` and commit that file first, then run `/plan-close`. Stopped without deleting any files.",
         ].join("\n"),
       );
     }
@@ -314,8 +317,9 @@ async function canonicalPaths(
 }
 
 /**
- * 正常删除：两节已清 → 工作区干净 → 文件已入库 → `git rm` → `commit --only`。
- * `planContent` 由调用方在状态门禁通过后读入，这里只做纯文本校验。
+ * Normal deletion: both sections cleared → worktree clean → files tracked →
+ * `git rm` → `commit --only`. `planContent` is read by the caller after the status
+ * gate passes; this function only checks plain text.
  */
 export async function deleteTaskFiles(
   root: string,
@@ -329,7 +333,7 @@ export async function deleteTaskFiles(
   const plan = repoPath(root, planAbsolute);
   if (plan === undefined) {
     return failure(
-      `plan 不在仓库内：\`${planAbsolute}\`。已停止，未删除任何文件。`,
+      `The plan is outside the repository: \`${planAbsolute}\`. Stopped without deleting any files.`,
     );
   }
 
@@ -338,7 +342,7 @@ export async function deleteTaskFiles(
     memory = repoPath(root, memoryAbsolute);
     if (memory === undefined) {
       return failure(
-        `memory 不在仓库内：\`${memoryAbsolute}\`。已停止，未删除任何文件。`,
+        `The memory is outside the repository: \`${memoryAbsolute}\`. Stopped without deleting any files.`,
       );
     }
   }
@@ -346,8 +350,8 @@ export async function deleteTaskFiles(
   if (!sectionsCleared(planContent)) {
     return failure(
       [
-        "Plan 的 `## 待决策` / `## 后续待办` 未清空：两节都必须去掉注释与空行后恰好只剩 `- 无`。",
-        "请先运行 `/plan-sediment` 处置待办并把两节改成 `- 无`，再运行 `/plan-close`。已停止，未删除任何文件。",
+        "The plan's `## Open decisions` / `## Follow-ups` are not cleared: after removing comments and blank lines, each section must be exactly `- None`.",
+        "Run `/plan-sediment` first to resolve the follow-ups and set both sections to `- None`, then run `/plan-close`. Stopped without deleting any files.",
       ].join("\n"),
     );
   }
@@ -357,7 +361,7 @@ export async function deleteTaskFiles(
   if (status.raw.length > 0) {
     return failure(
       [
-        "工作区不干净，不能删除任务文件。已停止，未删除任何文件；请先提交或处理下面的改动后重跑：",
+        "The worktree is not clean, so task files cannot be deleted. Stopped without deleting any files; commit or handle the changes below and rerun:",
         "",
         status.raw.split("\0").filter((item) => item.length > 0).join("\n"),
       ].join("\n"),
@@ -377,15 +381,16 @@ export async function deleteTaskFiles(
   return {
     ok: true,
     message: [
-      `已删除：${canonical.paths.map((item) => `\`${item}\``).join("、")}`,
+      `Deleted: ${canonical.paths.map((item) => `\`${item}\``).join(", ")}`,
       commit.message,
     ].join("\n"),
   };
 }
 
 /**
- * 重复关闭：plan 与 memory 都不存在。只有上次 `git rm` 成功但提交失败时
- * 索引里会留下 `D `，补一次提交；否则不提交，直接报告已关闭。
+ * Repeated close: both plan and memory are gone. Only when the previous `git rm`
+ * succeeded but its commit failed does the index keep `D `, which needs one more
+ * commit; otherwise nothing is committed and the task is simply reported as closed.
  */
 export async function finishClosedTask(
   root: string,
@@ -399,14 +404,14 @@ export async function finishClosedTask(
   const memory = repoPath(root, memoryAbsolute);
   if (plan === undefined || memory === undefined) {
     return failure(
-      `任务文件不在仓库内：\`${planAbsolute}\` / \`${memoryAbsolute}\`。已停止。`,
+      `The task files are outside the repository: \`${planAbsolute}\` / \`${memoryAbsolute}\`. Stopped.`,
     );
   }
 
   const status = await readStatus(root);
   if (!status.ok) return status;
 
-  // R9 的唯一例外：除了 plan / memory 的暂存删除，工作区不能有任何其它改动。
+  // The only R9 exception: besides staged deletions of plan / memory, the worktree must have no other change.
   const allowed = new Set([plan, memory].map(normalizePath));
   const stray = status.entries.filter(
     (entry) => !(entry.code === "D " && allowed.has(normalizePath(entry.path))),
@@ -414,14 +419,14 @@ export async function finishClosedTask(
   if (stray.length > 0) {
     return failure(
       [
-        "工作区不干净，不能补提交关闭。已停止，未提交、未清理激活标记；请先处理下面的改动后重跑：",
+        "The worktree is not clean, so the close cannot be committed. Stopped without committing or clearing the activation marker; handle the changes below and rerun:",
         "",
         ...stray.map((entry) => `${entry.code} ${entry.path}`),
       ].join("\n"),
     );
   }
 
-  // 用索引里的写法提交；输入路径的大小写可能和 git 记录的不一致。
+  // Commit with the spelling from the index; the input path's case may differ from what git recorded.
   const pending = status.entries
     .filter(
       (entry) =>
@@ -430,9 +435,9 @@ export async function finishClosedTask(
     .map((entry) => entry.path);
 
   const report = [
-    `任务已关闭：`,
-    `- plan：\`${planAbsolute}\`（不存在）`,
-    `- memory：\`${memoryAbsolute}\`（不存在）`,
+    `Task already closed:`,
+    `- plan: \`${planAbsolute}\` (missing)`,
+    `- memory: \`${memoryAbsolute}\` (missing)`,
   ];
 
   if (pending.length === 0) {
@@ -451,11 +456,11 @@ export async function finishClosedTask(
       ok: true,
       message: neverTracked
         ? [
-            "未找到任务文件，git 里也没有它们的记录：",
-            `- plan：\`${planAbsolute}\``,
-            `- memory：\`${memoryAbsolute}\``,
+            "No task files found, and git has no record of them:",
+            `- plan: \`${planAbsolute}\``,
+            `- memory: \`${memoryAbsolute}\``,
             "",
-            "按已清理处理，未提交任何内容。",
+            "Treated as already cleaned up; nothing was committed.",
           ].join("\n")
         : report.join("\n"),
     };
@@ -468,8 +473,9 @@ export async function finishClosedTask(
 }
 
 /**
- * 半成品补提交：plan 已 `git rm` 但提交失败（暂存区是 `D `）、memory 仍在。
- * 识别不到这种形状一律停，不替其他脏状态提交。
+ * Partial close catch-up: the plan was already `git rm`-ed but the commit failed
+ * (index is `D `), and memory still exists. Any other shape stops here; no commit
+ * is made on behalf of some other dirty state.
  */
 export async function recoverPartialClose(
   root: string,
@@ -483,7 +489,7 @@ export async function recoverPartialClose(
   const memory = repoPath(root, memoryAbsolute);
   if (plan === undefined || memory === undefined) {
     return failure(
-      `任务文件不在仓库内：\`${planAbsolute}\` / \`${memoryAbsolute}\`。已停止。`,
+      `The task files are outside the repository: \`${planAbsolute}\` / \`${memoryAbsolute}\`. Stopped.`,
     );
   }
 
@@ -497,20 +503,20 @@ export async function recoverPartialClose(
   if (planEntry === undefined) {
     return failure(
       [
-        `找不到 plan：\`${planAbsolute}\`，但 memory 仍存在。`,
-        "只有 plan 已是暂存删除（上次 `git rm` 后提交失败）时才补提交；其余情况请先确认任务文件。已停止，未写入或删除任何文件。",
+        `Plan not found: \`${planAbsolute}\`, but memory still exists.`,
+        "This only completes a close when the plan is already staged for deletion (a previous `git rm` whose commit failed); otherwise check the task files first. Stopped without writing or deleting any files.",
       ].join("\n"),
     );
   }
 
-  // R9：只允许 plan 的暂存删除；memory 还在工作区，不应出现在 status 里。
+  // R9: only the plan's staged deletion is allowed; memory is still in the worktree and must not appear in status.
   const stray = status.entries.filter(
     (entry) => !(entry.code === "D " && normalizePath(entry.path) === planKey),
   );
   if (stray.length > 0) {
     return failure(
       [
-        "工作区不干净，不能补提交关闭。已停止，未提交、未清理激活标记；请先处理下面的改动后重跑：",
+        "The worktree is not clean, so the close cannot be committed. Stopped without committing or clearing the activation marker; handle the changes below and rerun:",
         "",
         ...stray.map((entry) => `${entry.code} ${entry.path}`),
       ].join("\n"),
@@ -529,9 +535,9 @@ export async function recoverPartialClose(
   return {
     ok: true,
     message: [
-      `已补删并提交：`,
-      `- plan：\`${planAbsolute}\`（此前已删除）`,
-      `- memory：\`${memoryAbsolute}\``,
+      `Recovered and committed:`,
+      `- plan: \`${planAbsolute}\` (already deleted)`,
+      `- memory: \`${memoryAbsolute}\``,
       "",
       commit.message,
     ].join("\n"),

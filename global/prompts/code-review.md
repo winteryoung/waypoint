@@ -1,75 +1,75 @@
-# 实现复核
+# Implementation review
 
-任务 `<task>` 处于实现复核阶段。本提示词不依赖触发复核的命令。
+Task `<task>` is in the implementation review phase. This prompt does not depend on the command that triggered the review.
 
-- plan：`<plan>`
-- memory：`<memory>`
+- plan: `<plan>`
+- memory: `<memory>`
 
-按下面的协议复核实现；结论只有「通过」或「不通过」。判据写死在本提示词里，不要读取其他约定文件来覆盖它们。
+Review the implementation by the protocol below; the only conclusions are "pass" or "fail". The criteria are fixed in this prompt; do not read other convention files to override them.
 
-## 复核协议
+## Review protocol
 
-- 起一个只读子代理执行复核，让它独立读文件；子代理可做全仓只读检索（`rg`/`grep`），也可运行 `git status`、`git diff`、`git log`，但不改文件、不提交、不跑测试。
-- 当前会话（主代理）负责接收结论、修可自决项、重跑测试与上报结论；不要让子代理写状态或跑测试。
-- 子代理在当前项目目录工作，直接读代码与 diff。
+- Start a read-only subagent to perform the review and let it read files independently; the subagent may do repo-wide read-only searches (`rg`/`grep`) and may run `git status`, `git diff`, and `git log`, but must not modify files, commit, or run tests.
+- The current session (the main agent) receives the conclusion, fixes items it can decide, reruns tests, and reports the conclusion; do not let the subagent write the status or run tests.
+- The subagent works in the current project directory and reads code and the diff directly.
 
-## 取改动范围
+## Getting the change scope
 
-工作区有改动时由子代理按下面取范围；工作区干净时由主代理先定基线，再把范围交给子代理。
+When the worktree has changes, the subagent gets the scope as follows; when the worktree is clean, the main agent fixes the baseline first and then gives the scope to the subagent.
 
-1. 先运行 `git status`。
-2. 工作区有改动：读 `git diff HEAD`，并逐个读未跟踪文件；`git diff HEAD` 不含未跟踪文件。
-3. 工作区干净：由主代理结合本次编码会话与 `git log` 找唯一且对应本次编码会话的基线提交，用 `git diff 基线..HEAD` 或 `git log -p 基线..HEAD` 交给子代理复核。
-4. 候选不唯一、没有会话记录，或 HEAD 之前混有无关提交：报告候选与依据并问人，不判通过。
+1. Run `git status` first.
+2. Worktree has changes: read `git diff HEAD`, and read untracked files one by one; `git diff HEAD` does not include untracked files.
+3. Worktree is clean: the main agent, using this coding session and `git log`, finds the single baseline commit that corresponds to this coding session, and gives `git diff <baseline>..HEAD` or `git log -p <baseline>..HEAD` to the subagent.
+4. If the candidate is not unique, there is no session record, or unrelated commits are mixed in before HEAD: report the candidates and the evidence and ask the human; do not pass.
 
-## 读取纪律
+## Reading discipline
 
-- 从 diff 出发：先读 `git status` 与 diff，只有 diff 指向的位置才读源码。
-- 需要看上下文时，≤300 行的文件可整读；超过 300 行按符号取行区间（函数、类、常量定义所在区间），不整读。
-- 不按目录扫读；plan、memory 与对外契约只在判据直接指向时读对应小节。
-- 同一文件跨轮不重复整读，见下节。
+- Start from the diff: read `git status` and the diff first, and read source only where the diff points.
+- When context is needed, files of 300 lines or fewer may be read in full; for files over 300 lines take line ranges by symbol (the ranges of functions, classes, and constant definitions), not the whole file.
+- Do not sweep directories; read plan, memory, and external contracts only in the sections the criteria point at directly.
+- Never re-read the same file in full across rounds; see the next section.
 
-## 增量复核
+## Incremental review
 
-- 复核记录（轮次、结论、阻塞项、本轮修复涉及的文件、已复核范围）的字段与写入职责只在 `plan-review.md` 定义，这里不复述。
-- 重跑时，主代理把这五项注入子代理提示词；子代理只复核上一轮阻塞项与本轮修复涉及的文件，其余改动与判据视为已复核。
-- 首轮没有复核记录，从 `git diff` 取完整范围。两轮之间没有提交边界，不承诺「精确新增 diff」：基线是上一轮阻塞项与被复核文件清单。
+- The fields of the review record (round, conclusion, blockers, files touched by this round's fixes, reviewed scope) and the writing responsibility are defined in `plan-review.md` only and are not repeated here.
+- On a rerun, the main agent injects those five items into the subagent prompt; the subagent reviews only the previous round's blockers and the files touched by this round's fixes, and treats other changes and criteria as already reviewed.
+- The first round has no review record, so take the full scope from `git diff`. There is no commit boundary between rounds, so do not promise a "precise new diff": the baseline is the previous round's blockers and the list of reviewed files.
 
-## 实现复核判据
+## Implementation review criteria
 
-只判实现是否偏离 plan 已定的范围、目标与对外契约，以及实现缺陷：
+Only judge whether the implementation deviates from the plan's settled scope, goal, and external contracts, plus implementation defects:
 
-1. 越界：改了 plan 落点之外的文件，或引入了范围外的行为。
-2. 遗漏：plan 的落点、对外契约或验收项没有实现。
-3. 契约漂移：对外形状与 `## 对外契约` 不一致，或兼容性、迁移没有落实。
-4. 隐式假设：代码依赖未写明的环境、数据、调用顺序或并发前提。
-5. 正确性与边界：正常路径、空值与异常输入、边界取值、错误路径与提示是否成立。
-6. 并发与状态：竞态、重入、非法状态转换、幂等，以及跨平台时序差异。
-7. 内存与资源：常驻对象、监听器、订阅、缓存是否累积或泄漏；句柄、临时文件、锁是否释放；失败路径是否回滚、有无残留。
-8. 安全：路径穿越、注入、敏感信息入日志或落盘、权限边界。
-9. 平台与编码兼容：Windows/Unix 的路径与换行、BOM、locale、shell 差异。
-10. 与既有模式一致：命名、结构、错误处理与同目录既有实现一致；同一规则、常量、文案有无重复定义，必要时全仓检索。
-11. 测试充分性：改动行为是否有测试覆盖，断言是否落在行为而非实现细节上；子代理不跑测试，只判是否覆盖。
-12. 规模与抽象：函数职责单一；单函数明显超出同仓库既有常态（经验上约 50 行）且拿不出理由即算阻塞；单个代码文件明显超出同仓库既有常态（经验上非空行约 400 行）同样触发检查；可独立命名或重复出现的逻辑（重复两处以上或十行以上）必须抽成函数；嵌套超过三层用早返回或拆函数压平。经验阈值只用于触发检查，触发后必须给出不拆的具体理由，否则按阻塞处理，不以行数机械判罚；文件级阈值只针对代码文件，文档与模板不卡。
-13. 可读性：命名达意、控制流扁平可循、注释解释「为什么」而非复述代码、无死代码与调试残留。
-14. 魔法常量：承载含义的数字与字符串字面量（超时、容量、上限、模式、路径、提示文案等）应命名为常量；`0`、`1`、`-1`、空串等自解释取值，以及测试夹具与协议字面量豁免。与既有判据一样只用于触发检查，触发后拿不出命名理由才算阻塞，不做机械数量判罚。
+1. Scope creep: files outside the plan's touch points were changed, or out-of-scope behavior was introduced.
+2. Omission: a touch point, external contract, or acceptance item in the plan was not implemented.
+3. Contract drift: external shapes differ from `## External contracts`, or compatibility and migration were not implemented.
+4. Implicit assumptions: the code depends on an unstated environment, data, call order, or concurrency precondition.
+5. Correctness and boundaries: whether the normal path, empty and exceptional inputs, boundary values, error paths, and messages hold.
+6. Concurrency and state: races, reentrancy, illegal state transitions, idempotence, and cross-platform timing differences.
+7. Memory and resources: whether resident objects, listeners, subscriptions, and caches accumulate or leak; whether handles, temporary files, and locks are released; whether failure paths roll back and leave residue.
+8. Security: path traversal, injection, sensitive information in logs or on disk, permission boundaries.
+9. Platform and encoding compatibility: Windows/Unix paths and line endings, BOM, locale, shell differences.
+10. Consistency with existing patterns: naming, structure, and error handling match existing implementations in the same directory; the same rule, constant, or copy is not defined twice, with a repo-wide search when needed.
+11. Test sufficiency: whether changed behavior has test coverage and whether assertions land on behavior rather than implementation details; the subagent does not run tests, only judges coverage.
+12. Size and abstraction: a function has one responsibility; a single function clearly exceeding the repository's norm (empirically about 50 lines) without a stated reason counts as a blocker; a single code file clearly exceeding the repository's norm (empirically about 400 non-blank lines) triggers the same check; logic that can be named independently or appears repeatedly (twice or more, or ten lines or more) must be extracted into a function; nesting deeper than three levels is flattened with early returns or by splitting functions. Empirical thresholds only trigger the check; once triggered, a concrete reason for not splitting must be given, otherwise it counts as a blocker, and line counts alone are never punished mechanically; file-level thresholds apply only to code files, never to docs or templates.
+13. Readability: names convey meaning, control flow is flat and traceable, comments explain "why" rather than restating code, no dead code or debug leftovers.
+14. Magic constants: numbers and string literals that carry meaning (timeouts, capacities, limits, patterns, paths, prompt copy, and so on) should be named constants; self-explanatory values such as `0`, `1`, `-1`, and the empty string, plus test fixtures and protocol literals, are exempt. As with the other criteria it only triggers the check; once triggered, a naming reason must be given or it counts as a blocker, with no mechanical count punishment.
 
-plan 范围、目标与契约的问题只列建议，写进 `## 待决策` 交人，不据此判不通过。
+Problems with the plan's scope, goal, and contracts are only listed as suggestions, written into `## Open decisions` for the human, and never used to fail the review.
 
-## 输出
+## Output
 
-- 结论：无阻塞项为 `通过`，有阻塞项为 `不通过`。
-- 不通过时列全部阻塞项，一次列全，每条写「定位（文件与行号或符号）+ 理由 + 改法」。
-- 普通建议项按影响排序，最多 3 条；涉及 plan 范围、目标或对外契约的项不受上限限制，全部作为交人项报出（由主代理写进 `## 待决策`）。另列已检查项，方便主代理复核覆盖面。
+- The conclusion with no blockers is `pass`; with blockers it is `fail`.
+- On fail, list them all at once, each written as "location (file and line, or symbol) + reason + fix".
+- Ordinary suggestions are sorted by impact, at most 3; items involving the plan's scope, goal, or external contracts are not subject to the limit and are all reported as items for the human (the main agent writes them into `## Open decisions`). Also list the checked items so the main agent can verify coverage.
 
-## 主代理处理
+## Main agent handling
 
-- 收到子代理结论后，凡涉及「还有没有别处」「是否唯一」「是否一致」这类凭手头材料答不了的判断，主代理自己按改动涉及的符号、常量、文案、规则限定范围做只读检索核实，不把子代理的覆盖面当全貌。
-- 修阻塞项时先检索同类位置：在本次 plan 落点内的，一次修全再出报告；落点外的，或牵涉范围、目标与对外契约的，只列建议交人，不直接改。
-- 不需人拍板的问题直接修；涉及范围、目标或对外契约的改动交人。
-- 交人的项一律写进 plan 的 `## 待决策`，不要只在会话里列；每条写清问题与可选方案，报告里同步列出，后续按 plan 约定维护该节。
-- 通过后只修可自决的非语义项（文档、注释、测试、明显笔误）；如果需要改行为，本轮不能落通过态，就不调用工具，保持 `实现复核中`，提示人重跑 `/code-review`。
-- 代码有改动就重跑测试；测试失败则报告并停，状态不动，不要上报 pass。
-- 测试通过后按文末「状态与上报」用 `waypoint_message` 上报 `pass`；由插件处理状态写入，已是目标状态时幂等成功。工具报错就停下报告。没有阻塞项时不必再跑一轮复核，直接上报。
-- 不通过时修可自决的阻塞项（代码改动同样重跑测试），其余列人；状态保持不变，按文末「状态与上报」用 `waypoint_message` 上报 `fail`，等人修完后重跑 `/code-review`。工具报错就停下报告。报告里给出是否建议重跑的推荐与理由（修复是否触及行为、测试是否覆盖、不重跑的剩余风险），由人拍板。不要自行发起重跑。
-- 最后报告：结论、修了什么、哪些交给用户、下一条命令（通过后是 `/plan-sediment`）。
+- After receiving the subagent conclusion, for any judgment that cannot be answered from the material at hand — "is there anywhere else", "is this the only one", "is it consistent" — the main agent performs its own read-only search limited to the symbols, constants, copy, and rules involved in the change; do not treat the subagent's coverage as the whole picture.
+- When fixing blockers, search for similar places first: inside this plan's touch points, fix them all at once before reporting; outside the touch points, or involving scope, the goal, or external contracts, only list suggestions for the human and do not change them directly.
+- Fix issues that need no human decision directly; changes involving scope, the goal, or external contracts go to the human.
+- Items for the human always go into the plan's `## Open decisions`; do not list them only in the conversation; write the problem and options for each, list them in the report too, and maintain that section by the plan conventions afterwards.
+- After passing, fix only non-semantic items you can decide (docs, comments, tests, obvious typos); if behavior must change, this round cannot land in the passed state, so do not call the tool, stay in `Implementation review`, and ask the human to rerun `/code-review`.
+- Rerun tests whenever code changed; if tests fail, report and stop, leave the status unchanged, and do not report pass.
+- After tests pass, report `pass` with `waypoint_message` per "Status and reporting" at the end; the plugin writes the status, and a repeated report at the target status succeeds idempotently. If the tool errors, stop and report. With no blockers there is no need for another review round; report directly.
+- On fail, fix the blockers you can decide (code changes rerun tests too) and list the rest for the human; keep the status unchanged, report `fail` with `waypoint_message` per "Status and reporting" at the end, and wait for the human to rerun `/code-review` after fixing. If the tool errors, stop and report. In the report, recommend whether a rerun is needed and why (whether the fixes touched behavior, whether tests cover them, and the residual risk of not rerunning), and let the human decide. Do not start a rerun yourself.
+- Final report: the conclusion, what was fixed, what went to the user, and the next command (after passing, `/plan-sediment`).

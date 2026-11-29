@@ -1,7 +1,9 @@
 /**
- * 任务文件：创建 plan / memory、写激活标记、还原与校验当前任务，以及 `/plan-start`。
+ * Task files: create plan / memory, write the activation marker, restore and
+ * validate the current task, and `/plan-start`.
  *
- * 依赖 `session` 及更下层；命令与 hook 从这里取任务定位，不反向引用它们。
+ * Depends on `session` and below; commands and hooks take task locations from here
+ * and are never referenced back.
  */
 
 import type { Plugin } from "@opencode/plugin";
@@ -34,26 +36,26 @@ import {
 import type { CommandInput } from "./session.ts";
 import { PLAN_DISCUSSION_STATUS, locateStatus } from "./status.ts";
 
-export const NO_FILES_CREATED = "已停止，未创建任何任务文件。";
+export const NO_FILES_CREATED = "Stopped without creating any task files.";
 const INITIAL_STATUS = PLAN_DISCUSSION_STATUS;
 
-/** 校验解析出的目标仍位于项目根下的 plan / memory 目录内。 */
+/** Validate that the resolved target still sits inside the project's plan / memory directories. */
 export function assertTargetLayout(projectRoot: string, target: Target): void {
   if (!isInside(target.planAbsolute, path.join(projectRoot, "docs", "plan"))) {
     throw new StopError(
-      `Plan 路径不在本项目的 \`docs/plan/\` 下：\`${target.planAbsolute}\`。已停止。`,
+      `The plan path is not inside this project's \`docs/plan/\`: \`${target.planAbsolute}\`. Stopped.`,
     );
   }
   if (
     !isInside(target.memoryAbsolute, path.join(projectRoot, "docs", "memory"))
   ) {
     throw new StopError(
-      `Memory 路径不在本项目的 \`docs/memory/\` 下：\`${target.memoryAbsolute}\`。已停止。`,
+      `The memory path is not inside this project's \`docs/memory/\`: \`${target.memoryAbsolute}\`. Stopped.`,
     );
   }
 }
 
-/** 排他写；已存在时调用方已按只读处理，写入竞态（EEXIST）报错且不覆盖。 */
+/** Exclusive write; when it already exists the caller has treated it as read-only, so a write race (EEXIST) errors without overwriting. */
 async function createExclusive(
   absolute: string,
   content: string,
@@ -63,10 +65,10 @@ async function createExclusive(
     await mkdir(path.dirname(absolute), { recursive: true });
   } catch (error) {
     throw new StopError(
-      `无法创建 ${label} 的目录：\`${path.dirname(absolute)}\`（${describeFsError(
+      `Cannot create the directory for ${label}: \`${path.dirname(absolute)}\` (${describeFsError(
         error,
-        "创建目录",
-      )}）。已停止。`,
+        "creating the directory",
+      )}). Stopped.`,
     );
   }
 
@@ -75,19 +77,19 @@ async function createExclusive(
   } catch (error) {
     if (isErrno(error, "EEXIST")) {
       throw new StopError(
-        `写入前 ${label} 已被并发创建：\`${absolute}\`。已停止，未覆盖。请重试或检查该文件。`,
+        `${label} was created concurrently before the write: \`${absolute}\`. Stopped without overwriting; retry or inspect that file.`,
       );
     }
     throw new StopError(
-      `创建 ${label} 失败：\`${absolute}\`（${describeFsError(
+      `Failed to create ${label}: \`${absolute}\` (${describeFsError(
         error,
-        "写入文件",
-      )}）。已停止。`,
+        "writing the file",
+      )}). Stopped.`,
     );
   }
 }
 
-/** memory 失败时，如果 plan 是本次新建的，补充已创建状态，避免用户以为什么都没发生。 */
+/** When memory fails, if the plan was created by this run, add the created state so the user does not think nothing happened. */
 function annotateMemoryFailure(
   error: unknown,
   target: Target,
@@ -95,12 +97,12 @@ function annotateMemoryFailure(
 ): unknown {
   if (!planCreated || !(error instanceof StopError)) return error;
   return new StopError(
-    `已创建 plan：\`${target.planAbsolute}\`；处理 memory 失败：\`${target.memoryAbsolute}\`。\n${error.message}`,
+    `Created the plan: \`${target.planAbsolute}\`; handling memory failed: \`${target.memoryAbsolute}\`.\n${error.message}`,
   );
 }
 
 async function ensureDocuments(target: Target): Promise<void> {
-  // 先读两份模板：任一缺失或不可读，都在创建任何任务文件之前停下。
+  // Read both templates first: if either is missing or unreadable, stop before creating any task file.
   const templateDirectory = path.join(
     pluginDirectory(NO_FILES_CREATED),
     "templates",
@@ -108,13 +110,13 @@ async function ensureDocuments(target: Target): Promise<void> {
   const planTemplate = await readPluginFile(
     path.join(templateDirectory, "plan.md"),
     "templates/plan.md",
-    "模板",
+    "template",
     NO_FILES_CREATED,
   );
   const memoryTemplate = await readPluginFile(
     path.join(templateDirectory, "memory.md"),
     "templates/memory.md",
-    "模板",
+    "template",
     NO_FILES_CREATED,
   );
 
@@ -123,16 +125,16 @@ async function ensureDocuments(target: Target): Promise<void> {
     status: INITIAL_STATUS,
   });
 
-  // 先判断 plan：已存在的 plan 只读，且状态行必须可读。
+  // Check the plan first: an existing plan is read-only, and its status line must be readable.
   const existingPlan = await readExisting(target.planAbsolute, "plan");
   let planCreated = false;
 
   if (existingPlan === undefined) {
-    // 新建 plan 也必须能从模板生成可读状态行；不要求等于初始状态。
+    // A new plan must also produce a readable status line from the template; it need not equal the initial status.
     const createdStatus = locateStatus(planContent)?.status;
     if (createdStatus === undefined || createdStatus.length === 0) {
       throw new StopError(
-        "templates/plan.md 缺少可读的 `> 工作流状态` 行。已停止，未创建任何任务文件。",
+        "templates/plan.md has no readable `> Workflow status` line. Stopped without creating any task files.",
       );
     }
     await createExclusive(target.planAbsolute, planContent, "plan");
@@ -141,17 +143,17 @@ async function ensureDocuments(target: Target): Promise<void> {
     const status = locateStatus(existingPlan)?.status;
     if (status === undefined) {
       throw new StopError(
-        `Plan 缺少 \`> 工作流状态\` 行：\`${target.planAbsolute}\`。已停止；请先补上该行再运行。`,
+        `The plan is missing its \`> Workflow status\` line: \`${target.planAbsolute}\`. Stopped; add the line and run again.`,
       );
     }
     if (status.length === 0) {
       throw new StopError(
-        `Plan 的 \`> 工作流状态\` 为空：\`${target.planAbsolute}\`。已停止；请先写入当前状态再运行。`,
+        `The plan's \`> Workflow status\` value is empty: \`${target.planAbsolute}\`. Stopped; write the current status and run again.`,
       );
     }
   }
 
-  // 单独判断 memory；已存在只读。
+  // Check memory separately; an existing one is read-only.
   let existingMemory: string | undefined;
   try {
     existingMemory = await readExisting(target.memoryAbsolute, "memory");
@@ -171,7 +173,7 @@ async function ensureDocuments(target: Target): Promise<void> {
   }
 }
 
-/** 从激活标记还原任务；任何形状或路径不符都返回 undefined（丢弃标记）。 */
+/** Restore the task from the activation marker; any shape or path mismatch returns undefined (marker discarded). */
 export function targetFromMarker(
   projectRoot: string,
   active: unknown,
@@ -221,7 +223,7 @@ type TaskTarget =
   | { ok: true; target: Target }
   | { ok: false; message: string };
 
-/** 只从 `active/<sessionID>` 取当前任务；任务参数只由 `/plan-start` 接收。 */
+/** Take the current task only from `active/<sessionID>`; task arguments are accepted only by `/plan-start`. */
 async function resolveTaskTarget(
   ctx: Plugin.Context,
   sessionID: string,
@@ -232,7 +234,7 @@ async function resolveTaskTarget(
     active = await ctx.storage.get(storageKey(sessionID));
   } catch (error) {
     throw new StopError(
-      `无法读取激活标记（session ${sessionID}）：${errorMessage(error)}。已停止。`,
+      `Cannot read the activation marker (session ${sessionID}): ${errorMessage(error)}. Stopped.`,
     );
   }
 
@@ -242,7 +244,7 @@ async function resolveTaskTarget(
     return {
       ok: false,
       message: [
-        "当前会话没有激活任务。请先运行 `/plan-start <任务名>` 激活任务，再运行本命令。",
+        "This session has no active task. Run `/plan-start <task>` to activate a task, then run this command again.",
         "",
         candidates,
       ].join("\n"),
@@ -252,7 +254,7 @@ async function resolveTaskTarget(
   return { ok: true, target };
 }
 
-/** 解析并校验当前会话的任务；各门禁命令与 `/plan-close` 共用的前置步骤。 */
+/** Resolve and validate the current session's task; the shared first step of every gate command and `/plan-close`. */
 export async function resolveTaskContext(
   ctx: Plugin.Context,
   input: CommandInput,
@@ -270,22 +272,23 @@ export async function resolveTaskContext(
   return { projectRoot, target };
 }
 
-/** 读取 plan 内容；不存在或读不到就停。 */
+/** Read the plan content; stop when it is missing or unreadable. */
 export async function readPlanOrStop(absolute: string): Promise<string> {
   const content = await readExisting(absolute, "plan");
   if (content === undefined) {
     throw new StopError(
-      `找不到 plan：\`${absolute}\`。已停止，未写入或删除任何文件。`,
+      `Plan not found: \`${absolute}\`. Stopped without writing or deleting any files.`,
     );
   }
   return content;
 }
 
 /**
- * `/plan-start`：准备任务文件并交接。
+ * `/plan-start`: prepare the task files and hand off.
  *
- * 只在当前会话执行：解析项目根与任务参数，创建缺失的 plan / memory，
- * 写激活标记，再以 synthetic 消息要求当前会话实际读取两份文件。
+ * Only runs in the current session: resolve the project root and task argument,
+ * create the missing plan / memory, write the activation marker, then use a
+ * synthetic message to make the current session actually read both files.
  */
 export async function startTask(
   ctx: Plugin.Context,
@@ -299,7 +302,7 @@ export async function startTask(
     const candidates = await describePlanCandidates(projectRoot);
     throw new StopError(
       [
-        "未指定任务。请传入任务名或 plan 路径，例如 `/plan-start my-task`。",
+        "No task specified. Pass a task name or plan path, for example `/plan-start my-task`.",
         "",
         candidates,
       ].join("\n"),
@@ -311,7 +314,7 @@ export async function startTask(
     const candidates = await describePlanCandidates(projectRoot);
     throw new StopError(
       [
-        `无法解析任务参数 \`${raw}\`：${parsed.reason}。`,
+        `Cannot parse the task argument \`${raw}\`: ${parsed.reason}.`,
         "",
         candidates,
       ].join("\n"),
@@ -320,11 +323,11 @@ export async function startTask(
 
   const { target } = parsed;
 
-  // 创建任何任务文件之前先校验约定与交接提示词；读不到就停，不写激活标记。
+  // Validate the conventions and the handoff prompt before creating any task file; if unreadable, stop without writing the activation marker.
   await readConventions(NO_FILES_CREATED);
   const handoffTemplate = await readPrompt(
     "plan-start.md",
-    "提示词",
+    "prompt",
     NO_FILES_CREATED,
   );
 
@@ -336,7 +339,7 @@ export async function startTask(
     memory: target.memoryAbsolute,
   });
 
-  // synthetic：全文进模型，界面只显示首行摘要。
+  // synthetic: the full text reaches the model; the UI only shows the first-line summary.
   await ctx.session.synthetic({
     sessionID,
     text: fillPrompt(handoffTemplate, {

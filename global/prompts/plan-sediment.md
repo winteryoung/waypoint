@@ -1,67 +1,67 @@
-# 沉淀任务
+# Capture knowledge
 
-`/plan-sediment` 已通过状态门禁，沉淀阶段开始。任务：`<task>`
+`/plan-sediment` has passed the status gate, and the knowledge capture phase begins. Task: `<task>`
 
-- plan：`<plan>`
-- memory：`<memory>`
-- 仓库根：`<root>`
-- plan 模板：`<template>`
+- plan: `<plan>`
+- memory: `<memory>`
+- repository root: `<root>`
+- plan template: `<template>`
 
-按下面的顺序执行；前一步没完成就停，不要跳到后一步。除步骤 1、2 写入的路径与步骤 3 的状态行外，不改任何文件；不 `git add`、不 `git commit`、不 `git push`。所有路径参数都用双引号包住，避免路径含空格时被拆词。
+Follow the order below; stop if a step is not finished and do not skip ahead. Except for the paths written in steps 1 and 2 and the status line in step 3, change no files; do not `git add`, `git commit`, or `git push`. Wrap every path argument in double quotes so a path containing spaces is not split.
 
-## 1. 处置待办
+## 1. Resolve open items
 
-读取 plan，找到 `## 待决策` 与 `## 后续待办`。
+Read the plan and find `## Open decisions` and `## Follow-ups`.
 
-- 每条逐条处置，去向只有三种：转成新 plan、转进 `docs/backlog.md`、明确判定不做并说明理由。
-- 一次只摆一条：给出该条原文与建议去向（转新 plan 时给出名字，不做时说明理由），不要静默丢弃；得到用户的明确答复后再进下一条。答复含糊、改成其它去向或补充新信息时，停在这一条继续确认。
-- 用户一次答复覆盖多条时，按条对应记录；没有被覆盖到的条目仍逐条推进。
-- 只要还有一条没有明确答复，就停在这里；状态保持 `<status>`，不要跳到下一步，也不要提前写入。
-- 全部条目确认后统一落盘：转新 plan 时新建 `docs/plan/<名字>.md`（套 `<template>` 骨架，状态写 `方案讨论`）；转 backlog 时追加到 `docs/backlog.md`。
-- 两条都是 `- 无` 时直接进入下一步。
-- 落盘完成后把这两节各自改成恰好一行 `- 无`（不要写成 `- 无。`，也不要在下面留条目）；`/plan-close` 会把这两节是否清空作为硬性前置条件。
+- Resolve every item one by one; there are only three destinations: turn it into a new plan, move it into `docs/backlog.md`, or explicitly decide not to do it with a reason.
+- present one item at a time: give the item's text and the proposed destination (a name when turning it into a new plan, a reason when not doing it); never drop it silently; move to the next item only after the user gives a clear answer. If the answer is vague, changes the destination, or adds new information, stay on that item and keep confirming.
+- When one answer covers several items, record it per item; items not covered still proceed one by one.
+- As long as one item has no clear answer, stop here; keep the status `<status>`, do not move to the next step, and do not write anything early.
+- After all items are confirmed, write everything once all items are confirmed: for a new plan create `docs/plan/<name>.md` (using the `<template>` skeleton, with the status `Discussing`); for the backlog append to `docs/backlog.md`.
+- When both sections are `- None`, go straight to the next step.
+- After writing, set each of the two sections to exactly one line `- None` (do not write `- None.`, and leave no items below it); `/plan-close` treats both sections being cleared as a hard precondition.
 
-## 2. 扫沉淀
+## 2. Scan for knowledge
 
-### 落点基准
+### Landing criteria
 
-规则、约定、以后还会再问的决策进 `AGENTS.md`；它会随每个会话整份注入，候选越多越贵。候选要五问全过才够格：
+Rules, conventions, and decisions that will come up again go into `AGENTS.md`; it is injected in full on every session, so the more candidates the more expensive. A candidate qualifies only if it passes all five questions:
 
-1. 对所有后续任务成立
-2. 不写会做错
-3. 代码与测试挡不住
-4. 是约束不是叙述
-5. 能写成一句
+1. It holds for all later tasks
+2. Not writing it will lead to mistakes
+3. Code and tests cannot stop it
+4. It is a constraint, not a narrative
+5. It fits in one sentence
 
-候选清单一条一行，每条都要带「挡不住的原因」与「约 N 行」；这两项只是信息，只出现在候选清单，不写进 `AGENTS.md` 条目。拿不准按不进。
+The candidate list has one item per line, and each must carry "why code and tests cannot stop it" and "about N lines"; these two are information only, appear only in the candidate list, and are not written into the `AGENTS.md` entry. When unsure, do not add it.
 
-`docs/`：事实、设计说明、环境或旧系统清单写进顶层对口文档；没有对口文档就提议新建 `docs/<名字>.md`，确认后建；现存文档不是边界。
+`docs/`: facts, design notes, environment or legacy-system inventories go into the matching top-level document; when there is no matching document, propose creating `docs/<name>.md` and create it after confirmation; existing documents do not set the boundary.
 
-`AGENTS.md` 与 `docs/` 之外的落点（如以后还会再犯的坑，写进对应代码旁的注释）也归这一步判断。
+Landing spots outside `AGENTS.md` and `docs/` (such as a pitfall that will recur, written as a comment next to the relevant code) are also judged in this step.
 
-### 候选
+### Candidates
 
-从 plan 各节的结论与 memory 里找值得留下的东西，按「落点基准」判断去向：
+Find what is worth keeping from the conclusions of the plan's sections and from memory, and decide the destination by the "Landing criteria":
 
-- 只在本次有效的实测、状态 → 不沉淀，随 memory 删除
-- memory 只提炼，不归档
+- Measurements and states valid only for this task → do not keep them; they are deleted with memory
+- Memory is only refined, never archived
 
-先逐条给候选：一条一条摆给用户，写清「内容 → 建议落点」，并带上每条必有的「挡不住的原因」与「约 N 行」，然后等用户确认；不要先写文件。
+First give the candidates one by one: present them to the user one by one, write "content → proposed destination" clearly, and include the mandatory "why code and tests cannot stop it" and "about N lines" for each, then wait for the user to confirm; do not write files first.
 
-- 你自己判定属于「只在本次有效」的不要列、也不提醒；拿不准或涉及规则、约束的仍要列。
-- 得到用户的明确答复后再进下一条；答复含糊或改成其它去向时，停在这一条继续确认。用户一次答复覆盖多条时，按条对应记录，未被覆盖的仍逐条推进。
-- 全部候选确认后统一写入，写完进入报告。
-- 任一条上用户取消沉淀，算作对整份候选清单的明确回答：不写任何沉淀内容，直接进入下一步报告，并照常在报告里改状态行。
+- Anything you judge as "valid only for this task" is not listed and not mentioned; when unsure or when it involves rules or constraints, still list it.
+- Move to the next item only after the user gives a clear answer; if the answer is vague or changes the destination, stay on that item and keep confirming. When one answer covers several items, record it per item, and items not covered still proceed one by one.
+- After all candidates are confirmed, write all candidates only after they are all confirmed, then go to the report.
+- If the user cancels knowledge capture on any item, that counts as a clear answer for the whole candidate list: write no knowledge content, go straight to the report, and still update the status line as usual.
 
-## 3. 报告
+## 3. Report
 
-- 报告：列出实际写入的路径与每条沉淀的去向（内容 → 落点），以及未验证或遗留事项；用户取消沉淀时如实写明未写入任何沉淀内容。
-- 把 plan 的 `> 工作流状态` 从 `<status>` 改成 `知识已沉淀`：只改这一行的值，其余字节不动。这一步是机械收尾，做完即视为沉淀完成。
-- 提醒用户：检查本次改动（沉淀 + 状态行）后自己提交。`/plan-sediment` 不会 `add`、`commit`。
-- 用户提交后再运行 `/plan-close` 删除任务文件；没提交时 `/plan-close` 会被工作区干净校验拦住。
+- Report: list the paths actually written and each piece of knowledge's destination (content → destination), plus anything unverified or left over; when the user cancels knowledge capture, state truthfully that no knowledge content was written.
+- Change the plan's `> Workflow status` from `<status>` to `Knowledge captured`: change only the value on that line, leaving every other byte untouched. This step is a mechanical wrap-up; once done, knowledge capture counts as complete.
+- Remind the user: after checking this change (knowledge capture + status line), commit it themselves. `/plan-sediment` never runs `add` or `commit`.
+- After the user commits, run `/plan-close` to delete the task files; without a commit, `/plan-close` is stopped by the clean-worktree check.
 
-## 停止与报告
+## Stop and report
 
-- 任一写入失败：立即停，打印完整错误与路径；不自动回滚、不继续下一步。
-- 不要提交沉淀：`add`、`commit` 都由用户做；你只写文件、改状态行。
-- 状态行写成 `知识已沉淀` 是收尾动作，不要提前写；用户没提交时 `/plan-close` 会拒绝删除，这是预期行为，不要绕过。
+- If any write fails: stop immediately and print the full error and path; do not roll back automatically and do not continue to the next step.
+- Do not commit knowledge capture: the user does `add` and `commit`; you only write files and change the status line.
+- Writing the status line as `Knowledge captured` is the wrap-up action, not something to do early; when the user has not committed, `/plan-close` refuses to delete, which is expected behavior, so do not work around it.

@@ -15,24 +15,24 @@ function template(): string {
   return read("templates/plan.md");
 }
 
-/** 模板里的 `##` 标题，按出现顺序。 */
+/** The template's `##` headings, in order of appearance. */
 function templateSections(): string[] {
   return [...template().matchAll(/^(#{2,3}) (.+)$/gm)].map(
     ([, hashes, title]) => `${hashes} ${title.trim()}`,
   );
 }
 
-/** 约定文件「各节职责」里以反引号标出的标题，按出现顺序。 */
+/** The headings marked with backticks under "Section responsibilities", in order of appearance. */
 function conventionSections(): string[] {
   const file = read("prompts/plan-start-conventions.md");
-  const start = file.indexOf("## 各节职责");
+  const start = file.indexOf("## Section responsibilities");
   const section = file.slice(start).split(/\n## /)[0];
   return [...section.matchAll(/^\s*- `(#{2,3} [^`]+)`/gm)].map(([, heading]) =>
     heading.trim(),
   );
 }
 
-/** 取 `##` 标题下的正文，到下一个二、三级标题为止。 */
+/** Take the body under a `##` heading, up to the next level-two or level-three heading. */
 function sectionBody(content: string, heading: string): string {
   const lines = content.split(/\r?\n/);
   const start = lines.findIndex((line) => line.trim() === heading);
@@ -43,7 +43,7 @@ function sectionBody(content: string, heading: string): string {
   return (end === -1 ? rest : rest.slice(0, end)).join("\n");
 }
 
-/** 取 `**标签**` 引导的一段正文，到下一个加粗标签或标题为止。 */
+/** Take the body introduced by a `**label**` line, up to the next bold label or heading. */
 function labeledBlock(body: string, label: string): string {
   const lines = body.split(/\r?\n/);
   const start = lines.findIndex((line) => line.trim() === label);
@@ -56,114 +56,114 @@ function labeledBlock(body: string, label: string): string {
   return (end === -1 ? rest : rest.slice(0, end)).join("\n");
 }
 
-describe("plan 约定", () => {
-  it("各节职责与模板标题一一对应，顺序一致", () => {
+describe("plan conventions", () => {
+  it("maps section responsibilities one-to-one to template headings, in the same order", () => {
     expect(conventionSections()).toEqual(templateSections());
   });
 
-  it("范围只说明两段各用一张表，不复述模板表头", () => {
+  it("says only that each scope part uses a table, and does not restate template headers", () => {
     const file = read("prompts/plan-start-conventions.md");
-    expect(file).toContain("两段各用一张表");
-    expect(file).not.toContain("| # | 内容 |");
-    expect(file).not.toContain("| 路径 | 做什么 |");
+    expect(file).toContain("a table per part");
+    expect(file).not.toContain("| # | Item |");
+    expect(file).not.toContain("| Path | What to do |");
   });
 
-  it("待决策要求讨论中先写进本节并逐条确认", () => {
-    const body = sectionBody(read("prompts/plan-start-conventions.md"), "## 各节职责");
+  it("requires open decisions to be written down first and confirmed one by one", () => {
+    const body = sectionBody(read("prompts/plan-start-conventions.md"), "## Section responsibilities");
     const line = body
       .split(/\r?\n/)
-      .find((item) => item.includes("`## 待决策`"));
+      .find((item) => item.includes("`## Open decisions`"));
 
     expect(line).toBeDefined();
-    expect(line).toContain("讨论中");
-    expect(line).toContain("先写进本节");
-    expect(line).toContain("逐条跟人交互确认");
-    expect(line).toContain("一次只摆一条");
-    expect(line).toContain("得到人的明确答复后再进下一条");
+    expect(line).toContain("during discussion");
+    expect(line).toContain("write it into this section first");
+    expect(line).toContain("confirm them one by one with the human");
+    expect(line).toContain("present one item at a time");
+    expect(line).toContain("move to the next item only after a clear answer");
   });
 });
 
-describe("方案讨论阶段约定", () => {
+describe("discussion phase conventions", () => {
   function body(): string {
     return sectionBody(
       read("prompts/plan-start-conventions.md"),
-      "## 方案讨论阶段",
+      "## Discussion phase",
     );
   }
 
-  it("只作用于方案讨论，不覆盖复核态", () => {
-    expect(body()).toContain("`方案讨论`");
-    expect(body()).not.toContain("方案复核中");
+  it("applies only to Discussing and does not cover reviewing states", () => {
+    expect(body()).toContain("`Discussing`");
+    expect(body()).not.toContain("Plan review");
   });
 
-  it("只可写 plan 与 memory，不改代码、不提交", () => {
-    expect(body()).toContain("只可写 plan 与 memory");
-    expect(body()).toContain("不改代码");
-    expect(body()).toContain("不提交");
+  it("may write only the plan and memory, change no code, and commit nothing", () => {
+    expect(body()).toContain("may write only the plan and memory");
+    expect(body()).toContain("change no code");
+    expect(body()).toContain("commit nothing");
   });
 
-  it("状态行只由命令与 waypoint_message 上报结果写入", () => {
+  it("writes the status line only from commands and waypoint_message reports", () => {
     const text = body();
-    expect(text).toContain("`> 工作流状态`");
-    expect(text).toContain("只由命令与 `waypoint_message` 上报结果写入");
-    expect(text).toContain("模型不得手改");
+    expect(text).toContain("`> Workflow status`");
+    expect(text).toContain("written only by commands and `waypoint_message` reports");
+    expect(text).toContain("the model must not edit it by hand");
   });
 
-  it("是否开工只看命令，不靠上下文推断", () => {
+  it("decides whether to start only from commands, not from context", () => {
     const text = body();
-    expect(text).toContain("不是开工指令");
-    expect(text).toContain("是否开工只看命令");
-    expect(text).toContain("不靠上下文推断");
+    expect(text).toContain("are not a start instruction");
+    expect(text).toContain("whether to start depends only on commands");
+    expect(text).toContain("not inferred from context");
   });
 
-  it("讨论完成只报告并停下，等 /plan-review", () => {
+  it("only reports and stops once the discussion is done, waiting for /plan-review", () => {
     const text = body();
-    expect(text).toContain("需求讨论完成只报告并停下");
+    expect(text).toContain("when the requirements discussion is done, only report and stop");
     expect(text).toContain("`/plan-review`");
   });
 });
 
-describe("plan 模板", () => {
-  it("节序固定为扁平结构，且不含 `## 现状`", () => {
+describe("plan template", () => {
+  it("keeps a fixed flat section order and has no `## Current state`", () => {
     expect(templateSections()).toEqual([
-      "## 目标",
-      "## 待决策",
-      "## 需求",
-      "## 实现思路",
-      "## 范围",
-      "## 对外契约",
-      "## 后续待办",
+      "## Goal",
+      "## Open decisions",
+      "## Requirements",
+      "## Approach",
+      "## Scope",
+      "## External contracts",
+      "## Follow-ups",
     ]);
   });
 
-  it("状态行在记忆行下方隔一空行，且有可读的值", () => {
+  it("places the status line one blank line below the memory line, with a readable value", () => {
     const lines = template().split(/\r?\n/);
-    const memory = lines.findIndex((line) => line.startsWith("> 记忆："));
+    const memory = lines.findIndex((line) => line.startsWith("> Memory:"));
     expect(memory).toBeGreaterThanOrEqual(0);
     expect(lines[memory + 1].trim()).toBe("");
-    expect(locateStatus(lines[memory + 2])?.status).toBe("<当前节点名>");
+    expect(locateStatus(lines[memory + 2])?.status).toBe("<status>");
   });
 
-  it("两节待办默认已清空，可直接通过关闭校验", () => {
+  it("starts both follow-up sections cleared, passing the close check directly", () => {
     expect(sectionsCleared(template())).toBe(true);
   });
 
-  it("范围节用两张表：不做一行一条，落点一行一个文件", () => {
-    const body = sectionBody(template(), "## 范围");
-    const notDo = labeledBlock(body, "**不做**");
-    const targets = labeledBlock(body, "**落点**");
+  it("uses two tables in Scope: not-doing one per line, touch points one file per line", () => {
+    const body = sectionBody(template(), "## Scope");
+    const notDo = labeledBlock(body, "**Not doing**");
+    const targets = labeledBlock(body, "**Touch points**");
 
     expect(body).not.toMatch(/^\s*[-*] /m);
-    expect(body.indexOf("**不做**")).toBeLessThan(body.indexOf("**落点**"));
+    expect(body.indexOf("**Not doing**")).toBeLessThan(body.indexOf("**Touch points**"));
 
-    expect(notDo).toContain("| # | 内容 |");
+    expect(notDo).toContain("| # | Item |");
     expect(notDo).toContain("|---|---|");
-    expect(notDo).not.toContain("| 路径 |");
+    expect(notDo).not.toContain("| Path |");
     expect(notDo).toMatch(/^\|\s*\d+\s*\|.+\|\s*$/m);
 
-    expect(targets).toContain("| 路径 | 做什么 |");
+    expect(targets).toContain("| Path | What to do |");
     expect(targets).toContain("|---|---|");
-    expect(targets).not.toContain("| # | 内容 |");
+    expect(targets).not.toContain("| # | Item |");
     expect(targets).toMatch(/^\|\s*`[^`]+`\s*\|.+\|\s*$/m);
   });
 });

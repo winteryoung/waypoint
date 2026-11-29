@@ -1,45 +1,45 @@
-# 实现快复核
+# Fast implementation review
 
-`/code-review --fast` 或自动快复核已通过状态门禁，任务 `<task>` 进入实现快复核。
+`/code-review --fast` or an automatic fast review has passed the status gate, and task `<task>` enters fast implementation review.
 
-- plan：`<plan>`
-- memory：`<memory>`
+- plan: `<plan>`
+- memory: `<memory>`
 
-文末是状态与上报约定。本模式不启子代理、单轮完成，结论只有「通过」或「不通过」。下面的检查表是自包含定义，标号只标注对应的完整判据，不引用完整版正文。
+The end of this prompt holds the status and reporting conventions. This mode starts no subagent and finishes in a single round; the only conclusions are "pass" or "fail". The checklist below is self-contained; its labels only point at the corresponding full criteria and do not reference the full text.
 
-## 读取范围（禁止事实核验）
+## Reading scope (no fact verification)
 
-只读：
+Read only:
 
-- `git diff HEAD` 与未跟踪的新文件
-- plan 的 `## 范围` 与 `## 对外契约`，以及 memory
+- `git diff HEAD` and untracked new files
+- the plan's `## Scope` and `## External contracts`, and memory
 
-禁止：
+Forbidden:
 
-- 不读未改动的实现源码、不追调用链、不做全仓搜索或一致性审查
-- 拿仓库实现去反证 diff 的自述
+- Do not read unchanged implementation source, follow call chains, or do a repo-wide search or consistency audit
+- use the repository implementation to disprove the diff's self-description
 
-diff 不足以判断时停下并升级完整复核：报告原因并让人重跑 `/code-review`，不要猜。
+If the diff is not enough to decide, stop and escalate to full review: report why and ask the human to rerun `/code-review`; do not guess.
 
-## 快复核检查表
+## Fast review checklist
 
-- F1 范围/契约：只改 plan 落点内的文件，没有引入范围外行为；对外形状与 `## 对外契约` 一致，兼容性与迁移已落实。（对应完整判据 1、2、3）
-- F2 diff 局部正确性：改动的正常路径、空值与异常输入、边界取值、错误路径与提示成立；不依赖未写明的调用顺序或并发前提。（对应完整判据 5）
-- F3 测试覆盖：改动行为有测试，断言落在行为上，测试随改动同步。（对应完整判据 11）
+- F1 Scope/contract: only files inside the plan's touch points are changed, with no out-of-scope behavior; external shapes match `## External contracts`, and compatibility and migration are handled. (maps to full criteria 1, 2, and 3)
+- F2 Local correctness of the diff: the changed normal path, empty and exceptional inputs, boundary values, and error paths and messages hold; it does not depend on an unstated call order or concurrency precondition. (maps to full criterion 5)
+- F3 Test coverage: changed behavior has tests, assertions land on behavior, and tests move with the change. (maps to full criterion 11)
 
-不查完整判据 4、6-10、12-14，不写复核记录，不做增量复核。
+Full criteria 4, 6-10, and 12-14 are not checked; this mode writes no review record and does no incremental review.
 
-## 修复
+## Fixes
 
-- 发现可自决的阻塞项直接改代码，一次改全，只复查改动段。
-- 只跑与改动直接相关的测试，不跑全量。
-- 涉及 plan 范围、目标或对外契约的改动交人，写进 `## 待决策`。
+- Fix blockers you can decide directly in the code, all at once, and recheck only the changed parts.
+- Run only tests directly related to the change, not the full suite.
+- Changes involving the plan's scope, goal, or external contracts go to the human, written into `## Open decisions`.
 
-## 输出
+## Output
 
-只报结论与阻塞项：
+Report only the conclusion and blockers:
 
-- 结论：无阻塞项为 `通过`，有阻塞项为 `不通过`。
-- 不通过时一次列全阻塞项，每条写「定位（文件与行号或符号）+ 理由 + 改法」。
-- 不列普通建议，不列已检查项。
-- 通过后按文末约定上报 `pass`；不通过上报 `fail`，并给出是否建议重跑及理由。
+- Conclusion: `pass` with no blockers, `fail` with blockers.
+- On fail, list all blockers at once, each written as "location (file and line, or symbol) + reason + fix".
+- This mode lists no ordinary suggestions and no checked items.
+- After passing, report `pass` per the conventions at the end; on fail report `fail` and say whether a rerun is recommended and why.

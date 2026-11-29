@@ -1,13 +1,38 @@
 {
-  "name": "waypoint",
-  "private": true,
+  "name": "opencode-waypoint",
+  "version": "0.1.0",
+  "description": "Gated, review-driven workflow for OpenCode: plan, review the plan, code, review the implementation, capture knowledge, close.",
   "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/winteryoung/waypoint"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "workflow",
+    "planning",
+    "code-review",
+    "ai-agents"
+  ],
+  "exports": {
+    ".": "./global/index.ts"
+  },
+  "main": "./global/index.ts",
+  "types": "./global/index.ts",
+  "files": [
+    "global",
+    "!global/**/*.test.ts"
+  ],
   "scripts": {
     "test": "vitest run",
     "install:waypoint": "node scripts/install.mjs"
   },
+  "dependencies": {
+    "@opencode/plugin": "^2.4.2"
+  },
   "devDependencies": {
-    "@opencode/plugin": "2.4.2",
     "@types/node": "^26.6.11",
     "typescript": "^7.0.2",
     "vitest": "^3.0.0"

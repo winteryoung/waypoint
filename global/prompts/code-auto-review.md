@@ -1,16 +1,16 @@
-# 自动复核：完成契约
+# Automatic review: completion contract
 
-把下面「完成契约」原样放进编码子代理的提示词，不要改写、不要省略；编码子代理必须拿到当前任务名 `<task>`。
+Put the "Completion contract" below into the coding subagent's prompt verbatim; do not rewrite or omit it. The coding subagent must receive the current task name `<task>`.
 
-## 完成契约
+## Completion contract
 
-完成编码与测试后，在结束前调用 `waypoint_message` 上报结果：
+After finishing coding and tests, call `waypoint_message` before you finish to report the result:
 
-- `topic`：`auto-review.result`
-- `payload`：`{ "status": "ok" | "fail", "task": "<task>" }`
-  - 编码与测试全部完成且通过时用 `"ok"`；无法完成、测试失败或需要人处理时用 `"fail"`。
-- 不要传 `to`，由插件按 `topic` 处理。
+- `topic`: `auto-review.result`
+- `payload`: `{ "status": "ok" | "fail", "task": "<task>" }`
+  - Use `"ok"` when coding and tests are fully complete and passing; use `"fail"` when you cannot finish, tests fail, or a human is needed.
+- Do not pass `to`; the plugin routes by `topic`.
 
-如果工具调用失败，不要重试掩盖；把错误原文写进最终汇报，由主代理转述。`fail` 不改变任何状态；`ok` 会由插件推进实现复核。
+If the tool call fails, do not hide it by retrying; put the original error text into the final report and let the main agent relay it. `fail` changes no status; `ok` makes the plugin advance to implementation review.
 
-只上报一次；不要自行改 plan 的状态行、不要提交、不要发起复核。
+Report only once; do not edit the plan's status line yourself, commit, or start a review.

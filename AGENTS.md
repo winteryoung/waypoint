@@ -1,39 +1,39 @@
 # AGENTS.md
 
-## 工作流状态
+## Workflow states
 
-状态只有下面几个，写在 plan 的 `> 工作流状态` 行；定稿后不再改名。节点命令里的期望状态、进入门禁时写的状态、以及通过或返工后写入的状态，必须与这里逐字一致，AI 写代码也以此为准。
+There are only the following states, written in the plan's `> Workflow status` line; once settled they are never renamed. The expected state in a node command, the state written on entering a gate, and the state written after passing or reworking must match these literally; AI-written code follows the same rule.
 
-1. 方案讨论
-2. 方案复核中
-3. 方案复核通过
-4. 执行中
-5. 实现复核中
-6. 实现复核通过
-7. 知识已沉淀
+1. Discussing
+2. Plan review
+3. Plan approved
+4. Implementing
+5. Implementation review
+6. Implementation approved
+7. Knowledge captured
 
-顺序即节点顺序。每个节点由哪条命令触发、什么条件算通过，写在各命令里，这里不重复。
+Their order is the node order. Which command triggers each node and what counts as passing is defined in each command, not repeated here.
 
-## 命令参数
+## Command arguments
 
-只有 `/plan-start` 接收任务参数；其余命令只取当前激活任务，非空文本报错并指向 `/plan-start`。
+Only `/plan-start` accepts a task argument; every other command uses the current active task, and non-empty text is an error pointing at `/plan-start`.
 
-## 单一事实源
+## Single source of truth
 
-做本项目时，同一规则只在一处定义，其余位置只引用、不复述，避免两处漂移。模板的具体形状（表头、占位符等）只在模板里定义，旁边的约定只描述语义，两者是否一致由测试绑定，不在约定里复述模板细节。
+In this project a rule is defined in exactly one place; everywhere else references it instead of restating it, so the two cannot drift. The concrete shape of a template (table headers, placeholders, and so on) is defined only in the template; the conventions next to it describe semantics only, and a test binds whether the two agree, so the conventions do not restate template details.
 
-## 提示词与工具描述
+## Prompts and tool descriptions
 
-模型可见的提示词与工具描述放 `global/prompts/`，代码只负责读取并按占位符填充；改文案不改代码。例外：`global/message-tool-schema.json`、`global/templates/` 下的文档骨架，以及代码内的报错文案与命令描述。
+Model-visible prompts and tool descriptions live in `global/prompts/`; code only reads them and fills placeholders, so copy changes do not touch code. Exceptions: `global/message-tool-schema.json`, the document skeletons under `global/templates/`, and error messages and command descriptions inside code.
 
-模型可见的提示词必须自包含：不引用拼接后才出现的中间概念（如被内联的 common 文件名），也不写插件源码仓库里的相对路径；安装产物里的外部文件路径由代码填绝对路径占位符。
+Model-visible prompts must be self-contained: they must not reference an intermediate concept that only exists after concatenation (such as an inlined "common" file name), and must not name relative paths from the plugin source repository; external file paths in the installed artifact are filled from absolute-path placeholders by code.
 
-## plan 模板与约定
+## Plan template and conventions
 
-改 `global/templates/plan.md` 的标题结构时，同步 `global/prompts/plan-start-conventions.md` 的「各节职责」；两边由 `global/plan-start-conventions.test.ts` 校验。
+When changing the heading structure of `global/templates/plan.md`, update the "Section responsibilities" of `global/prompts/plan-start-conventions.md` at the same time; `global/plan-start-conventions.test.ts` checks both sides.
 
-新增 plan 固定节时，同时给复核判据补上对该节的覆盖（完整判据 1、快复核 F1）；测试只校验模板与约定节序，判据是否覆盖靠评审发现。
+When adding a fixed plan section, extend the review criteria to cover it (full criterion 1, fast-review F1); tests only check the section order of the template and conventions, and criteria coverage is found by review.
 
-## 手动安装原则
+## Manual installation
 
-在修改本项目的过程中不要自动往 opencode 全局配置中写东西。需要用户同意才执行安装脚本。
+While working on this project, do not automatically write to the OpenCode global configuration. Run the install script only with the user's consent.

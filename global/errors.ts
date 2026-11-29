@@ -1,8 +1,9 @@
 /**
- * 错误收口：插件标识、面向用户的停止错误与文件操作错误的统一描述。
+ * Error handling: the plugin id, the user-facing stop error, and a uniform
+ * description of file-operation errors.
  *
- * 本模块不依赖其它插件模块；上层只从这里取 `StopError` 与错误文案，
- * 不反向依赖命令或 hook。
+ * This module depends on no other plugin module; upper layers only take
+ * `StopError` and error messages from here and never depend on commands or hooks.
  */
 
 export const PLUGIN_ID = "waypoint";
@@ -29,32 +30,35 @@ export function errorMessage(error: unknown): string {
 
 export function describeFsError(error: unknown, action: string): string {
   if (isErrno(error, "EACCES") || isErrno(error, "EPERM")) {
-    return `${action}：权限不足。`;
+    return `${action}: permission denied.`;
   }
   if (isErrno(error, "EISDIR")) {
-    return `${action}：路径是目录。`;
+    return `${action}: the path is a directory.`;
   }
   if (isErrno(error, "ENOTDIR")) {
-    return `${action}：父路径不是目录。`;
+    return `${action}: a parent path is not a directory.`;
   }
   if (isErrno(error, "ENOENT")) {
-    return `${action}：路径不存在。`;
+    return `${action}: the path does not exist.`;
   }
   if (isErrno(error, "EBUSY")) {
-    return `${action}：文件被占用。`;
+    return `${action}: the file is busy.`;
   }
-  return `${action}：${errorMessage(error)}`;
+  return `${action}: ${errorMessage(error)}`;
 }
 
 /**
- * 统一收口命令失败：StopError 原样抛给宿主，其它错误记录后包成 StopError。
+ * Uniform command failure handling: rethrow `StopError` to the host unchanged
+ * and wrap any other error in a `StopError` after logging it.
  *
- * 不能吞掉错误改发 `synthetic({ resume: false })`：那只会进 inbox，命令本身
- * 不产生模型回合，空闲会话里用户看不到任何反馈。抛出后由宿主的命令执行层
- * 转成 `CommandExecutionError`，直接显示给用户，也不会唤醒模型。
+ * Do not swallow the error and send `synthetic({ resume: false })` instead: that
+ * only lands in the inbox, the command itself produces no model turn, and the
+ * user sees nothing in an idle session. Throwing lets the host's command layer
+ * turn it into a `CommandExecutionError` shown directly to the user without
+ * waking the model.
  */
 export function handleCommandFailure(command: string, error: unknown): never {
   if (error instanceof StopError) throw error;
-  console.error(`[${PLUGIN_ID}] /${command} 失败:`, error);
-  throw new StopError(`内部错误：${errorMessage(error)}。已停止。`);
+  console.error(`[${PLUGIN_ID}] /${command} failed:`, error);
+  throw new StopError(`Internal error: ${errorMessage(error)} Stopped.`);
 }

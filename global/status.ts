@@ -1,49 +1,61 @@
 /**
- * Plan 的 `> 工作流状态` 行：定位状态值，并判定方案复核 / 编码 / 实现复核 /
- * 沉淀 / 关闭五个门禁。
+ * The plan's `> Workflow status` line: locate the status value and decide the
+ * plan review / coding / implementation review / knowledge capture / close gates.
  *
- * 只做纯文本读取，不读写文件；所有偏移量都基于传入的完整内容，
- * 因此 BOM、行尾（`\r\n` / `\n`）、冒号样式与空白都能原样保留。
+ * Read-only text parsing; it does not touch files. All offsets are based on the
+ * full content passed in, so BOM, line endings (`\r\n` / `\n`), colon style and
+ * whitespace are preserved verbatim.
  */
 
-/** 方案复核门禁的入口状态；`/plan-review` 认它并推进。 */
-export const PLAN_DISCUSSION_STATUS = "方案讨论";
-/** 方案复核中：复核启动时由 `/plan-review` 写入，通过时由插件写入通过态。 */
-export const PLAN_REVIEWING_STATUS = "方案复核中";
-/** 方案复核通过：编码门禁的入口状态。 */
-export const PLAN_APPROVED_STATUS = "方案复核通过";
-/** 编码门禁放行后写回的状态；再次运行 `/code` 时也认它。 */
-export const CODING_STATUS = "执行中";
-/** 实现复核中：复核启动时由 `/code-review` 写入，通过时由插件写入通过态。 */
-export const IMPLEMENTATION_REVIEWING_STATUS = "实现复核中";
-/** 沉淀门禁：由人写；`/plan-sediment` 只认它。 */
-export const SEDIMENT_STATUS = "实现复核通过";
-/** 删除门禁：沉淀收尾由提示词写入；`/plan-close` 只认它。 */
-export const CLOSE_STATUS = "知识已沉淀";
+/** Status order across the workflow; the only place the sequence is defined. */
+export const STATUS_SEQUENCE = [
+  "Discussing",
+  "Plan review",
+  "Plan approved",
+  "Implementing",
+  "Implementation review",
+  "Implementation approved",
+  "Knowledge captured",
+] as const;
 
-/** `> 工作流状态` 行允许在行首带 BOM；只匹配第一个。 */
-const STATUS_LINE_PATTERN = /^(\uFEFF)?>\s*工作流状态\s*([：:])\s*/;
+/** Plan review gate entry status; `/plan-review` accepts it and advances. */
+export const PLAN_DISCUSSION_STATUS: string = STATUS_SEQUENCE[0];
+/** Plan review in progress: written by `/plan-review` on start, and by the plugin on pass. */
+export const PLAN_REVIEWING_STATUS: string = STATUS_SEQUENCE[1];
+/** Plan review passed: entry status of the coding gate. */
+export const PLAN_APPROVED_STATUS: string = STATUS_SEQUENCE[2];
+/** Written after the coding gate lets through; a second `/code` also accepts it. */
+export const CODING_STATUS: string = STATUS_SEQUENCE[3];
+/** Implementation review in progress: written by `/code-review` on start, and by the plugin on pass. */
+export const IMPLEMENTATION_REVIEWING_STATUS: string = STATUS_SEQUENCE[4];
+/** Knowledge capture gate: written by a human; `/plan-sediment` only accepts it. */
+export const SEDIMENT_STATUS: string = STATUS_SEQUENCE[5];
+/** Delete gate: written by the prompt at the end of knowledge capture; `/plan-close` only accepts it. */
+export const CLOSE_STATUS: string = STATUS_SEQUENCE[6];
+
+/** The `> Workflow status` line may start with a BOM; only the first match counts. */
+const STATUS_LINE_PATTERN = /^(\uFEFF)?>\s*Workflow status\s*([：:])\s*/;
 
 export type StatusLocation = {
-  /** 去掉首尾空白后的状态值；空值返回空串。 */
+  /** Status value with surrounding whitespace trimmed; an empty value yields an empty string. */
   status: string;
-  /** 状态值在完整内容中的起始偏移（含）。 */
+  /** Inclusive start offset of the value in the full content. */
   start: number;
-  /** 状态值在完整内容中的结束偏移（不含）。 */
+  /** Exclusive end offset of the value in the full content. */
   end: number;
 };
 
-/** 门禁判定：通过就放行，停下时给出下一步该做什么。 */
+/** Gate decision: continue when it passes, otherwise stop with the next step to take. */
 export type StatusDecision =
   | { action: "continue" }
   | { action: "stop"; reason: string };
 
-/** 编码与复核门禁：放行时用 `next` 指出要写回的状态值；已在该状态则不带 `next`。 */
+/** Coding and review gates: on continue, `next` names the status to write; absent when already there. */
 export type CodeDecision =
   | { action: "continue"; next?: string }
   | { action: "stop"; reason: string };
 
-/** 从完整内容中定位第一个 `> 工作流状态` 行；缺失返回 undefined。 */
+/** Locate the first `> Workflow status` line in the full content; undefined when missing. */
 export function locateStatus(content: string): StatusLocation | undefined {
   let offset = 0;
 
@@ -55,7 +67,7 @@ export function locateStatus(content: string): StatusLocation | undefined {
 
     if (match) {
       const valueStart = offset + match[0].length;
-      // 只裁掉行尾空白（含 CRLF 里的 `\r`）；替换时这段空白仍在 end 之后。
+      // Trim only trailing whitespace (including the `\r` of CRLF); that whitespace stays after `end`.
       const value = line.slice(match[0].length).replace(/\s+$/, "");
       return { status: value, start: valueStart, end: valueStart + value.length };
     }
@@ -71,7 +83,7 @@ function missingLine(): StatusDecision {
   return {
     action: "stop",
     reason:
-      "Plan 缺少 `> 工作流状态` 行。已停止，未写入或删除任何文件；请先补上该行再运行。",
+      "The plan is missing its `> Workflow status` line. Stopped without writing or deleting any files; add the line and run again.",
   };
 }
 
@@ -79,11 +91,11 @@ function emptyStatus(): StatusDecision {
   return {
     action: "stop",
     reason:
-      "Plan 的 `> 工作流状态` 为空。已停止，未写入或删除任何文件；请先写入当前状态再运行。",
+      "The plan's `> Workflow status` value is empty. Stopped without writing or deleting any files; write the current status and run again.",
   };
 }
 
-/** 只替换定位到的状态值 `[start, end)`，其余字节（BOM、行尾、冒号、空白）原样保留。 */
+/** Replace only the located value `[start, end)`; every other byte (BOM, line ending, colon, whitespace) is preserved. */
 export function replaceStatus(
   content: string,
   location: StatusLocation,
@@ -93,10 +105,11 @@ export function replaceStatus(
 }
 
 /**
- * 方案复核门禁：`方案讨论` 放行，并要求把状态写成 `方案复核中`；
- * `方案复核中` 放行，重复运行不再改状态。已经越过复核的状态停下并指路：
- * `方案复核通过` 指向 `/code`，`执行中` 指向 `/code`，`实现复核中` 指向
- * `/code-review`，`实现复核通过` 指向 `/plan-sediment`，`知识已沉淀` 指向关闭。
+ * Plan review gate: `Discussing` continues and asks to write `Plan review`;
+ * `Plan review` continues without rewriting. Statuses past review stop and point
+ * the way: `Plan approved` and `Implementing` to `/code`, `Implementation review`
+ * to `/code-review`, `Implementation approved` to `/plan-sediment`, and
+ * `Knowledge captured` to closing.
  */
 export function decidePlanReview(status: string | undefined): CodeDecision {
   if (status === undefined) return missingLine();
@@ -111,49 +124,50 @@ export function decidePlanReview(status: string | undefined): CodeDecision {
   if (status === PLAN_APPROVED_STATUS) {
     return {
       action: "stop",
-      reason: `当前状态是 \`${PLAN_APPROVED_STATUS}\`，方案复核已经通过。请直接运行 \`/code\` 开始编码。已停止，未写入任何文件。`,
+      reason: `The status is \`${PLAN_APPROVED_STATUS}\`; plan review already passed. Run \`/code\` to start coding. Stopped without writing any files.`,
     };
   }
 
   if (status === CODING_STATUS) {
     return {
       action: "stop",
-      reason: `当前状态是 \`${CODING_STATUS}\`，方案复核已经通过，正在编码。请直接运行 \`/code\` 继续。已停止，未写入任何文件。`,
+      reason: `The status is \`${CODING_STATUS}\`; plan review already passed and coding is in progress. Run \`/code\` to continue. Stopped without writing any files.`,
     };
   }
 
   if (status === IMPLEMENTATION_REVIEWING_STATUS) {
     return {
       action: "stop",
-      reason: `当前状态是 \`${IMPLEMENTATION_REVIEWING_STATUS}\`，方案复核已经通过，正在实现复核。请运行 \`/code-review\`。已停止，未写入任何文件。`,
+      reason: `The status is \`${IMPLEMENTATION_REVIEWING_STATUS}\`; plan review already passed and implementation review is in progress. Run \`/code-review\`. Stopped without writing any files.`,
     };
   }
 
   if (status === SEDIMENT_STATUS) {
     return {
       action: "stop",
-      reason: `当前状态是 \`${SEDIMENT_STATUS}\`，实现复核已经通过。请直接运行 \`/plan-sediment\` 进入沉淀。已停止，未写入任何文件。`,
+      reason: `The status is \`${SEDIMENT_STATUS}\`; implementation review already passed. Run \`/plan-sediment\` to capture knowledge. Stopped without writing any files.`,
     };
   }
 
   if (status === CLOSE_STATUS) {
     return {
       action: "stop",
-      reason: `当前状态是 \`${CLOSE_STATUS}\`，任务已完成。请直接运行 \`/plan-close\` 删除任务文件。已停止，未写入任何文件。`,
+      reason: `The status is \`${CLOSE_STATUS}\`; the task is complete. Run \`/plan-close\` to delete the task files. Stopped without writing any files.`,
     };
   }
 
   return {
     action: "stop",
-    reason: `当前状态是 \`${status}\`，只有 \`${PLAN_DISCUSSION_STATUS}\` 或 \`${PLAN_REVIEWING_STATUS}\` 可以开始方案复核。新任务请先运行 \`/plan-start\`；方案已经复核通过请运行 \`/code\`。已停止，未写入任何文件。`,
+    reason: `The status is \`${status}\`; only \`${PLAN_DISCUSSION_STATUS}\` or \`${PLAN_REVIEWING_STATUS}\` can start plan review. For a new task run \`/plan-start\` first; if the plan already passed review, run \`/code\`. Stopped without writing any files.`,
   };
 }
 
 /**
- * 实现复核门禁：`执行中` 放行，并要求把状态写成 `实现复核中`；`实现复核中`
- * 放行，重复运行不再改状态。已经越过复核的状态停下并指路：`实现复核通过`
- * 指向沉淀，`知识已沉淀` 指向关闭；`方案讨论` / `方案复核中` 指向 `/plan-review`，
- * `方案复核通过` 指向 `/code`。
+ * Implementation review gate: `Implementing` continues and asks to write
+ * `Implementation review`; `Implementation review` continues without rewriting.
+ * Statuses past review stop and point the way: `Implementation approved` to
+ * knowledge capture, `Knowledge captured` to closing; `Discussing` / `Plan review`
+ * point to `/plan-review`, and `Plan approved` points to `/code`.
  */
 export function decideCodeReview(status: string | undefined): CodeDecision {
   if (status === undefined) return missingLine();
@@ -168,47 +182,48 @@ export function decideCodeReview(status: string | undefined): CodeDecision {
   if (status === SEDIMENT_STATUS) {
     return {
       action: "stop",
-      reason: `当前状态是 \`${SEDIMENT_STATUS}\`，实现复核已经通过。请直接运行 \`/plan-sediment\` 进入沉淀。已停止，未写入任何文件。`,
+      reason: `The status is \`${SEDIMENT_STATUS}\`; implementation review already passed. Run \`/plan-sediment\` to capture knowledge. Stopped without writing any files.`,
     };
   }
 
   if (status === CLOSE_STATUS) {
     return {
       action: "stop",
-      reason: `当前状态是 \`${CLOSE_STATUS}\`，沉淀已完成。请直接运行 \`/plan-close\` 删除任务文件。已停止，未写入任何文件。`,
+      reason: `The status is \`${CLOSE_STATUS}\`; knowledge capture is complete. Run \`/plan-close\` to delete the task files. Stopped without writing any files.`,
     };
   }
 
   if (status === PLAN_DISCUSSION_STATUS) {
     return {
       action: "stop",
-      reason: `当前状态是 \`${PLAN_DISCUSSION_STATUS}\`，还没有进入编码阶段。请先运行 \`/plan-review\` 完成方案复核。已停止，未写入任何文件。`,
+      reason: `The status is \`${PLAN_DISCUSSION_STATUS}\`; coding has not started. Run \`/plan-review\` to review the plan first. Stopped without writing any files.`,
     };
   }
 
   if (status === PLAN_REVIEWING_STATUS) {
     return {
       action: "stop",
-      reason: `当前状态是 \`${PLAN_REVIEWING_STATUS}\`，方案复核还在进行。请运行 \`/plan-review\`。已停止，未写入任何文件。`,
+      reason: `The status is \`${PLAN_REVIEWING_STATUS}\`; plan review is still in progress. Run \`/plan-review\`. Stopped without writing any files.`,
     };
   }
 
   if (status === PLAN_APPROVED_STATUS) {
     return {
       action: "stop",
-      reason: `当前状态是 \`${PLAN_APPROVED_STATUS}\`，还没有进入编码阶段。请先运行 \`/code\` 开始编码。已停止，未写入任何文件。`,
+      reason: `The status is \`${PLAN_APPROVED_STATUS}\`; coding has not started. Run \`/code\` to start coding. Stopped without writing any files.`,
     };
   }
 
   return {
     action: "stop",
-    reason: `当前状态是 \`${status}\`，只有 \`${CODING_STATUS}\` 或 \`${IMPLEMENTATION_REVIEWING_STATUS}\` 可以开始实现复核。请先运行 \`/code\` 完成编码。已停止，未写入任何文件。`,
+    reason: `The status is \`${status}\`; only \`${CODING_STATUS}\` or \`${IMPLEMENTATION_REVIEWING_STATUS}\` can start implementation review. Run \`/code\` to finish coding. Stopped without writing any files.`,
   };
 }
 
 /**
- * 编码门禁：`方案复核通过` 放行，并要求把状态写成 `执行中`；`执行中` 放行，
- * 重复运行不再改状态；复核中的状态提示改回 `执行中`；`知识已沉淀` 指向关闭。
+ * Coding gate: `Plan approved` continues and asks to write `Implementing`;
+ * `Implementing` continues without rewriting; a reviewing status points back to
+ * `Implementing`; `Knowledge captured` points to closing.
  */
 export function decideCode(status: string | undefined): CodeDecision {
   if (status === undefined) return missingLine();
@@ -223,7 +238,7 @@ export function decideCode(status: string | undefined): CodeDecision {
   if (status === CLOSE_STATUS) {
     return {
       action: "stop",
-      reason: `当前状态是 \`${CLOSE_STATUS}\`，编码与沉淀都已完成。请直接运行 \`/plan-close\` 删除任务文件。已停止，未写入任何文件。`,
+      reason: `The status is \`${CLOSE_STATUS}\`; coding and knowledge capture are both complete. Run \`/plan-close\` to delete the task files. Stopped without writing any files.`,
     };
   }
 
@@ -233,19 +248,20 @@ export function decideCode(status: string | undefined): CodeDecision {
   ) {
     return {
       action: "stop",
-      reason: `当前状态是 \`${status}\`，编码阶段已经结束。如需继续编码，请先把状态改回 \`${CODING_STATUS}\`；否则请继续复核流程。已停止，未写入任何文件。`,
+      reason: `The status is \`${status}\`; the coding phase is over. To keep coding, set the status back to \`${CODING_STATUS}\`; otherwise continue the review flow. Stopped without writing any files.`,
     };
   }
 
   return {
     action: "stop",
-    reason: `当前状态是 \`${status}\`，只有 \`${PLAN_APPROVED_STATUS}\` 或 \`${CODING_STATUS}\` 可以开始编码。请先完成方案复核，把状态写成 \`${PLAN_APPROVED_STATUS}\`，再运行 \`/code\`。已停止，未写入任何文件。`,
+    reason: `The status is \`${status}\`; only \`${PLAN_APPROVED_STATUS}\` or \`${CODING_STATUS}\` can start coding. Finish plan review, write the status \`${PLAN_APPROVED_STATUS}\`, then run \`/code\`. Stopped without writing any files.`,
   };
 }
 
 /**
- * 沉淀门禁：`实现复核通过` 放行；`知识已沉淀` 说明已经沉淀过，指向 `/plan-close`；
- * 其余状态都停，提示由人先把状态推进到 `实现复核通过`。
+ * Knowledge capture gate: `Implementation approved` continues; `Knowledge captured`
+ * means it is already done and points to `/plan-close`; every other status stops
+ * and asks a human to advance the status to `Implementation approved`.
  */
 export function decideSediment(status: string | undefined): StatusDecision {
   if (status === undefined) return missingLine();
@@ -256,18 +272,19 @@ export function decideSediment(status: string | undefined): StatusDecision {
   if (status === CLOSE_STATUS) {
     return {
       action: "stop",
-      reason: `当前状态是 \`${CLOSE_STATUS}\`，沉淀已完成。请直接运行 \`/plan-close\` 删除任务文件。已停止，未写入任何文件。`,
+      reason: `The status is \`${CLOSE_STATUS}\`; knowledge capture is complete. Run \`/plan-close\` to delete the task files. Stopped without writing any files.`,
     };
   }
 
   return {
     action: "stop",
-    reason: `当前状态是 \`${status}\`，只有 \`${SEDIMENT_STATUS}\` 可以开始沉淀。请先由人把状态推进到 \`${SEDIMENT_STATUS}\`，再运行 \`/plan-sediment\`。已停止，未写入任何文件。`,
+    reason: `The status is \`${status}\`; only \`${SEDIMENT_STATUS}\` can start knowledge capture. Have a human advance the status to \`${SEDIMENT_STATUS}\`, then run \`/plan-sediment\`. Stopped without writing any files.`,
   };
 }
 
 /**
- * 删除门禁：`知识已沉淀` 放行；`实现复核通过` 停在沉淀前；其余状态都停。
+ * Delete gate: `Knowledge captured` continues; `Implementation approved` stops
+ * before knowledge capture; every other status stops too.
  */
 export function decideClose(status: string | undefined): StatusDecision {
   if (status === undefined) return missingLine();
@@ -278,12 +295,12 @@ export function decideClose(status: string | undefined): StatusDecision {
   if (status === SEDIMENT_STATUS) {
     return {
       action: "stop",
-      reason: `当前状态是 \`${SEDIMENT_STATUS}\`，尚未沉淀。请先运行 \`/plan-sediment\`；它会处置待办、把两节改成 \`- 无\`、并把状态写成 \`${CLOSE_STATUS}\`，提交后再运行 \`/plan-close\`。已停止，未写入或删除任何文件。`,
+      reason: `The status is \`${SEDIMENT_STATUS}\`; knowledge has not been captured yet. Run \`/plan-sediment\` first; it resolves the open items, sets both sections to \`- None\`, and writes the status \`${CLOSE_STATUS}\`. Commit, then run \`/plan-close\`. Stopped without writing or deleting any files.`,
     };
   }
 
   return {
     action: "stop",
-    reason: `当前状态是 \`${status}\`，只有 \`${CLOSE_STATUS}\` 可以关闭。请先完成实现复核与沉淀，把状态写成 \`${CLOSE_STATUS}\` 再运行 \`/plan-close\`。已停止，未写入或删除任何文件。`,
+    reason: `The status is \`${status}\`; only \`${CLOSE_STATUS}\` can close the task. Finish implementation review and knowledge capture, write the status \`${CLOSE_STATUS}\`, then run \`/plan-close\`. Stopped without writing or deleting any files.`,
   };
 }

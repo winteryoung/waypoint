@@ -1,45 +1,45 @@
-# 方案：<任务名>
+# Plan: <task>
 
-> 记忆：`docs/memory/<task>.md`
+> Memory: `docs/memory/<task>.md`
 
-> 工作流状态：<当前节点名>
+> Workflow status: <status>
 
-## 目标
+## Goal
 
-<一句话目标>
+<one-sentence goal>
 
-## 待决策
+## Open decisions
 
-- 无
+- None
 
-## 需求
+## Requirements
 
-- <可验收的具体条件，一行一条>
+- <an acceptance condition, one per line>
 
-## 实现思路
+## Approach
 
-<一句总览 + 每个机制一两句结论，不展开>
+<one-sentence overview plus one or two sentences of conclusion per mechanism, no detail>
 
-## 范围
+## Scope
 
-**不做**
+**Not doing**
 
-| # | 内容 |
+| # | Item |
 |---|---|
-| 1 | <本任务明确不碰的> |
+| 1 | <what this task explicitly will not touch> |
 
-**落点**
+**Touch points**
 
-| 路径 | 做什么 |
+| Path | What to do |
 |---|---|
-| `<路径>` | <做什么> |
+| `<path>` | <what to do> |
 
-## 对外契约
+## External contracts
 
-| 编号 | 面 | 变更前 | 变更后 | 消费者 | 兼容性 |
+| ID | Surface | Before | After | Consumers | Compatibility |
 |---|---|---|---|---|---|
 | C1 | | | | | |
 
-## 后续待办
+## Follow-ups
 
-- 无
+- None

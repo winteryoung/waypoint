@@ -1,7 +1,9 @@
 /**
- * 命令：状态推进共用例程、四条交接命令、`/plan-close` 与命令注册的公共外壳。
+ * Commands: the shared status-advance routine, the four handoff commands,
+ * `/plan-close`, and the shared shell for command registration.
  *
- * 依赖 `tasks` 及更下层；`message-tool` 复用这里的门禁推进，命令本身不引用消息工具。
+ * Depends on `tasks` and below; `message-tool` reuses the gate advancement here,
+ * and the commands themselves do not reference the message tool.
  */
 
 import type { Plugin } from "@opencode/plugin";
@@ -59,12 +61,12 @@ export const CODE_AUTO_REVIEW_FLAG = "--auto-review";
 export const CODE_AUTO_FAST_REVIEW_FLAG = "--auto-fast-review";
 export const FAST_REVIEW_FLAG = "--fast";
 
-/** 不收开关的命令不接受任何剩余文本；错误指向 `/plan-start`。 */
+/** Commands without switches accept no remaining text; the error points at `/plan-start`. */
 function rejectTaskArgument(command: string, raw: string): void {
   const value = raw.trim();
   if (value.length === 0) return;
   throw new StopError(
-    `\`/${command}\` 不接受任务参数（收到 \`${value}\`），只使用当前会话的激活任务。请先运行 \`/plan-start <任务名>\` 激活任务，再运行 \`/${command}\`。`,
+    `\`/${command}\` does not accept a task argument (received \`${value}\`); it only uses the current session's active task. Run \`/plan-start <task>\` to activate a task, then run \`/${command}\`.`,
   );
 }
 
@@ -73,8 +75,9 @@ type CodeArguments =
   | { ok: false; reason: string };
 
 /**
- * `/code` 只接受独立的 `--auto-review` 与 `--auto-fast-review`：后者隐含自动复核，
- * 两者不能同时出现；其余文本或未知 `--` 参数都报错，重复同一开关按一次处理。
+ * `/code` only accepts standalone `--auto-review` and `--auto-fast-review`; the
+ * latter implies automatic review, and the two cannot appear together. Other text
+ * or unknown `--` arguments error out, and repeating the same switch counts once.
  */
 function parseCodeArguments(raw: string): CodeArguments {
   const tokens = raw.match(/\S+/g) ?? [];
@@ -93,19 +96,19 @@ function parseCodeArguments(raw: string): CodeArguments {
     if (token.startsWith("--")) {
       return {
         ok: false,
-        reason: `未知参数 \`${token}\`，只支持 \`${CODE_AUTO_REVIEW_FLAG}\` 与 \`${CODE_AUTO_FAST_REVIEW_FLAG}\`。`,
+        reason: `Unknown argument \`${token}\`; only \`${CODE_AUTO_REVIEW_FLAG}\` and \`${CODE_AUTO_FAST_REVIEW_FLAG}\` are supported.`,
       };
     }
     return {
       ok: false,
-      reason: `不接受任务参数（收到 \`${token}\`），只使用当前会话的激活任务。`,
+      reason: `Does not accept a task argument (received \`${token}\`); it only uses the current session's active task.`,
     };
   }
 
   if (autoReview && autoFastReview) {
     return {
       ok: false,
-      reason: `\`${CODE_AUTO_REVIEW_FLAG}\` 与 \`${CODE_AUTO_FAST_REVIEW_FLAG}\` 不能同时使用，二者只能选一个。`,
+      reason: `\`${CODE_AUTO_REVIEW_FLAG}\` and \`${CODE_AUTO_FAST_REVIEW_FLAG}\` cannot be used together; pick one.`,
     };
   }
 
@@ -116,7 +119,7 @@ type FastArguments =
   | { ok: true; fast: boolean }
   | { ok: false; reason: string };
 
-/** `/plan-review` 与 `/code-review` 只接受独立的 `--fast`；重复按一次处理。 */
+/** `/plan-review` and `/code-review` only accept a standalone `--fast`; repeats count once. */
 function parseFastArguments(raw: string): FastArguments {
   const tokens = raw.match(/\S+/g) ?? [];
   let fast = false;
@@ -129,45 +132,46 @@ function parseFastArguments(raw: string): FastArguments {
     if (token.startsWith("--")) {
       return {
         ok: false,
-        reason: `未知参数 \`${token}\`，只支持 \`${FAST_REVIEW_FLAG}\`。`,
+        reason: `Unknown argument \`${token}\`; only \`${FAST_REVIEW_FLAG}\` is supported.`,
       };
     }
     return {
       ok: false,
-      reason: `不接受任务参数（收到 \`${token}\`），只使用当前会话的激活任务。`,
+      reason: `Does not accept a task argument (received \`${token}\`); it only uses the current session's active task.`,
     };
   }
 
   return { ok: true, fast };
 }
 
-/** 解析失败与其余命令一致：指向 `/plan-start`，不发交接。 */
+/** Parse failures match the other commands: point at `/plan-start` and send no handoff. */
 function parseFastArgumentsOrStop(command: string, raw: string): boolean {
   const parsed = parseFastArguments(raw);
   if (!parsed.ok) {
     throw new StopError(
-      `\`/${command}\` ${parsed.reason}请先运行 \`/plan-start <任务名>\` 激活任务，再运行 \`/${command}\`。`,
+      `\`/${command}\` ${parsed.reason} Run \`/plan-start <task>\` to activate a task, then run \`/${command}\`.`,
     );
   }
   return parsed.fast;
 }
 
 type TransitionCommand = {
-  /** 命令名（不含 `/`），用于失败文案里的“请重跑”。 */
+  /** Command name (without `/`), used in failure text for "run it again". */
   command: string;
-  /** 插件目录下的提示词文件名。 */
+  /** Prompt file name under the plugin directory. */
   promptFile: string;
-  /** 可选的追加提示词；与主提示词一起读取并拼接。 */
+  /** Optional appended prompt; read together with the main prompt and concatenated. */
   appendPromptFile?: string;
-  /** 已解析并校验的目标；处理器内部用它钉住任务，避免再次读 active 标记。 */
+  /** Already resolved and validated target; the handler pins the task with it instead of reading the active marker again. */
   target?: Target;
-  /** 门禁判定；返回 `next` 时在本例程内推进状态。 */
+  /** Gate decision; when it returns `next`, this routine advances the status. */
   decide: (status: string | undefined) => CodeDecision;
 };
 
 /**
- * 读→判之后重读一次，确认状态没被人或另一个会话改过，再只替换状态值。
- * 复核结论的 `pass` 与各命令共用这一段，保证并发变化时停下不覆盖。
+ * Re-read once after read→decide to confirm the status was not changed by a human
+ * or another session, then replace only the status value. Review-result `pass` and
+ * every command share this step so concurrent changes stop instead of being overwritten.
  */
 export async function rewriteStatusAfterReread(
   target: Target,
@@ -182,9 +186,9 @@ export async function rewriteStatusAfterReread(
     latestLocation.status !== originalStatus
   ) {
     throw new StopError(
-      `Plan 的状态在读取后发生了变化（现在是 \`${
-        latestLocation?.status ?? "缺失"
-      }\`）。已停止，未写入任何文件；请确认后重跑 \`/${command}\`。`,
+      `The plan status changed after it was read (now \`${
+        latestLocation?.status ?? "missing"
+      }\`). Stopped without writing any files; confirm and rerun \`/${command}\`.`,
     );
   }
 
@@ -196,15 +200,15 @@ export async function rewriteStatusAfterReread(
     );
   } catch (error) {
     throw new StopError(
-      `写入 plan 状态失败：\`${target.planAbsolute}\`（${describeFsError(
+      `Failed to write the plan status: \`${target.planAbsolute}\` (${describeFsError(
         error,
-        "写入文件",
-      )}）。已停止，状态未改变。`,
+        "writing the file",
+      )}). Stopped; the status is unchanged.`,
     );
   }
 }
 
-/** 放行后只在需要推进时改写状态行；提示词读不到就停，不先改状态。 */
+/** After the gate passes, rewrite the status line only when advancing; stop if the prompt is unreadable, before changing the status. */
 export async function runTransitionCommand(
   ctx: Plugin.Context,
   input: CommandInput,
@@ -220,16 +224,16 @@ export async function runTransitionCommand(
   const decision = step.decide(originalStatus);
   if (decision.action === "stop") throw new StopError(decision.reason);
 
-  const mainTemplate = await readPrompt(step.promptFile, "提示词");
+  const mainTemplate = await readPrompt(step.promptFile, "prompt");
   let template = mainTemplate;
   if (step.appendPromptFile !== undefined) {
-    const appended = await readPrompt(step.appendPromptFile, "提示词");
+    const appended = await readPrompt(step.appendPromptFile, "prompt");
     template = `${mainTemplate.replace(/\s+$/, "")}\n\n${appended}`;
   }
 
   let advancedStatus: string | undefined;
   if (decision.next !== undefined) {
-    // 约定要求改写前重读：这期间 plan 可能被人或另一个会话改过。
+    // The conventions require a re-read before rewriting: the plan may have changed in between.
     await rewriteStatusAfterReread(
       target,
       originalStatus,
@@ -239,7 +243,7 @@ export async function runTransitionCommand(
     advancedStatus = decision.next;
   }
 
-  // 先压缩再交接：摘要里能带上刚写入的状态。
+  // Compact before the handoff, so the summary can carry the status just written.
   await compactBeforeHandoff(ctx, input.sessionID, target.task, step.command);
 
   try {
@@ -258,16 +262,17 @@ export async function runTransitionCommand(
     await clearCompactionMarker(ctx, input.sessionID);
     throw new StopError(
       advancedStatus !== undefined
-        ? `状态已写入 \`${advancedStatus}\`，但交接没有发出（${errorMessage(
+        ? `The status was written as \`${advancedStatus}\`, but the handoff was not sent (${errorMessage(
             error,
-          )}）。已停止；直接重跑 \`/${step.command}\` 即可补发，无需改状态。`
-        : `交接没有发出（${errorMessage(error)}）。已停止，状态未改变。`,
+          )}). Stopped; rerun \`/${step.command}\` to resend, no status change needed.`
+        : `The handoff was not sent (${errorMessage(error)}). Stopped; the status is unchanged.`,
     );
   }
 }
 
 // ---------------------------------------------------------------------------
-// /plan-review：方案复核门禁、推进状态，并把复核协议交给当前会话。
+// /plan-review: plan review gate, advance the status, and give the review
+// protocol to the current session.
 // ---------------------------------------------------------------------------
 
 export async function planReviewTask(
@@ -284,7 +289,8 @@ export async function planReviewTask(
 }
 
 // ---------------------------------------------------------------------------
-// /code：编码门禁、推进状态，并把一句话交接交给当前会话。
+// /code: coding gate, advance the status, and hand a short instruction to the
+// current session.
 // ---------------------------------------------------------------------------
 
 export async function codeTask(
@@ -294,14 +300,14 @@ export async function codeTask(
   const parsed = parseCodeArguments(input.prompt.text);
   if (!parsed.ok) {
     throw new StopError(
-      `\`/${CODE_COMMAND}\` ${parsed.reason}请先运行 \`/plan-start <任务名>\` 激活任务，再运行 \`/${CODE_COMMAND}\`。`,
+      `\`/${CODE_COMMAND}\` ${parsed.reason} Run \`/plan-start <task>\` to activate a task, then run \`/${CODE_COMMAND}\`.`,
     );
   }
 
-  // 先钉住目标，标记与交接都指向同一个任务，避免中间 active 标记被改写。
+  // Pin the target first: the marker and the handoff point at the same task even if the active marker changes in between.
   const { target } = await resolveTaskContext(ctx, input);
 
-  // 上一次 `/code` 留下的自动快复核标记不能影响本次（不论是否 fast）。
+  // An auto fast review marker left by the previous `/code` must not affect this one, fast or not.
   await clearAutoFastMarker(ctx, input.sessionID);
 
   if (parsed.autoFastReview) {
@@ -311,9 +317,9 @@ export async function codeTask(
       });
     } catch (error) {
       throw new StopError(
-        `写入自动快复核标记失败（session ${input.sessionID}）：${errorMessage(
+        `Failed to write the auto fast review marker (session ${input.sessionID}): ${errorMessage(
           error,
-        )}。已停止，未交接编码。`,
+        )}. Stopped; no coding handoff was sent.`,
       );
     }
   }
@@ -330,7 +336,7 @@ export async function codeTask(
       decide: decideCode,
     });
   } catch (error) {
-    // 交接没建立起来，标记不能留下误导下一次上报。
+    // The handoff was not established, so the marker must not stay and mislead the next report.
     if (parsed.autoFastReview) {
       await clearAutoFastMarker(ctx, input.sessionID);
     }
@@ -339,7 +345,8 @@ export async function codeTask(
 }
 
 // ---------------------------------------------------------------------------
-// /code-review：实现复核门禁、推进状态，并把复核协议交给当前会话。
+// /code-review: implementation review gate, advance the status, and give the
+// review protocol to the current session.
 // ---------------------------------------------------------------------------
 
 export async function codeReviewTask(
@@ -356,7 +363,8 @@ export async function codeReviewTask(
 }
 
 // ---------------------------------------------------------------------------
-// /plan-sediment：沉淀门禁、交接沉淀清单。命令不写文件、不提交。
+// /plan-sediment: knowledge capture gate, hand off the capture checklist. The
+// command writes no files and commits nothing.
 // ---------------------------------------------------------------------------
 
 export async function sedimentTask(
@@ -373,14 +381,14 @@ export async function sedimentTask(
     throw new StopError(decision.reason);
   }
 
-  const sedimentTemplate = await readPrompt("plan-sediment.md", "提示词");
-  // 模板随插件安装；交接里给绝对路径，模型在用户项目里也能读到。
+  const sedimentTemplate = await readPrompt("plan-sediment.md", "prompt");
+  // The template ships with the plugin; the handoff gives an absolute path so the model can read it inside the user's project.
   const planTemplatePath = path.join(
     pluginDirectory(),
     "templates",
     "plan.md",
   );
-  await readPluginFile(planTemplatePath, "templates/plan.md", "模板");
+  await readPluginFile(planTemplatePath, "templates/plan.md", "template");
 
   await compactBeforeHandoff(
     ctx,
@@ -411,10 +419,11 @@ export async function sedimentTask(
 }
 
 // ---------------------------------------------------------------------------
-// /plan-close：纯删除。状态门禁之后全部由代码判定并执行。
+// /plan-close: pure deletion. After the status gate, code decides and executes
+// everything.
 // ---------------------------------------------------------------------------
 
-/** 成功报告：命令没有返回值通道，只能让模型只转述一次结论。 */
+/** Success report: the command has no return channel, so let the model relay the conclusion once. */
 async function reportCloseSuccess(
   ctx: Plugin.Context,
   input: CommandInput,
@@ -425,7 +434,7 @@ async function reportCloseSuccess(
     text: [
       message,
       "",
-      "以上是 `/plan-close` 的执行结果。只向用户转述这些事实，不要再读取、修改、提交或删除任何文件。",
+      "The above is the result of `/plan-close`. Relay only these facts to the user; do not read, modify, commit, or delete any files.",
     ].join("\n"),
     description: summarizePrompt(message),
     resume: true,
@@ -433,7 +442,7 @@ async function reportCloseSuccess(
   });
 }
 
-/** 删除已经成功后的收尾：标记清理或报告失败，都不能把结果报成「关闭失败」。 */
+/** Cleanup after deletion already succeeded: neither a marker-cleanup nor a report failure may turn the result into "close failed". */
 async function finishCloseReport(
   ctx: Plugin.Context,
   input: CommandInput,
@@ -445,7 +454,7 @@ async function finishCloseReport(
   } catch (error) {
     cleaned = false;
     console.error(
-      `[${PLUGIN_ID}] 关闭成功后清理激活标记失败（session ${input.sessionID}）:`,
+      `[${PLUGIN_ID}] failed to clear the activation marker after a successful close (session ${input.sessionID}):`,
       error,
     );
   }
@@ -454,15 +463,15 @@ async function finishCloseReport(
     message,
     "",
     cleaned
-      ? "已清理激活标记，不再写入或删除任何文件。"
-      : "激活标记未清理；它只会在会话删除时再被清理。",
+      ? "The activation marker has been cleared; no more files will be written or deleted."
+      : "The activation marker was not cleared; it will only be reclaimed when the session is deleted.",
   ].join("\n");
 
   try {
     await reportCloseSuccess(ctx, input, text);
   } catch (error) {
     console.error(
-      `[${PLUGIN_ID}] 关闭已完成，但发送报告失败。结果：\n${text}`,
+      `[${PLUGIN_ID}] the close completed but the report could not be sent. Result:\n${text}`,
       error,
     );
   }
@@ -478,7 +487,7 @@ export async function closeTask(
   const planKind = await entryKind(target.planAbsolute, "plan");
   const memoryKind = await entryKind(target.memoryAbsolute, "memory");
 
-  // 半成品与重复关闭必须先于状态门禁判断，否则会误报成「未入库」。
+  // A half-finished or repeated close must be judged before the status gate, or it would be misreported as "not tracked".
   if (planKind === "missing" && memoryKind === "missing") {
     const result = await finishClosedTask(
       projectRoot,
@@ -522,10 +531,10 @@ export async function closeTask(
 }
 
 // ---------------------------------------------------------------------------
-// 命令注册的公共外壳。
+// The shared shell for command registration.
 // ---------------------------------------------------------------------------
 
-/** 所有命令共用同一层：捕获任务异常并交给 `handleCommandFailure` 收口。 */
+/** Every command shares one layer: catch task errors and hand them to `handleCommandFailure`. */
 export function makeCommand(
   ctx: Plugin.Context,
   name: string,

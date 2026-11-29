@@ -1,8 +1,10 @@
 /**
- * 会话与命令的公共能力：命令公共类型、激活/压缩标记、项目根解析、文件读取、
- * 消息工具名（注册与按会话隐藏共用）与向父会话转发。
+ * Shared session and command capabilities: command types, activation/compaction
+ * markers, project-root resolution, file reads, the message tool name (shared by
+ * registration and per-session hiding), and forwarding to the parent session.
  *
- * 依赖 `errors` 与 `paths`；任务、命令与 hook 都只单向引用这里。
+ * Depends on `errors` and `paths`; tasks, commands and hooks only reference this
+ * module in one direction.
  */
 
 import type { Plugin } from "@opencode/plugin";
@@ -14,12 +16,14 @@ import { TASK_ID_PATTERN, isAbsolutePath } from "./paths.ts";
 export const STORAGE_PREFIX = "active/";
 export const COMPACTION_PREFIX = "compaction/";
 export const AUTO_FAST_PREFIX = "auto-fast/";
-/** 工具名同时用于注册与按会话标记控制可见性。 */
+/** The tool name is used both for registration and for per-session visibility control. */
 export const MESSAGE_TOOL_NAME = "waypoint_message";
 /**
- * 压缩是一次性动作：标记只用来区分「waypoint 在交接前排的压缩」与用户手动 `/compact`。
- * 命令把压缩项放进 inbox 就返回，hook 在另一个回调里执行，两段代码只共享 storage；
- * 进程重启后残留的标记没有对应压缩，过期即按不存在处理。
+ * Compaction is a one-shot action: the marker only distinguishes "compaction
+ * queued by waypoint before a handoff" from a user's manual `/compact`. A command
+ * puts compaction in the inbox and returns; the hook runs in another callback, and
+ * the two only share storage. A marker left over after a process restart has no
+ * matching compaction and is treated as absent once expired.
  */
 const COMPACTION_MARKER_TTL_MS = 2 * 60 * 1000;
 
@@ -41,14 +45,15 @@ export function storageKey(sessionID: string): string {
   return `${STORAGE_PREFIX}${sessionID}`;
 }
 
-/** 压缩标记与激活标记分开命名：两者的生命周期和失败处理都不同。 */
+/** Compaction and activation markers are named separately: their lifetimes and failure handling differ. */
 export function compactionKey(sessionID: string): string {
   return `${COMPACTION_PREFIX}${sessionID}`;
 }
 
 /**
- * 自动快复核标记按主会话命名，只活在「`/code --auto-fast-review` 已交接」到
- * 「`auto-review.result` 的 `ok` 到达」之间；失败、下一次 `/code` 与会话删除都清理。
+ * The auto fast review marker is named after the main session and only lives
+ * from "`/code --auto-fast-review` handed off" to "the `ok` of `auto-review.result`
+ * arrived"; a failure, the next `/code`, and session deletion all clear it.
  */
 export function autoFastKey(sessionID: string): string {
   return `${AUTO_FAST_PREFIX}${sessionID}`;
@@ -65,7 +70,7 @@ export function autoFastMarkerFrom(value: unknown): AutoFastMarker | undefined {
   return { task };
 }
 
-/** 清理失败只记日志：残留标记最迟在会话删除时回收。 */
+/** Cleanup failures are only logged: a leftover marker is reclaimed at the latest on session deletion. */
 export async function clearAutoFastMarker(
   ctx: Plugin.Context,
   sessionID: string,
@@ -74,15 +79,16 @@ export async function clearAutoFastMarker(
     await ctx.storage.remove(autoFastKey(sessionID));
   } catch (error) {
     console.error(
-      `[${PLUGIN_ID}] 清理自动快复核标记失败（session ${sessionID}）:`,
+      `[${PLUGIN_ID}] failed to clear the auto fast review marker (session ${sessionID}):`,
       error,
     );
   }
 }
 
 /**
- * 读取并消费自动快复核标记，返回它是否指向当前任务。无论命中与否都先清理；
- * 读取失败按「没有标记」处理，让调用方回落到完整复核。
+ * Read and consume the auto fast review marker, returning whether it points at
+ * the current task. It is cleared either way; a read failure is treated as "no
+ * marker" so the caller falls back to the full review.
  */
 export async function consumeAutoFastMarker(
   ctx: Plugin.Context,
@@ -96,7 +102,7 @@ export async function consumeAutoFastMarker(
     matched = marker !== undefined && marker.task === task;
   } catch (error) {
     console.error(
-      `[${PLUGIN_ID}] 读取自动快复核标记失败，按完整复核处理（session ${sessionID}）:`,
+      `[${PLUGIN_ID}] failed to read the auto fast review marker, using the full review (session ${sessionID}):`,
       error,
     );
   } finally {
@@ -134,13 +140,13 @@ export function compactionMarkerFrom(
   return { task, command, createdAt };
 }
 
-/** 时钟回拨或进程重启留下的旧标记都算过期，宁可回落默认摘要。 */
+/** A clock rollback or a process restart both make the old marker stale; fall back to the default summary. */
 export function isFreshMarker(marker: CompactionMarker, now: number): boolean {
   const age = now - marker.createdAt;
   return age >= 0 && age <= COMPACTION_MARKER_TTL_MS;
 }
 
-/** 清理失败只记日志：残留标记最终由压缩事件或过期兜底。 */
+/** Cleanup failures are only logged: a leftover marker is eventually reclaimed by the compaction event or expiry. */
 export async function clearCompactionMarker(
   ctx: Plugin.Context,
   sessionID: string,
@@ -149,17 +155,19 @@ export async function clearCompactionMarker(
     await ctx.storage.remove(compactionKey(sessionID));
   } catch (error) {
     console.error(
-      `[${PLUGIN_ID}] 清理压缩标记失败（session ${sessionID}）:`,
+      `[${PLUGIN_ID}] failed to clear the compaction marker (session ${sessionID}):`,
       error,
     );
   }
 }
 
 /**
- * 交接前压缩主会话历史。压缩与交接都固定 `queue`，由调用方保证压缩先入队。
+ * Compact the main session history before a handoff. Both compaction and handoff
+ * are fixed to `queue`, and the caller guarantees compaction is queued first.
  *
- * 任何一步失败都不拦交接：标记写不进去就退回默认摘要；`compact` 没入队就清掉标记
- * 再继续发交接，避免残留标记让下一次手动压缩拿到固定摘要。
+ * No failure blocks the handoff: if the marker cannot be written, fall back to the
+ * default summary; if `compact` is not queued, clear the marker and keep handing
+ * off, so a leftover marker does not give the next manual compaction a fixed summary.
  */
 export async function compactBeforeHandoff(
   ctx: Plugin.Context,
@@ -175,7 +183,7 @@ export async function compactBeforeHandoff(
     });
   } catch (error) {
     console.error(
-      `[${PLUGIN_ID}] 写入压缩标记失败，本次压缩将使用默认摘要（session ${sessionID}）:`,
+      `[${PLUGIN_ID}] failed to write the compaction marker; this compaction will use the default summary (session ${sessionID}):`,
       error,
     );
   }
@@ -184,7 +192,7 @@ export async function compactBeforeHandoff(
     await ctx.session.compact({ sessionID, delivery: "queue" });
   } catch (error) {
     console.error(
-      `[${PLUGIN_ID}] 交接前压缩没有入队，继续交接（session ${sessionID}）:`,
+      `[${PLUGIN_ID}] failed to queue compaction before the handoff; continuing the handoff (session ${sessionID}):`,
       error,
     );
     await clearCompactionMarker(ctx, sessionID);
@@ -200,20 +208,20 @@ export async function resolveProjectRoot(
     session = await ctx.session.get({ sessionID });
   } catch (error) {
     throw new StopError(
-      `无法读取当前会话（session.get 失败）：${errorMessage(error)}`,
+      `Cannot read the current session (session.get failed): ${errorMessage(error)}`,
     );
   }
 
   const directory = session?.location?.directory;
   if (typeof directory !== "string" || directory.trim().length === 0) {
     throw new StopError(
-      "无法从当前会话解析所属项目根（session.location.directory 缺失）。已停止，未写入任何文件。",
+      "Cannot resolve the project root from the current session (session.location.directory is missing). Stopped without writing any files.",
     );
   }
 
   if (!isAbsolutePath(directory)) {
     throw new StopError(
-      `当前会话的项目根不是绝对路径：\`${directory}\`。已停止，未写入任何文件；不使用服务 cwd 兜底。`,
+      `The current session's project root is not an absolute path: \`${directory}\`. Stopped without writing any files; the server cwd is not used as a fallback.`,
     );
   }
 
@@ -222,23 +230,23 @@ export async function resolveProjectRoot(
     const info = await stat(projectRoot);
     if (!info.isDirectory()) {
       throw new StopError(
-        `解析出的项目根不是目录：\`${projectRoot}\`。已停止，未写入任何文件。`,
+        `The resolved project root is not a directory: \`${projectRoot}\`. Stopped without writing any files.`,
       );
     }
   } catch (error) {
     if (error instanceof StopError) throw error;
     throw new StopError(
-      `无法访问解析出的项目根：\`${projectRoot}\`（${describeFsError(
+      `Cannot access the resolved project root: \`${projectRoot}\` (${describeFsError(
         error,
-        "读取项目根",
-      )}）。已停止，未写入任何文件。`,
+        "reading the project root",
+      )}). Stopped without writing any files.`,
     );
   }
 
   return projectRoot;
 }
 
-/** 读调用方的父会话；没有父会话时这是工具错误。 */
+/** Read the caller's parent session; when there is none this is a tool error. */
 export async function callerParentID(
   ctx: Plugin.Context,
   callerSessionID: string,
@@ -248,13 +256,15 @@ export async function callerParentID(
     session = await ctx.session.get({ sessionID: callerSessionID });
   } catch (error) {
     throw new Error(
-      `无法读取调用方会话（session.get 失败）：${errorMessage(error)}`,
+      `Cannot read the caller session (session.get failed): ${errorMessage(error)}`,
     );
   }
 
   const parentID = session?.parentID;
   if (typeof parentID !== "string" || parentID.length === 0) {
-    throw new Error("当前会话没有父会话，waypoint_message 无法定位主会话。");
+    throw new Error(
+      "The current session has no parent session; waypoint_message cannot locate the main session.",
+    );
   }
   return parentID;
 }
@@ -266,22 +276,22 @@ function renderParentMessage(
 ): string {
   const body =
     payload === undefined
-      ? "（无）"
+      ? "(none)"
       : (JSON.stringify(payload, null, 2) ?? String(payload));
   return [
-    "来自子会话的 waypoint_message：",
+    "waypoint_message from a subagent session:",
     "",
-    `- from：${from}`,
-    `- topic：${topic}`,
+    `- from: ${from}`,
+    `- topic: ${topic}`,
     "",
-    "payload：",
+    "payload:",
     "```json",
     body,
     "```",
   ].join("\n");
 }
 
-/** 把信封转发给父会话；信封内容与子会话 id 原样带给父会话。 */
+/** Forward the envelope to the parent session; the envelope and the child session id are passed through verbatim. */
 export async function forwardToParent(
   ctx: Plugin.Context,
   callerSessionID: string,
@@ -298,7 +308,7 @@ export async function forwardToParent(
       delivery: "queue",
     });
   } catch (error) {
-    throw new Error(`转发给父会话失败：${errorMessage(error)}`);
+    throw new Error(`Failed to forward to the parent session: ${errorMessage(error)}`);
   }
 }
 
@@ -310,12 +320,12 @@ export async function describeCandidates(
     entries = await readdir(planDirectory, { withFileTypes: true });
   } catch (error) {
     if (isErrno(error, "ENOENT")) {
-      return "`docs/plan/` 不存在。";
+      return "`docs/plan/` does not exist.";
     }
     if (isErrno(error, "ENOTDIR")) {
-      return "`docs/plan` 不是目录。";
+      return "`docs/plan` is not a directory.";
     }
-    return `无法读取 \`docs/plan/\`：${describeFsError(error, "读取目录")}`;
+    return `Cannot read \`docs/plan/\`: ${describeFsError(error, "reading the directory")}`;
   }
 
   const files = entries
@@ -324,11 +334,11 @@ export async function describeCandidates(
     .sort((left, right) => left.localeCompare(right));
 
   if (files.length === 0) {
-    return "`docs/plan/` 下没有 `.md` 候选。";
+    return "No `.md` candidates under `docs/plan/`.";
   }
 
   return [
-    "`docs/plan/` 候选：",
+    "Candidates under `docs/plan/`:",
     ...files.map((file) => `- \`docs/plan/${file}\``),
   ].join("\n");
 }
@@ -339,7 +349,7 @@ export async function describePlanCandidates(
   return describeCandidates(path.join(projectRoot, "docs", "plan"));
 }
 
-/** 读取已存在的文件；不存在返回 undefined。其它错误转换为可读的 StopError。 */
+/** Read an existing file; return undefined when it does not exist. Other errors become a readable StopError. */
 export async function readExisting(
   absolute: string,
   label: string,
@@ -349,15 +359,15 @@ export async function readExisting(
   } catch (error) {
     if (isErrno(error, "ENOENT")) return undefined;
     throw new StopError(
-      `读取 ${label} 失败：\`${absolute}\`（${describeFsError(
+      `Failed to read ${label}: \`${absolute}\` (${describeFsError(
         error,
-        "读取文件",
-      )}）。已停止，未覆盖任何文件。`,
+        "reading the file",
+      )}). Stopped without overwriting any files.`,
     );
   }
 }
 
-/** 只接受普通文件或不存在；目录、符号链接等一律停止。 */
+/** Only regular files or missing entries are accepted; directories, symlinks and the like all stop. */
 export async function entryKind(
   absolute: string,
   label: string,
@@ -365,15 +375,15 @@ export async function entryKind(
   try {
     const info = await lstat(absolute);
     if (info.isFile()) return "file";
-    throw new StopError(`${label} 不是普通文件：\`${absolute}\`。已停止。`);
+    throw new StopError(`${label} is not a regular file: \`${absolute}\`. Stopped.`);
   } catch (error) {
     if (error instanceof StopError) throw error;
     if (isErrno(error, "ENOENT")) return "missing";
     throw new StopError(
-      `无法访问 ${label}：\`${absolute}\`（${describeFsError(
+      `Cannot access ${label}: \`${absolute}\` (${describeFsError(
         error,
-        "读取文件",
-      )}）。已停止。`,
+        "reading the file",
+      )}). Stopped.`,
     );
   }
 }

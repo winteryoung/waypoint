@@ -1,8 +1,8 @@
-# 开始编码
+# Start coding
 
-`/code` 已通过状态门禁，任务 `<task>` 进入执行中。
+`/code` has passed the status gate, and task `<task>` enters coding.
 
-- plan：`<plan>`
-- memory：`<memory>`
+- plan: `<plan>`
+- memory: `<memory>`
 
-请起一个子代理，按这份 plan 与 memory 完成编码和测试，完成后把结果汇报回来。
+Start a subagent to implement the change and tests according to this plan and memory, then report the result back when done.

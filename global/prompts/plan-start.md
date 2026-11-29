@@ -1,13 +1,13 @@
-# 任务文件已准备
+# Task files are ready
 
-`/plan-start` 已准备任务文件。
+`/plan-start` has prepared the task files.
 
-- plan：`<plan>`
-- memory：`<memory>`
+- plan: `<plan>`
+- memory: `<memory>`
 
-请现在完成以下步骤：
+Complete the following steps now:
 
-1. 用读取工具实际读取上面两份文件；不要凭参数、记忆或本提示猜测内容。
-2. 从 plan 中原样摘出 `> 工作流状态` 行的状态值，逐字报告；该行缺失或为空时说明并停止。
-3. 报告 plan 与 memory 的路径。
-4. 不要修改任何文件；报告后等待用户下一步指令。
+1. Use a read tool to actually read both files above; do not guess their content from the arguments, memory, or this prompt.
+2. Extract the status value from the plan's `> Workflow status` line verbatim and report it word for word; if that line is missing or empty, explain and stop.
+3. Report the paths of the plan and memory.
+4. Do not modify any files; after reporting, wait for the user's next instruction.

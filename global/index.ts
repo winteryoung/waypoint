@@ -23,7 +23,8 @@ import { registerMessageTool } from "./message-tool.ts";
 import { startTask } from "./tasks.ts";
 
 /**
- * waypoint：工作流起点、方案复核、编码、实现复核、沉淀与收尾。
+ * waypoint: workflow start, plan review, coding, implementation review, knowledge
+ * capture, and closing.
  */
 
 export { StopError, handleCommandFailure };
@@ -46,7 +47,7 @@ export default Plugin.define({
         makeCommand(
           ctx,
           START_COMMAND,
-          "加载 plan 约定，准备任务的 plan 与 memory，并交给当前会话读取与报告状态",
+          "Load the plan conventions, prepare the task's plan and memory, then have the current session read and report their status",
           startTask,
         ),
       );
@@ -54,8 +55,8 @@ export default Plugin.define({
         makeCommand(
           ctx,
           PLAN_REVIEW_COMMAND,
-          // 与 prompts/plan-review.md 首行一致，由 index.test.ts 绑定。
-          "方案复核",
+          // Matches the first line of prompts/plan-review.md; bound by index.test.ts.
+          "Plan review",
           planReviewTask,
         ),
       );
@@ -63,7 +64,7 @@ export default Plugin.define({
         makeCommand(
           ctx,
           CODE_COMMAND,
-          "校验处于方案复核通过或执行中，把编码与测试交给当前会话；前者把状态推进到执行中",
+          "Check for plan approval or coding, then hand coding and testing to the current session; the former advances the status to coding",
           codeTask,
         ),
       );
@@ -71,8 +72,8 @@ export default Plugin.define({
         makeCommand(
           ctx,
           CODE_REVIEW_COMMAND,
-          // 与 prompts/code-review.md 首行一致，由 index.test.ts 绑定。
-          "实现复核",
+          // Matches the first line of prompts/code-review.md; bound by index.test.ts.
+          "Implementation review",
           codeReviewTask,
         ),
       );
@@ -80,7 +81,7 @@ export default Plugin.define({
         makeCommand(
           ctx,
           SEDIMENT_COMMAND,
-          "校验任务已实现复核通过，把沉淀清单交给当前会话；沉淀由人提交",
+          "Check that implementation review passed, then hand the knowledge capture checklist to the current session; a human commits the capture",
           sedimentTask,
         ),
       );
@@ -88,7 +89,7 @@ export default Plugin.define({
         makeCommand(
           ctx,
           CLOSE_COMMAND,
-          "校验任务已沉淀，由代码删除 plan 与 memory 并提交，不交给模型",
+          "Check that knowledge was captured, then have code delete plan and memory and commit, without handing off to the model",
           closeTask,
         ),
       );

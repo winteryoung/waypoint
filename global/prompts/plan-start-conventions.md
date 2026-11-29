@@ -1,26 +1,26 @@
-# plan 的约定
+# Waypoint plan conventions
 
-## 文件与角色
+## File roles
 
-- plan 是唯一的人机接口，也是编码 agent 的交接面；memory 只给 AI 读。
-- plan 固定在 `docs/plan/<task>.md`，memory 固定在 `docs/memory/<task>.md`。一个任务一对，文件名去掉 `.md` 即任务 id。
-- memory 是执行期的临时缓存，只写 plan 里没有的东西；AI 的调研结果（代码位置、行号、命令行为、测试清单、实测结论）、以及会改变人的判断或约束范围的事实，都是现状类内容，写 memory，不写进 plan；若其中某条需要人据此拍板，就落成 `## 待决策` 的条目。任务关闭时随 plan 删除。
+- The plan is the only human interface and the handoff surface for coding agents; memory is for AI only.
+- The plan always lives at `docs/plan/<task>.md`, and memory at `docs/memory/<task>.md`. One task is one pair; the file name without `.md` is the task id.
+- Memory is a temporary cache during execution and holds only what the plan does not: AI research results (code locations, line numbers, command behavior, test lists, measured conclusions), and facts that would change a human's judgment or constrain scope are all current-state content and go into memory, not the plan; if one of them needs a human decision, turn it into an entry under `## Open decisions`. It is deleted with the plan when the task closes.
 
-## 各节职责
+## Section responsibilities
 
-- `## 目标`：一句话，这个任务要达成什么；不写做法。
-- `## 待决策`：要人拍板的问题；讨论中一出现就先写进本节再继续，不要只在对话里问；消化时逐条跟人交互确认：一次只摆一条，给出该条与可选方案，得到人的明确答复后再进下一条，答复含糊或补充新信息时停在这一条继续确认；答完后结论直接改到要动的那几节，再从本节删除；不构成真实岔路的直接删掉；无则写 `- 无`。
-- `## 需求`：把任务需求写成可验收的具体条件，每条对应一个可观察的结果；目标只写一句话结论，未定论的问题仍进 `## 待决策`；与实现思路一样要求 2 分钟读完，只列条件、不写背景。
-- `## 实现思路`：只写改动的骨架：一句总览，加每个机制一两句结论（一个可独立描述的判断或约束；同一机制跨文件同步算一处，在 A 定义、B 只引用）。不解释理由、不复述现状、不列细节与步骤，让人2分钟读完；理由与被否项进 memory，与本节无关的内容不写。
-- `## 范围`：只写边界（不做 / 落点），不写理由；两段各用一张表。
-  - 不做：本任务明确不碰的，一行一条；若是被否的真实备选，被否理由写 memory。
-  - 落点：编码 agent 的文件白名单，一行一个文件，只改列出的文件；测试算实现的一部分。
-- `## 对外契约`：按需节，不触碰对外形状就整节删掉；同一形状只写一次；面 ∈ API / 页面 / 数据 / 外部资源 / 工具·CLI / 配置，兼容性 ∈ 兼容 / 新增 / 破坏；破坏性变更写迁移或回退去向。
-- `## 后续待办`：本 plan 之外、执行完再议；一行一条，不承诺、不进范围；无则写 `- 无`。
+- `## Goal`: one sentence on what this task must achieve; no method.
+- `## Open decisions`: questions that need a human decision; during discussion, write it into this section first and then continue, do not only ask in the conversation; when resolving, confirm them one by one with the human: present one item at a time with its options, and move to the next item only after a clear answer; if the answer is vague or adds new information, stay on that item and keep confirming; after an answer, change the conclusion directly in the affected sections and delete the item here; drop items that are not a real fork; when there are none, write `- None`.
+- `## Requirements`: write the task requirements as concrete, acceptance-checkable conditions, each mapping to one observable result; the goal is only a one-sentence conclusion, and undecided questions still go to `## Open decisions`; like the approach, it must be readable in 2 minutes and lists conditions only, not background.
+- `## Approach`: only the skeleton of the change: a one-sentence overview plus one or two sentences of conclusion per mechanism (a judgment or constraint that can be described on its own; one mechanism spanning several files counts as one place, defined in A and only referenced in B). Do not explain reasons, do not restate the current state, do not list details or steps, and keep it readable in 2 minutes; reasons and rejected options go to memory, and content unrelated to this section is not written.
+- `## Scope`: boundaries only (not doing / touch points), no reasons; a table per part.
+  - Not doing: what this task explicitly will not touch, one per line; if it is a real rejected alternative, write the reason in memory.
+  - Touch points: the coding agent's file whitelist, one file per line; change only the listed files; tests are part of the implementation.
+- `## External contracts`: optional section; delete it entirely when no external shape is touched; write each shape once; surface ∈ API / page / data / external resource / tool·CLI / configuration, compatibility ∈ compatible / added / breaking; a breaking change states its migration or rollback path.
+- `## Follow-ups`: outside this plan, to be discussed after execution; one per line, not promised and not in scope; when there are none, write `- None`.
 
-## 方案讨论阶段
+## Discussion phase
 
-- 阶段写权限：处于 `方案讨论` 时只可写 plan 与 memory，不改代码、不提交。
-- 状态行归属：`> 工作流状态` 只由命令与 `waypoint_message` 上报结果写入，模型不得手改。
-- 开工判定：用户话里的「实现」「做」「改」等字眼不是开工指令，是否开工只看命令，不靠上下文推断。
-- 讨论收尾：需求讨论完成只报告并停下，等人运行 `/plan-review`。
+- Phase write permission: while `Discussing`, you may write only the plan and memory; change no code and commit nothing.
+- Status line ownership: `> Workflow status` is written only by commands and `waypoint_message` reports; the model must not edit it by hand.
+- Start decision: words like "implement", "do", or "change" in the user's message are not a start instruction; whether to start depends only on commands, not inferred from context.
+- Discussion wrap-up: when the requirements discussion is done, only report and stop; wait for the human to run `/plan-review`.

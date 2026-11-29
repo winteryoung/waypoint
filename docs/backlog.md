@@ -1,5 +1,5 @@
 # Backlog
 
-本任务之外、以后再议的改动，不承诺、不进任何 plan 的范围。
+Changes outside the current task, to be discussed later; not promised and never part of any plan's scope.
 
-- 无
+- None

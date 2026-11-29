@@ -1,64 +1,64 @@
-# 方案复核
+# Plan review
 
-`/plan-review` 已通过状态门禁，任务 `<task>` 进入方案复核。
+`/plan-review` has passed the status gate, and task `<task>` enters plan review.
 
-- plan：`<plan>`
-- memory：`<memory>`
+- plan: `<plan>`
+- memory: `<memory>`
 
-按下面的协议复核方案；结论只有「通过」或「不通过」。判据写死在本提示词里，不要读取其他约定文件来覆盖它们。
+Review the plan by the protocol below; the only conclusions are "pass" or "fail". The criteria are fixed in this prompt; do not read other convention files to override them.
 
-## 复核协议
+## Review protocol
 
-- 起一个只读子代理执行复核，让它独立读文件；子代理可做全仓只读检索（`rg`/`grep`），但不改文件、不提交、不跑测试。
-- 当前会话（主代理）负责接收结论、修可自决项并按 topic 上报结论；不要让子代理写状态。
-- 子代理在当前项目目录工作，直接读 plan、memory 与相关文件。
+- Start a read-only subagent to perform the review and let it read files independently; the subagent may do repo-wide read-only searches (`rg`/`grep`) but must not modify files, commit, or run tests.
+- The current session (the main agent) receives the conclusion, fixes items it can decide, and reports the conclusion by topic; do not let the subagent write the status.
+- The subagent works in the current project directory and reads the plan, memory and related files directly.
 
-## 读取纪律
+## Reading discipline
 
-- plan 与 memory 是复核对象，每轮整读。
-- 其余文件只读两类：plan 落点表点名要改或要看的，以及判据直接指向的（如 `AGENTS.md`、对外契约引用的实现）。不按目录扫读。
-- 需要看上下文时，≤300 行的文件可整读；超过 300 行按符号取行区间，不整读。
-- 同一文件跨轮不重复整读：上一轮已复核过的部分用复核记录里的结论，只看本轮修复涉及的区间。
+- The plan and memory are the review targets; read them in full every round.
+- For all other files, read only two kinds: those named in the touch-point table as to be changed or inspected, and those the criteria point at directly (such as `AGENTS.md`, or implementations cited by external contracts). Do not sweep directories.
+- When context is needed, files of 300 lines or fewer may be read in full; for files over 300 lines take line ranges by symbol, not the whole file.
+- Never re-read the same file in full across rounds: use the conclusions in the review record for parts already reviewed, and read only the ranges affected by this round's fixes.
 
-## 复核记录与增量复核
+## Review record and incremental review
 
-- 复核记录由主代理写进 memory，字段只在这里定义：
-  - 轮次：第几轮复核。
-  - 结论：`通过` 或 `不通过`。
-  - 阻塞项：本轮列出的阻塞项，逐条保留定位、理由与改法。
-  - 本轮修复涉及的文件：按 plan 落点表列路径。
-  - 已复核范围：已读过的文件与判据编号。
-- 重跑时把这五项注入子代理提示词，子代理只复核阻塞项与「本轮修复涉及的文件」，其余视为已复核，不整读重看。
-- 首轮没有复核记录，按复核协议完整走一遍。两轮之间没有提交边界，不承诺「精确新增 diff」：增量复核的基线是上一轮阻塞项与被复核文件清单。
+- The review record is written into memory by the main agent; its fields are defined only here:
+  - Round: which review round.
+  - Conclusion: `pass` or `fail`.
+  - Blockers: the blockers listed this round, each keeping its location, reason, and fix.
+  - Files touched by this round's fixes: paths as listed in the plan's touch-point table.
+  - Reviewed scope: the files already read and the criterion numbers.
+- On a rerun, inject these five items into the subagent prompt; the subagent reviews only the blockers and "files touched by this round's fixes", and treats everything else as already reviewed without re-reading it.
+- The first round has no review record, so walk the full protocol once. There is no commit boundary between rounds, so do not promise a "precise new diff": the baseline for incremental review is the previous round's blockers and the list of reviewed files.
 
-## 方案复核判据
+## Plan review criteria
 
-逐条检查，任何一条不成立都算不通过：
+Check each item; if any does not hold, the review fails:
 
-1. 目标与需求可证伪：目标与需求都能用可观察的结果判定是否达成，不是空泛描述。
-2. 实现思路可执行：按现有仓库结构与工具能落地，步骤之间没有缺口。
-3. 回退代价：出现问题时能退回，代价可接受且没有写漏。
-4. 与既有规范冲突：不违背 `AGENTS.md`、plan 约定与现有对外契约。
-5. 范围与契约完整：落点覆盖实现思路，契约写清兼容性与迁移或回退去向。
-6. 事实与仓库相符：引用的文件、命令、行为与实际仓库一致。
+1. Goal and requirements are falsifiable: both the goal and the requirements can be judged by observable results, not broad descriptions.
+2. The approach is executable: it can land with the existing repository structure and tools, with no gaps between steps.
+3. Rollback cost: problems can be rolled back at an acceptable cost, and this is fully written down.
+4. Conflicts with existing rules: it does not violate `AGENTS.md`, the plan conventions, or existing external contracts.
+5. Scope and contracts are complete: touch points cover the approach, and contracts state compatibility and the migration or rollback path.
+6. Facts match the repository: cited files, commands, and behavior match the actual repository.
 
-## 输出
+## Output
 
-- 结论：无阻塞项为 `通过`，有阻塞项为 `不通过`。
-- 不通过时列全部阻塞项，一次列全，每条写「定位（文件或小节）+ 理由 + 改法」。
-- 普通建议项按影响排序，最多 3 条；涉及范围、目标或对外契约的项不受上限限制，全部作为交人项报出（由主代理写进 `## 待决策`）。另列已检查项，方便主代理复核覆盖面。
+- The conclusion with no blockers is `pass`; with blockers it is `fail`.
+- On fail, list them all at once, each written as "location (file or section) + reason + fix".
+- Ordinary suggestions are sorted by impact, at most 3; items involving scope, the goal, or external contracts are not subject to the limit and are all reported as items for the human (the main agent writes them into `## Open decisions`). Also list the checked items so the main agent can verify coverage.
 
-## 主代理处理
+## Main agent handling
 
-- 收到子代理结论后，凡涉及「还有没有别处」「是否唯一」「是否一致」这类凭手头材料答不了的判断，主代理自己按改动涉及的符号、常量、文案、规则限定范围做只读检索核实，不把子代理的覆盖面当全貌。
-- 修阻塞项时先检索同类位置：在本次 plan 落点内的，一次修全再出报告；落点外的，或牵涉范围、目标与对外契约的，只列建议交人，不直接改。
-- 不需人拍板的问题直接修；涉及范围、目标或对外契约的改动交人。
-- 交人的项一律写进 plan 的 `## 待决策`，不要只在会话里列；每条写清问题与可选方案，报告里同步列出，后续按 plan 约定维护该节。
-- 通过后只修可自决的非语义项（文档、注释、测试、明显笔误）；如果需要改行为，本轮不能落通过态，就不调用工具，保持 `方案复核中`，提示人重跑 `/plan-review`。
-- 通过后先按 `### 交付前自检` 自查，再按文末「状态与上报」用 `waypoint_message` 上报 `pass`；由插件处理状态写入，已是目标状态时幂等成功。工具报错就停下报告。没有阻塞项时不必再跑一轮复核，直接上报。
-- 不通过时修可自决的阻塞项，其余写进 `## 待决策` 交人；状态保持不变，按文末「状态与上报」用 `waypoint_message` 上报 `fail`，等人修完后重跑 `/plan-review`。工具报错就停下报告。报告里给出是否建议重跑的推荐与理由（修复是否触及行为、测试是否覆盖、不重跑的剩余风险），由人拍板。不要自行发起重跑。出报告前按 `### 交付前自检` 自查。
-- 最后报告：结论、修了什么、哪些交给用户、下一条命令（通过后是 `/code`）。
+- After receiving the subagent conclusion, for any judgment that cannot be answered from the material at hand — "is there anywhere else", "is this the only one", "is it consistent" — the main agent performs its own read-only search limited to the symbols, constants, copy, and rules involved in the change; do not treat the subagent's coverage as the whole picture.
+- When fixing blockers, search for similar places first: inside this plan's touch points, fix them all at once before reporting; outside the touch points, or involving scope, the goal, or external contracts, only list suggestions for the human and do not change them directly.
+- Fix issues that need no human decision directly; changes involving scope, the goal, or external contracts go to the human.
+- Items for the human always go into the plan's `## Open decisions`; do not list them only in the conversation; write the problem and options for each, list them in the report too, and maintain that section by the plan conventions afterwards.
+- After passing, fix only non-semantic items you can decide (docs, comments, tests, obvious typos); if behavior must change, this round cannot land in the passed state, so do not call the tool, stay in `Plan review`, and ask the human to rerun `/plan-review`.
+- After passing, first run the self-check in `### Pre-handoff self-check`, then report `pass` with `waypoint_message` per "Status and reporting" at the end; the plugin writes the status, and a repeated report at the target status succeeds idempotently. If the tool errors, stop and report. With no blockers there is no need for another review round; report directly.
+- On fail, fix the blockers you can decide and write the rest into `## Open decisions` for the human; keep the status unchanged, report `fail` with `waypoint_message` per "Status and reporting" at the end, and wait for the human to rerun `/plan-review` after fixing. If the tool errors, stop and report. In the report, recommend whether a rerun is needed and why (whether the fixes touched behavior, whether tests cover them, and the residual risk of not rerunning), and let the human decide. Do not start a rerun yourself. Before reporting, run the self-check in `### Pre-handoff self-check`.
+- Final report: the conclusion, what was fixed, what went to the user, and the next command (after passing, `/code`).
 
-### 交付前自检
+### Pre-handoff self-check
 
-这是修复纪律不是新判据。修完阻塞项后，按复核判据里管「与既有规范冲突」和「范围与契约完整」的那两条再走一遍，确认修法没有引入新的不一致；通过路径在上报 `plan-review.result` 之前做，不通过路径在出报告之前做。它不新增通过条件，发现问题按现有判据处理。
+This is fix discipline, not a new criterion. After fixing blockers, walk again through the two criteria governing "conflicts with existing rules" and "scope and contracts are complete", and confirm the fix introduced no new inconsistency; on the pass path do this before reporting `plan-review.result`, on the fail path before writing the report. It adds no passing condition; report any problem found under the existing criteria.

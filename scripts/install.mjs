@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// 把 global/ 安装到 opencode 全局插件目录。
-// 只做安装：同路径覆盖不同文件、删除目标里源没有的文件；幂等。
+// Install global/ into the OpenCode global plugin directory.
+// Installation only: overwrite differing files at the same path and delete files
+// in the target that the source does not have; idempotent.
 //
-// 用法：
-//   node scripts/install.mjs                    # 装到 ~/.config/opencode/plugins/waypoint
-//   node scripts/install.mjs --target <目录>    # 装到 <目录>/plugins/waypoint（测试用）
+// Usage:
+//   node scripts/install.mjs                    # installs to ~/.config/opencode/plugins/opencode-waypoint
+//   node scripts/install.mjs --target <dir>     # installs to <dir>/plugins/opencode-waypoint (for tests)
 //
-// 由人手动运行；不要接进 npm 生命周期（脚本名不能叫 install）。
+// Run by hand; do not wire it into npm lifecycle scripts (the script must not be named install).
 
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -16,13 +17,14 @@ import crypto from "node:crypto";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE = path.join(HERE, "..", "global");
+const PLUGIN_DIRECTORY_NAME = "opencode-waypoint";
 const DEFAULT_TARGET = path.join(os.homedir(), ".config", "opencode");
 
-const USAGE = `用法: node scripts/install.mjs [--target <目录>]
+const USAGE = `Usage: node scripts/install.mjs [--target <dir>]
 
-把 global/ 镜像到 <目录>/plugins/waypoint/。
-目录默认是 ~/.config/opencode；--target 用来指向临时目录做测试。
-安装会覆盖不同文件、删除目标里源没有的文件（该目录归本插件独占）。
+Mirror global/ into <dir>/plugins/${PLUGIN_DIRECTORY_NAME}/.
+The directory defaults to ~/.config/opencode; --target points at a temporary directory for tests.
+Installation overwrites differing files and deletes files in the target that the source does not have (that directory belongs to this plugin exclusively).
 `;
 
 /** @param {string} value */
@@ -43,15 +45,15 @@ function parseArgs(argv) {
       help = true;
     } else if (arg === "--target" || arg === "-t") {
       const value = argv[i + 1];
-      if (!value || value.startsWith("-")) throw new Error("--target 需要一个目录");
+      if (!value || value.startsWith("-")) throw new Error("--target needs a directory");
       target = expandHome(value);
       i += 1;
     } else if (arg.startsWith("--target=")) {
       const value = arg.slice("--target=".length);
-      if (!value) throw new Error("--target 需要一个目录");
+      if (!value) throw new Error("--target needs a directory");
       target = expandHome(value);
     } else {
-      throw new Error(`未知参数：${arg}`);
+      throw new Error(`unknown argument: ${arg}`);
     }
   }
 
@@ -72,7 +74,7 @@ function listFiles(dir, base = dir) {
     } else if (entry.isFile()) {
       files.push(path.relative(base, full));
     } else {
-      throw new Error(`不支持的文件类型：${full}`);
+      throw new Error(`unsupported entry type: ${full}`);
     }
   }
   return files.sort();
@@ -93,19 +95,19 @@ function sameBytes(a, b) {
  * @param {string} target
  */
 function install(source, target) {
-  const dest = path.join(target, "plugins", "waypoint");
+  const dest = path.join(target, "plugins", PLUGIN_DIRECTORY_NAME);
 
   if (!fs.existsSync(source) || !fs.statSync(source).isDirectory()) {
-    throw new Error(`源目录不存在：${source}`);
+    throw new Error(`source directory does not exist: ${source}`);
   }
   if (!fs.existsSync(path.join(source, "index.ts"))) {
-    throw new Error(`源目录缺少 index.ts：${source}`);
+    throw new Error(`source directory is missing index.ts: ${source}`);
   }
   if (fs.existsSync(target) && !fs.statSync(target).isDirectory()) {
-    throw new Error(`目标不是目录：${target}`);
+    throw new Error(`target is not a directory: ${target}`);
   }
   if (fs.existsSync(dest) && !fs.statSync(dest).isDirectory()) {
-    throw new Error(`目标不是目录：${dest}`);
+    throw new Error(`target is not a directory: ${dest}`);
   }
 
   const sourceFiles = listFiles(source);
@@ -122,7 +124,7 @@ function install(source, target) {
     return;
   }
 
-  // 先拼到临时目录，再整体换位；中途失败时目标保持原样，不留下半个插件目录。
+  // Stage into a temporary directory first, then swap it in wholesale; on failure the target stays as it was, with no half-written plugin directory.
   const stage = `${dest}.stage-${process.pid}-${crypto.randomUUID()}`;
   const old = `${dest}.old-${process.pid}-${crypto.randomUUID()}`;
   let parked = false;
@@ -145,7 +147,7 @@ function install(source, target) {
       try {
         fs.renameSync(old, dest);
       } catch {
-        // 恢复失败时保留 old 目录，让现场可查。
+        // When restoring fails, keep the old directory so the scene can be inspected.
       }
     }
     throw err;

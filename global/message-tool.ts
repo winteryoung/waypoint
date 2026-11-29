@@ -1,8 +1,10 @@
 /**
- * `waypoint_message`：按 topic 交给插件处理器，或把信封转发给父会话。
+ * `waypoint_message`: hand a topic to a plugin handler, or forward the envelope to
+ * the parent session.
  *
- * 不新增插件自有消息存储；自动复核在工具调用内复用既有实现复核门禁推进状态。
- * 依赖 `commands` 及更下层，工具描述与 schema 从插件文件读取后填充 topic。
+ * No plugin-owned message store is added; automatic review reuses the existing
+ * implementation review gate inside the tool call. Depends on `commands` and below;
+ * the tool description and schema are read from plugin files, then topics are filled in.
  */
 
 import type { Plugin } from "@opencode/plugin";
@@ -53,7 +55,7 @@ function recordOf(value: unknown): Record<string, unknown> | undefined {
   return value as Record<string, unknown>;
 }
 
-/** 从调用方的父会话与激活标记还原主会话任务；缺任何一环都是工具错误。 */
+/** Restore the main session's task from the caller's parent session and activation marker; missing any link is a tool error. */
 async function resolveAutoReviewTarget(
   ctx: Plugin.Context,
   callerSessionID: string,
@@ -66,18 +68,20 @@ async function resolveAutoReviewTarget(
     active = await ctx.storage.get(storageKey(parentID));
   } catch (error) {
     throw new Error(
-      `无法读取主会话的激活标记（session ${parentID}）：${errorMessage(error)}`,
+      `Cannot read the main session's activation marker (session ${parentID}): ${errorMessage(error)}`,
     );
   }
   if (active === undefined || active === null) {
     throw new Error(
-      "主会话没有激活任务，无法确认本次上报。请先让主会话运行 `/plan-start <任务名>`。",
+      "The main session has no active task; cannot confirm this report. Have the main session run `/plan-start <task>` first.",
     );
   }
 
   const target = targetFromMarker(projectRoot, active);
   if (target === undefined) {
-    throw new Error("主会话的激活标记不可解析，无法确认本次上报。");
+    throw new Error(
+      "The main session's activation marker is unparseable; cannot confirm this report.",
+    );
   }
   return { parentID, target };
 }
@@ -95,21 +99,22 @@ function parseAutoReviewPayload(
     task.length === 0
   ) {
     throw new Error(
-      `\`${AUTO_REVIEW_TOPIC}\` 的 payload 必须是 {status: \"ok\" | \"fail\", task}。`,
+      `The \`${AUTO_REVIEW_TOPIC}\` payload must be {status: "ok" | "fail", task}.`,
     );
   }
   if (task !== activeTask) {
     throw new Error(
-      `上报的 task \`${task}\` 与主会话当前任务 \`${activeTask}\` 不一致。`,
+      `The reported task \`${task}\` does not match the main session's current task \`${activeTask}\`.`,
     );
   }
   return { status };
 }
 
 /**
- * `auto-review.result`：校验调用方、父会话、激活任务与 payload，`ok` 时复用
- * 既有实现复核门禁推进状态；有匹配的自动快复核标记时交接快复核提示词。
- * `fail` 是有效上报，只清理标记，不改任何状态。
+ * `auto-review.result`: validate the caller, parent session, active task and
+ * payload; on `ok`, reuse the existing implementation review gate to advance the
+ * status; when a matching auto fast review marker exists, hand off the fast review
+ * prompt. `fail` is a valid report that only clears the marker and changes nothing.
  */
 async function handleAutoReviewResult(
   ctx: Plugin.Context,
@@ -124,10 +129,10 @@ async function handleAutoReviewResult(
 
   if (status === "fail") {
     await clearAutoFastMarker(ctx, parentID);
-    return "已收到 fail 上报；不改任何状态。";
+    return "Received a fail report; no status changed.";
   }
 
-  // 读取即消费：命中且 task 一致才走快复核，读取失败或不一致回落完整复核。
+  // Reading consumes it: only a match with the same task goes to fast review; a read failure or mismatch falls back to the full review.
   const fast = await consumeAutoFastMarker(ctx, parentID, target.task);
 
   try {
@@ -147,10 +152,10 @@ async function handleAutoReviewResult(
       },
     );
   } catch (error) {
-    throw new Error(`自动复核推进失败：${errorMessage(error)}`);
+    throw new Error(`Auto review advancement failed: ${errorMessage(error)}`);
   }
 
-  return "已收到 ok 上报，主会话已进入实现复核。";
+  return "Received an ok report; the main session has entered Implementation review.";
 }
 
 type ReviewResultConfig = {
@@ -172,7 +177,7 @@ const REVIEW_RESULT_TOPICS: Record<string, ReviewResultConfig> = {
   },
 };
 
-/** 复核结论只能由当前激活会话上报；它自己的标记就是任务来源。 */
+/** A review conclusion may only be reported by the current active session; its own marker is the task source. */
 async function resolveReviewTarget(
   ctx: Plugin.Context,
   callerSessionID: string,
@@ -184,18 +189,20 @@ async function resolveReviewTarget(
     active = await ctx.storage.get(storageKey(callerSessionID));
   } catch (error) {
     throw new Error(
-      `无法读取当前会话的激活标记（session ${callerSessionID}）：${errorMessage(error)}`,
+      `Cannot read the current session's activation marker (session ${callerSessionID}): ${errorMessage(error)}`,
     );
   }
   if (active === undefined || active === null) {
     throw new Error(
-      "当前会话没有激活任务，无法确认本次复核结论。请先运行 `/plan-start <任务名>`。",
+      "The current session has no active task; cannot confirm this review result. Run `/plan-start <task>` first.",
     );
   }
 
   const target = targetFromMarker(projectRoot, active);
   if (target === undefined) {
-    throw new Error("当前会话的激活标记不可解析，无法确认本次复核结论。");
+    throw new Error(
+      "The current session's activation marker is unparseable; cannot confirm this review result.",
+    );
   }
   return target;
 }
@@ -214,21 +221,22 @@ function parseReviewPayload(
     task.length === 0
   ) {
     throw new Error(
-      `\`${topic}\` 的 payload 必须是 {task, conclusion: \"pass\" | \"fail\"}。`,
+      `The \`${topic}\` payload must be {task, conclusion: "pass" | "fail"}.`,
     );
   }
   if (task !== activeTask) {
     throw new Error(
-      `上报的 task \`${task}\` 与当前激活任务 \`${activeTask}\` 不一致。`,
+      `The reported task \`${task}\` does not match the current active task \`${activeTask}\`.`,
     );
   }
   return conclusion;
 }
 
 /**
- * `plan-review.result` / `code-review.result`：校验调用方就是激活会话、task 一致后，
- * `pass` 只在对应复核态把状态原子改为通过态（已是目标通过态时幂等），
- * `fail` 只确认仍在复核态，不改状态。
+ * `plan-review.result` / `code-review.result`: after validating that the caller is
+ * the active session and the task matches, `pass` atomically rewrites the status to
+ * the passed state only from the matching reviewing state (idempotent when already
+ * there), and `fail` only confirms the reviewing state without changing anything.
  */
 async function handleReviewResult(
   ctx: Plugin.Context,
@@ -240,7 +248,7 @@ async function handleReviewResult(
     ? REVIEW_RESULT_TOPICS[topic]
     : undefined;
   if (config === undefined) {
-    throw new Error(`未知的复核 topic \`${topic}\`。`);
+    throw new Error(`Unknown review topic \`${topic}\`.`);
   }
 
   const target = await resolveReviewTarget(ctx, callerSessionID);
@@ -250,26 +258,26 @@ async function handleReviewResult(
   const status = locateStatus(originalPlan)?.status;
   const current =
     status === undefined
-      ? "缺失"
+      ? "missing"
       : status.length === 0
-        ? "空串"
+        ? "empty"
         : `\`${status}\``;
 
   if (conclusion === "fail") {
     if (status !== config.reviewing) {
       throw new Error(
-        `当前状态：${current}，只有 \`${config.reviewing}\` 时才能上报 fail；未写入任何文件。`,
+        `Current status: ${current}; fail can only be reported while the status is \`${config.reviewing}\`; no file was written.`,
       );
     }
-    return "已收到 fail 上报；状态保持不变。";
+    return "Received a fail report; the status is unchanged.";
   }
 
   if (status === config.passed) {
-    return `已收到 pass 上报；当前已经是 \`${config.passed}\`，无需重复写入。`;
+    return `Received a pass report; the status is already \`${config.passed}\`, no need to write again.`;
   }
   if (status !== config.reviewing) {
     throw new Error(
-      `当前状态：${current}，只有 \`${config.reviewing}\` 可以上报 pass；未写入任何文件。`,
+      `Current status: ${current}; pass can only be reported while the status is \`${config.reviewing}\`; no file was written.`,
     );
   }
 
@@ -281,10 +289,10 @@ async function handleReviewResult(
       config.command,
     );
   } catch (error) {
-    throw new Error(`复核结论写回失败：${errorMessage(error)}`);
+    throw new Error(`Review result write-back failed: ${errorMessage(error)}`);
   }
 
-  return `已收到 pass 上报，状态已写入 \`${config.passed}\`。`;
+  return `Received a pass report; status written as \`${config.passed}\`.`;
 }
 
 async function executeMessageTool(
@@ -294,24 +302,24 @@ async function executeMessageTool(
 ): Promise<{ content: string }> {
   const record = recordOf(input);
   if (record === undefined) {
-    throw new Error("waypoint_message 的输入必须是对象。");
+    throw new Error("waypoint_message input must be an object.");
   }
 
   const topic = record.topic;
   if (typeof topic !== "string" || topic.length === 0) {
-    throw new Error("waypoint_message 需要非空字符串 topic。");
+    throw new Error("waypoint_message requires a non-empty string topic.");
   }
 
   const to = record.to;
   if (to !== undefined && to !== MESSAGE_TO_PLUGIN && to !== MESSAGE_TO_PARENT) {
     throw new Error(
-      `未知的 to 值 \`${String(to)}\`；只接受缺省、\`${MESSAGE_TO_PLUGIN}\` 或 \`${MESSAGE_TO_PARENT}\`。`,
+      `Unknown to value \`${String(to)}\`; accepted: omitted, \`${MESSAGE_TO_PLUGIN}\`, or \`${MESSAGE_TO_PARENT}\`.`,
     );
   }
 
   if (to === MESSAGE_TO_PARENT) {
     await forwardToParent(ctx, callerSessionID, topic, record.payload);
-    return { content: "已转发给父会话。" };
+    return { content: "Forwarded to the parent session." };
   }
 
   if (topic === AUTO_REVIEW_TOPIC) {
@@ -334,13 +342,15 @@ async function executeMessageTool(
   }
 
   throw new Error(
-    `未知 topic \`${topic}\`；当前注册 \`${AUTO_REVIEW_TOPIC}\`、\`${PLAN_REVIEW_RESULT_TOPIC}\` 与 \`${CODE_REVIEW_RESULT_TOPIC}\`。`,
+    `Unknown topic \`${topic}\`; currently registered \`${AUTO_REVIEW_TOPIC}\`, \`${PLAN_REVIEW_RESULT_TOPIC}\`, and \`${CODE_REVIEW_RESULT_TOPIC}\`.`,
   );
 }
 
 /**
- * `waypoint_message` 的工具声明与注册：描述与 schema 都从插件文件读取后填充 topic。
- * 任一文件读不到或 schema 不合法都在启动时停住，不让模型拿到半成品工具。
+ * The `waypoint_message` tool declaration and registration: both the description
+ * and the schema are read from plugin files, then topics are filled in. If either
+ * file cannot be read or the schema is invalid, stop at startup rather than let the
+ * model get a half-finished tool.
  */
 export async function registerMessageTool(
   ctx: Plugin.Context,
@@ -354,7 +364,7 @@ export async function registerMessageTool(
   };
 
   const description = fillPrompt(
-    await readPrompt("message-tool-description.md", "提示词"),
+    await readPrompt("message-tool-description.md", "prompt"),
     topicValues,
   );
 
@@ -365,20 +375,20 @@ export async function registerMessageTool(
         await readPluginFile(
           path.join(pluginDirectory(), "message-tool-schema.json"),
           "message-tool-schema.json",
-          "提示词",
+          "prompt",
         ),
         topicValues,
       ),
     );
   } catch (error) {
     throw new StopError(
-      `工具声明 \`message-tool-schema.json\` 不是合法 JSON：${errorMessage(
+      `The tool declaration \`message-tool-schema.json\` is not valid JSON: ${errorMessage(
         error,
       )}`,
     );
   }
   if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
-    throw new StopError("`message-tool-schema.json` 必须是 JSON 对象。");
+    throw new StopError("`message-tool-schema.json` must be a JSON object.");
   }
 
   await ctx.tool.transform((editor) => {

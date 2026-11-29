@@ -1,13 +1,13 @@
-# 工作流摘要：<task>
+# Workflow summary: <task>
 
-这是 waypoint 在节点交接时写入的摘要，不是对讨论的总结。plan 与 memory 是唯一事实源，细节以文件为准。
+This is the summary waypoint writes at a node handoff, not a summary of the discussion. The plan and memory are the only source of truth; details follow the files.
 
-- 任务：<task>
-- 状态：<status>
-- 触发命令：/<command>
-- plan：<plan>
-- memory：<memory>
+- Task: <task>
+- Status: <status>
+- Triggering command: /<command>
+- plan: <plan>
+- memory: <memory>
 
-## 目标（原文自 plan 的 `## 目标`）
+## Goal (verbatim from the plan's `## Goal`)
 
 <goal>

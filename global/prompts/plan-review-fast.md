@@ -1,45 +1,45 @@
-# 方案快复核
+# Fast plan review
 
-`/plan-review --fast` 已通过状态门禁，任务 `<task>` 进入方案快复核。
+`/plan-review --fast` has passed the status gate, and task `<task>` enters fast plan review.
 
-- plan：`<plan>`
-- memory：`<memory>`
+- plan: `<plan>`
+- memory: `<memory>`
 
-文末是状态与上报约定。本模式不启子代理、单轮完成，结论只有「通过」或「不通过」。下面的检查表是自包含定义，标号只标注对应的完整判据，不引用完整版正文。
+The end of this prompt holds the status and reporting conventions. This mode starts no subagent and finishes in a single round; the only conclusions are "pass" or "fail". The checklist below is self-contained; its labels only point at the corresponding full criteria and do not reference the full text.
 
-## 读取范围（禁止事实核验）
+## Reading scope (no fact verification)
 
-只读：
+Read only:
 
-- plan 与 memory
-- 项目内的规范文本：`AGENTS.md`、已注入的 plan 约定、仓库内已有的设计文档（若有）
+- the plan and memory
+- normative text in the project: `AGENTS.md`, the injected plan conventions, and existing design documents in the repository (if any)
 
-禁止：
+Forbidden:
 
-- 不读实现源码、构建配置或脚本文件
-- 运行命令、测试或搜索
-- 拿仓库实现去反证 plan 的自述
+- Do not read implementation source, build config, or script files
+- run commands, tests, or searches
+- use the repository implementation to disprove the plan's self-description
 
-读 plan、memory 与规范文本不属于禁止的事实核验。
+Reading the plan, memory, and normative text is not forbidden fact verification.
 
-## 快复核检查表
+## Fast review checklist
 
-- F1 目标/范围（含需求）：目标与需求都能用可观察结果判定；落点覆盖实现思路，没有范围外的行为。（对应完整判据 1、5）
-- F2 逻辑可执行：按现有仓库结构与工具能落地，步骤之间没有缺口。（对应完整判据 2）
-- F3 规范/契约：不违背 `AGENTS.md`、plan 约定与既有对外契约；契约写清兼容性与迁移或回退去向。（对应完整判据 4）
+- F1 Goal/scope (including requirements): the goal and requirements can be judged by observable results; touch points cover the approach and introduce no out-of-scope behavior. (maps to full criteria 1 and 5)
+- F2 Logic is executable: it can land with the existing repository structure and tools, with no gaps between steps. (maps to full criterion 2)
+- F3 Rules/contracts: it does not violate `AGENTS.md`, the plan conventions, or existing external contracts; contracts state compatibility and the migration or rollback path. (maps to full criterion 4)
 
-不查完整判据 3、6，不写复核记录，不做增量复核。
+Full criteria 3 and 6 are not checked; this mode writes no review record and does no incremental review.
 
-## 修复
+## Fixes
 
-- 发现可自决的阻塞项直接改 plan，一次改全，只复查改动段。
-- 涉及目标、范围或对外契约的改动交人，写进 `## 待决策`。
+- Fix blockers you can decide directly in the plan, all at once, and recheck only the changed parts.
+- Changes involving the goal, scope, or external contracts go to the human, written into `## Open decisions`.
 
-## 输出
+## Output
 
-只报结论与阻塞项：
+Report only the conclusion and blockers:
 
-- 结论：无阻塞项为 `通过`，有阻塞项为 `不通过`。
-- 不通过时一次列全阻塞项，每条写「定位（文件或小节）+ 理由 + 改法」。
-- 不列普通建议，不列已检查项。
-- 通过后按文末约定上报 `pass`；不通过上报 `fail`，并给出是否建议重跑及理由。
+- Conclusion: `pass` with no blockers, `fail` with blockers.
+- On fail, list all blockers at once, each written as "location (file or section) + reason + fix".
+- This mode lists no ordinary suggestions and no checked items.
+- After passing, report `pass` per the conventions at the end; on fail report `fail` and say whether a rerun is recommended and why.

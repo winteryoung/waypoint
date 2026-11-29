@@ -1,8 +1,10 @@
 /**
- * 路径与目标：任务 id 正则、`docs/plan/` 前缀识别、`/plan-start` 参数校验。
+ * Paths and targets: the task id pattern, `docs/plan/` prefix recognition, and
+ * `/plan-start` argument validation.
  *
- * 只依赖 node:path；`Target`/`Parsed` 由上层命令与任务模块共享，
- * 这里不引用会话或任务模块，避免反向依赖。
+ * Only depends on node:path; `Target`/`Parsed` are shared with the upper command
+ * and task modules, so this module does not reference the session or task modules,
+ * avoiding a reverse dependency.
  */
 
 import path from "node:path";
@@ -42,7 +44,7 @@ export function isAbsolutePath(value: string): boolean {
   );
 }
 
-/** 判断 child 是否严格位于 parent 之内（不含 parent 自身）。 */
+/** Whether child is strictly inside parent (parent itself is not inside). */
 export function isInside(child: string, parent: string): boolean {
   const relative = path.relative(parent, child);
   return (
@@ -53,25 +55,25 @@ export function isInside(child: string, parent: string): boolean {
   );
 }
 
-/** 识别并规范化 `docs/plan/` 前缀；大小写不敏感平台保留后续路径的原始大小写。 */
+/** Recognize and normalize the `docs/plan/` prefix; case-insensitive platforms keep the rest's original case. */
 function normalizePlanPrefix(value: string): string | undefined {
   if (!startsWithPath(value, PLAN_PREFIX)) return undefined;
   return `${PLAN_PREFIX}${value.slice(PLAN_PREFIX.length)}`;
 }
 
-/** 归一化参数并解析出 plan / memory 的绝对路径。 */
+/** Normalize the argument and resolve the absolute plan / memory paths. */
 export function parseTarget(projectRoot: string, raw: string): Parsed {
   let value = raw.trim().replaceAll("\\", "/");
 
   while (value.startsWith("./")) value = value.slice(2);
 
   if (value.length === 0) {
-    return { ok: false, reason: "参数为空" };
+    return { ok: false, reason: "the argument is empty" };
   }
 
   const segments = value.split("/");
   if (segments.some((segment) => segment === "..")) {
-    return { ok: false, reason: "路径不能包含 `..`" };
+    return { ok: false, reason: "the path must not contain `..`" };
   }
 
   const planDirectory = path.join(projectRoot, "docs", "plan");
@@ -92,37 +94,44 @@ export function parseTarget(projectRoot: string, raw: string): Parsed {
     ) {
       return {
         ok: false,
-        reason: "绝对路径必须位于本项目的 `docs/plan/` 下",
+        reason: "an absolute path must be inside this project's `docs/plan/`",
       };
     }
     planRelative = `docs/plan/${relative.split(path.sep).join("/")}`;
   } else if (normalizedPlanPrefix !== undefined) {
     planRelative = normalizedPlanPrefix;
   } else if (equalsPath(value, "docs/plan")) {
-    return { ok: false, reason: "`docs/plan` 是目录，不是 plan 文件" };
+    return {
+      ok: false,
+      reason: "`docs/plan` is a directory, not a plan file",
+    };
   } else {
     planRelative = `docs/plan/${value}`;
-    // 单个裸名字按任务 id 处理（可省略 `.md`）；不支持子目录。
+    // A bare name is treated as a task id (the `.md` suffix is optional); subdirectories are not supported.
     pathShaped = value.includes("/");
   }
 
   planRelative = path.posix.normalize(planRelative);
 
   if (!planRelative.startsWith(PLAN_PREFIX)) {
-    return { ok: false, reason: "路径必须位于本项目的 `docs/plan/` 下" };
+    return {
+      ok: false,
+      reason: "the path must be inside this project's `docs/plan/`",
+    };
   }
 
   const relativePlanPath = planRelative.slice(PLAN_PREFIX.length);
   if (relativePlanPath.includes("/")) {
     return {
       ok: false,
-      reason: "Plan 必须直接位于 `docs/plan/` 下，不支持子目录",
+      reason:
+        "the plan must sit directly under `docs/plan/`; subdirectories are not supported",
     };
   }
 
   if (!planRelative.endsWith(".md")) {
     if (pathShaped) {
-      return { ok: false, reason: "Plan 路径必须以 `.md` 结尾" };
+      return { ok: false, reason: "the plan path must end with `.md`" };
     }
     planRelative = `${planRelative}.md`;
   }
@@ -133,7 +142,7 @@ export function parseTarget(projectRoot: string, raw: string): Parsed {
     return {
       ok: false,
       reason:
-        "任务 id 只能包含字母、数字、`.`、`_`、`-`（由文件名去掉 `.md` 得到）",
+        "the task id may contain only letters, digits, `.`, `_`, and `-` (taken from the file name without `.md`)",
     };
   }
 
@@ -151,7 +160,10 @@ export function parseTarget(projectRoot: string, raw: string): Parsed {
     relativeToPlanDirectory.startsWith(`..${path.sep}`) ||
     path.isAbsolute(relativeToPlanDirectory)
   ) {
-    return { ok: false, reason: "Plan 路径越出本项目的 `docs/plan/`" };
+    return {
+      ok: false,
+      reason: "the plan path escapes this project's `docs/plan/`",
+    };
   }
 
   return {

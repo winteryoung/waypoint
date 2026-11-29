@@ -7,6 +7,7 @@ import {
   PLAN_DISCUSSION_STATUS,
   PLAN_REVIEWING_STATUS,
   SEDIMENT_STATUS,
+  STATUS_SEQUENCE,
   decideClose,
   decideCode,
   decideCodeReview,
@@ -16,77 +17,94 @@ import {
   replaceStatus,
 } from "./status.ts";
 
+describe("STATUS_SEQUENCE", () => {
+  it("lists the seven workflow statuses in order", () => {
+    expect([...STATUS_SEQUENCE]).toEqual([
+      PLAN_DISCUSSION_STATUS,
+      PLAN_REVIEWING_STATUS,
+      PLAN_APPROVED_STATUS,
+      CODING_STATUS,
+      IMPLEMENTATION_REVIEWING_STATUS,
+      SEDIMENT_STATUS,
+      CLOSE_STATUS,
+    ]);
+  });
+});
+
 describe("locateStatus", () => {
   it("reads an LF document", () => {
-    const content = "# 方案：demo\n\n> 工作流状态：执行中\n\n## 范围\n";
+    const content = "# Plan: demo\n\n> Workflow status: Implementing\n\n## Scope\n";
     expect(locateStatus(content)).toEqual({
-      status: "执行中",
-      start: content.indexOf("执行中"),
-      end: content.indexOf("执行中") + "执行中".length,
+      status: "Implementing",
+      start: content.indexOf("Implementing"),
+      end: content.indexOf("Implementing") + "Implementing".length,
     });
   });
 
   it("reads a CRLF document without swallowing the carriage return", () => {
-    const content = "# 方案：demo\r\n\r\n> 工作流状态：执行中\r\n\r\n## 范围\r\n";
+    const content = "# Plan: demo\r\n\r\n> Workflow status: Implementing\r\n\r\n## Scope\r\n";
     const location = locateStatus(content);
-    expect(location?.status).toBe("执行中");
-    expect(content.slice(location!.start, location!.end)).toBe("执行中");
+    expect(location?.status).toBe("Implementing");
+    expect(content.slice(location!.start, location!.end)).toBe("Implementing");
   });
 
   it("reads the status line right under the memory line", () => {
     const content =
-      "# 方案：demo\r\n\r\n> 记忆：`docs/memory/demo.md`\r\n> 工作流状态：执行中\r\n\r\n## 目标\r\n";
-    expect(locateStatus(content)?.status).toBe("执行中");
+      "# Plan: demo\r\n\r\n> Memory: `docs/memory/demo.md`\r\n> Workflow status: Implementing\r\n\r\n## Goal\r\n";
+    expect(locateStatus(content)?.status).toBe("Implementing");
   });
 
   it("tolerates a BOM before the status marker", () => {
-    const content = "\uFEFF> 工作流状态：方案讨论\n";
-    expect(locateStatus(content)?.status).toBe("方案讨论");
+    const content = "\uFEFF> Workflow status: Discussing\n";
+    expect(locateStatus(content)?.status).toBe("Discussing");
   });
 
   it("accepts a half-width colon", () => {
-    expect(locateStatus("> 工作流状态: 方案讨论\n")?.status).toBe("方案讨论");
+    expect(locateStatus("> Workflow status: Discussing\n")?.status).toBe(
+      "Discussing",
+    );
   });
 
   it("returns undefined when the line is missing", () => {
-    expect(locateStatus("# 方案：demo\n\n正文\n")).toBeUndefined();
+    expect(locateStatus("# Plan: demo\n\nBody\n")).toBeUndefined();
   });
 
   it("returns an empty value for an empty status", () => {
-    expect(locateStatus("> 工作流状态：\n")?.status).toBe("");
-    expect(locateStatus("> 工作流状态：   \n")?.status).toBe("");
+    expect(locateStatus("> Workflow status:\n")?.status).toBe("");
+    expect(locateStatus("> Workflow status:   \n")?.status).toBe("");
   });
 
   it("uses the first status line when several exist", () => {
-    const content = "> 工作流状态：执行中\n> 工作流状态：知识已沉淀\n";
-    expect(locateStatus(content)?.status).toBe("执行中");
+    const content =
+      "> Workflow status: Implementing\n> Workflow status: Knowledge captured\n";
+    expect(locateStatus(content)?.status).toBe("Implementing");
   });
 
   it("trims trailing whitespace from the value but keeps its offsets tight", () => {
-    const content = "> 工作流状态：执行中   \n";
+    const content = "> Workflow status: Implementing   \n";
     const location = locateStatus(content)!;
-    expect(location.status).toBe("执行中");
-    expect(content.slice(location.start, location.end)).toBe("执行中");
+    expect(location.status).toBe("Implementing");
+    expect(content.slice(location.start, location.end)).toBe("Implementing");
   });
 });
 
 describe("replaceStatus", () => {
   it("rewrites only the value and keeps the BOM, CRLF and full-width colon", () => {
     const content =
-      "\uFEFF# 方案：demo\r\n\r\n> 工作流状态：方案复核通过\r\n\r\n## 目标\r\n正文\r\n";
+      "\uFEFF# Plan: demo\r\n\r\n> Workflow status：Plan approved\r\n\r\n## Goal\r\nBody\r\n";
     const location = locateStatus(content)!;
 
     expect(replaceStatus(content, location, CODING_STATUS)).toBe(
-      "\uFEFF# 方案：demo\r\n\r\n> 工作流状态：执行中\r\n\r\n## 目标\r\n正文\r\n",
+      "\uFEFF# Plan: demo\r\n\r\n> Workflow status：Implementing\r\n\r\n## Goal\r\nBody\r\n",
     );
   });
 
   it("keeps a half-width colon and trailing whitespace", () => {
-    const content = "> 工作流状态: 方案复核通过   \n";
+    const content = "> Workflow status: Plan approved   \n";
     const location = locateStatus(content)!;
 
     expect(replaceStatus(content, location, CODING_STATUS)).toBe(
-      "> 工作流状态: 执行中   \n",
+      "> Workflow status: Implementing   \n",
     );
   });
 });
@@ -103,7 +121,7 @@ describe("decideCode", () => {
     expect(decideCode(CODING_STATUS)).toEqual({ action: "continue" });
   });
 
-  it.each([PLAN_DISCUSSION_STATUS, PLAN_REVIEWING_STATUS, "完成"])(
+  it.each([PLAN_DISCUSSION_STATUS, PLAN_REVIEWING_STATUS, "Done"])(
     "stops on %s and points to plan review",
     (status) => {
       const decision = decideCode(status);
@@ -116,7 +134,7 @@ describe("decideCode", () => {
     },
   );
 
-  it.each(["实现复核中", SEDIMENT_STATUS])(
+  it.each([IMPLEMENTATION_REVIEWING_STATUS, SEDIMENT_STATUS])(
     "stops on %s and points back to coding",
     (status) => {
       const decision = decideCode(status);
@@ -124,12 +142,12 @@ describe("decideCode", () => {
       if (decision.action === "stop") {
         expect(decision.reason).toContain(status);
         expect(decision.reason).toContain(CODING_STATUS);
-        expect(decision.reason).toContain("改回");
+        expect(decision.reason).toContain("set the status back");
       }
     },
   );
 
-  it("points to /plan-close once sediment is done", () => {
+  it("points to /plan-close once knowledge capture is done", () => {
     const decision = decideCode(CLOSE_STATUS);
     expect(decision.action).toBe("stop");
     if (decision.action === "stop") {
@@ -141,13 +159,13 @@ describe("decideCode", () => {
   it("stops when the line is missing", () => {
     const decision = decideCode(undefined);
     expect(decision.action).toBe("stop");
-    if (decision.action === "stop") expect(decision.reason).toContain("缺少");
+    if (decision.action === "stop") expect(decision.reason).toContain("missing");
   });
 
   it("stops when the value is empty", () => {
     const decision = decideCode("");
     expect(decision.action).toBe("stop");
-    if (decision.action === "stop") expect(decision.reason).toContain("为空");
+    if (decision.action === "stop") expect(decision.reason).toContain("empty");
   });
 });
 
@@ -215,10 +233,10 @@ describe("decidePlanReview", () => {
   });
 
   it("stops on an unknown status and points at the workflow commands", () => {
-    const decision = decidePlanReview("完成");
+    const decision = decidePlanReview("Done");
     expect(decision.action).toBe("stop");
     if (decision.action === "stop") {
-      expect(decision.reason).toContain("完成");
+      expect(decision.reason).toContain("Done");
       expect(decision.reason).toContain("/plan-start");
       expect(decision.reason).toContain("/code");
     }
@@ -227,13 +245,13 @@ describe("decidePlanReview", () => {
   it("stops when the line is missing", () => {
     const decision = decidePlanReview(undefined);
     expect(decision.action).toBe("stop");
-    if (decision.action === "stop") expect(decision.reason).toContain("缺少");
+    if (decision.action === "stop") expect(decision.reason).toContain("missing");
   });
 
   it("stops when the value is empty", () => {
     const decision = decidePlanReview("");
     expect(decision.action).toBe("stop");
-    if (decision.action === "stop") expect(decision.reason).toContain("为空");
+    if (decision.action === "stop") expect(decision.reason).toContain("empty");
   });
 });
 
@@ -300,10 +318,10 @@ describe("decideCodeReview", () => {
   });
 
   it("stops on an unknown status and points at the workflow commands", () => {
-    const decision = decideCodeReview("完成");
+    const decision = decideCodeReview("Done");
     expect(decision.action).toBe("stop");
     if (decision.action === "stop") {
-      expect(decision.reason).toContain("完成");
+      expect(decision.reason).toContain("Done");
       expect(decision.reason).toContain("/code");
     }
   });
@@ -311,13 +329,13 @@ describe("decideCodeReview", () => {
   it("stops when the line is missing", () => {
     const decision = decideCodeReview(undefined);
     expect(decision.action).toBe("stop");
-    if (decision.action === "stop") expect(decision.reason).toContain("缺少");
+    if (decision.action === "stop") expect(decision.reason).toContain("missing");
   });
 
   it("stops when the value is empty", () => {
     const decision = decideCodeReview("");
     expect(decision.action).toBe("stop");
-    if (decision.action === "stop") expect(decision.reason).toContain("为空");
+    if (decision.action === "stop") expect(decision.reason).toContain("empty");
   });
 });
 
@@ -326,7 +344,7 @@ describe("decideSediment", () => {
     expect(decideSediment(SEDIMENT_STATUS)).toEqual({ action: "continue" });
   });
 
-  it("points to /plan-close when the task is already sedimented", () => {
+  it("points to /plan-close when knowledge is already captured", () => {
     const decision = decideSediment(CLOSE_STATUS);
     expect(decision.action).toBe("stop");
     if (decision.action === "stop") {
@@ -335,37 +353,39 @@ describe("decideSediment", () => {
     }
   });
 
-  it.each(["方案讨论", "方案复核中", "执行中", "实现复核中"])(
-    "stops on %s and points to the sediment gate",
-    (status) => {
-      const decision = decideSediment(status);
-      expect(decision.action).toBe("stop");
-      if (decision.action === "stop") {
-        expect(decision.reason).toContain(status);
-        expect(decision.reason).toContain(SEDIMENT_STATUS);
-      }
-    },
-  );
+  it.each([
+    PLAN_DISCUSSION_STATUS,
+    PLAN_REVIEWING_STATUS,
+    CODING_STATUS,
+    IMPLEMENTATION_REVIEWING_STATUS,
+  ])("stops on %s and points to the knowledge capture gate", (status) => {
+    const decision = decideSediment(status);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain(status);
+      expect(decision.reason).toContain(SEDIMENT_STATUS);
+    }
+  });
 
   it("stops when the line is missing", () => {
     const decision = decideSediment(undefined);
     expect(decision.action).toBe("stop");
-    if (decision.action === "stop") expect(decision.reason).toContain("缺少");
+    if (decision.action === "stop") expect(decision.reason).toContain("missing");
   });
 
   it("stops when the value is empty", () => {
     const decision = decideSediment("");
     expect(decision.action).toBe("stop");
-    if (decision.action === "stop") expect(decision.reason).toContain("为空");
+    if (decision.action === "stop") expect(decision.reason).toContain("empty");
   });
 });
 
 describe("decideClose", () => {
-  it("allows deleting only after sediment", () => {
+  it("allows deleting only after knowledge capture", () => {
     expect(decideClose(CLOSE_STATUS)).toEqual({ action: "continue" });
   });
 
-  it("points to /plan-sediment before sediment", () => {
+  it("points to /plan-sediment before knowledge capture", () => {
     const decision = decideClose(SEDIMENT_STATUS);
     expect(decision.action).toBe("stop");
     if (decision.action === "stop") {
@@ -374,27 +394,30 @@ describe("decideClose", () => {
     }
   });
 
-  it.each(["方案讨论", "方案复核中", "执行中", "实现复核中", "完成"])(
-    "stops on %s",
-    (status) => {
-      const decision = decideClose(status);
-      expect(decision.action).toBe("stop");
-      if (decision.action === "stop") {
-        expect(decision.reason).toContain(status);
-        expect(decision.reason).toContain(CLOSE_STATUS);
-      }
-    },
-  );
+  it.each([
+    PLAN_DISCUSSION_STATUS,
+    PLAN_REVIEWING_STATUS,
+    CODING_STATUS,
+    IMPLEMENTATION_REVIEWING_STATUS,
+    "Done",
+  ])("stops on %s", (status) => {
+    const decision = decideClose(status);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain(status);
+      expect(decision.reason).toContain(CLOSE_STATUS);
+    }
+  });
 
   it("stops when the line is missing", () => {
     const decision = decideClose(undefined);
     expect(decision.action).toBe("stop");
-    if (decision.action === "stop") expect(decision.reason).toContain("缺少");
+    if (decision.action === "stop") expect(decision.reason).toContain("missing");
   });
 
   it("stops when the value is empty", () => {
     const decision = decideClose("");
     expect(decision.action).toBe("stop");
-    if (decision.action === "stop") expect(decision.reason).toContain("为空");
+    if (decision.action === "stop") expect(decision.reason).toContain("empty");
   });
 });

@@ -21,28 +21,28 @@ function git(...args: string[]): string {
 }
 
 function planText(
-  pending = "- 无",
-  backlog = "- 无",
-  status = "知识已沉淀",
+  pending = "- None",
+  backlog = "- None",
+  status = "Knowledge captured",
 ): string {
   return [
-    `# 方案：${TASK}`,
+    `# Plan: ${TASK}`,
     "",
-    `> 记忆：\`docs/memory/${TASK}.md\``,
-    `> 工作流状态：${status}`,
+    `> Memory: \`docs/memory/${TASK}.md\``,
+    `> Workflow status: ${status}`,
     "",
-    "## 待决策",
+    "## Open decisions",
     "",
     pending,
     "",
-    "## 后续待办",
+    "## Follow-ups",
     "",
     backlog,
     "",
   ].join("\n");
 }
 
-function writeTask(plan = planText(), memory = "# 记忆\n"): void {
+function writeTask(plan = planText(), memory = "# Memory\n"): void {
   fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
   fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
   fs.writeFileSync(path.join(root, PLAN), plan);
@@ -74,38 +74,38 @@ afterEach(() => {
 });
 
 describe("sectionsCleared", () => {
-  it("accepts an exact `- 无` in both sections", () => {
+  it("accepts an exact `- None` in both sections", () => {
     expect(sectionsCleared(planText())).toBe(true);
   });
 
   it("ignores blank lines and comments", () => {
-    const plan = planText("<!-- 已处理 -->\n\n- 无", "\n- 无\n");
+    const plan = planText("<!-- resolved -->\n\n- None", "\n- None\n");
     expect(sectionsCleared(plan)).toBe(true);
   });
 
-  it("rejects a full-width period, extra items and a missing section", () => {
-    expect(sectionsCleared(planText("- 无。"))).toBe(false);
-    expect(sectionsCleared(planText("- 无\n- 还有一条"))).toBe(false);
+  it("rejects a trailing period, extra items and a missing section", () => {
+    expect(sectionsCleared(planText("- None."))).toBe(false);
+    expect(sectionsCleared(planText("- None\n- one more"))).toBe(false);
     expect(
-      sectionsCleared("## 待决策\n\n- 无\n\n## 范围\n"),
+      sectionsCleared("## Open decisions\n\n- None\n\n## Scope\n"),
     ).toBe(false);
   });
 });
 
 describe("deleteTaskFiles", () => {
   it("stops before deleting when either section is not cleared", async () => {
-    writeTask(planText("- 无", "- 待办一件"));
+    writeTask(planText("- None", "- one follow-up"));
     commitAll();
 
     const result = await deleteTaskFiles(
       root,
       planAbsolute(),
       memoryAbsolute(),
-      planText("- 无", "- 待办一件"),
+      planText("- None", "- one follow-up"),
     );
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain("未清空");
+    if (!result.ok) expect(result.message).toContain("not cleared");
     expect(fs.existsSync(planAbsolute())).toBe(true);
     expect(git("status", "--porcelain")).toBe("");
   });
@@ -123,7 +123,7 @@ describe("deleteTaskFiles", () => {
     );
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain("工作区不干净");
+    if (!result.ok) expect(result.message).toContain("worktree is not clean");
     expect(fs.existsSync(planAbsolute())).toBe(true);
   });
 
@@ -144,7 +144,7 @@ describe("deleteTaskFiles", () => {
     );
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain("未入库");
+    if (!result.ok) expect(result.message).toContain("not tracked");
     expect(fs.existsSync(planAbsolute())).toBe(true);
     expect(fs.existsSync(memoryAbsolute())).toBe(true);
   });
@@ -161,12 +161,12 @@ describe("deleteTaskFiles", () => {
     );
 
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.message).toContain("已提交删除");
+    if (result.ok) expect(result.message).toContain("Committed deletions");
     expect(fs.existsSync(planAbsolute())).toBe(false);
     expect(fs.existsSync(memoryAbsolute())).toBe(false);
     expect(git("status", "--porcelain")).toBe("");
     expect(git("log", "-1", "--format=%s").trim()).toBe(
-      "chore(docs): 关闭 demo 任务",
+      "chore(docs): close demo task",
     );
   });
 
@@ -217,7 +217,7 @@ describe("deleteTaskFiles", () => {
       planText(),
     );
     expect(first.ok).toBe(false);
-    if (!first.ok) expect(first.message).toContain("提交删除失败");
+    if (!first.ok) expect(first.message).toContain("Failed to commit deletions");
     expect(fs.existsSync(planAbsolute())).toBe(false);
 
     fs.rmSync(hook, { force: true });
@@ -229,7 +229,7 @@ describe("deleteTaskFiles", () => {
     expect(second.ok).toBe(true);
     expect(git("status", "--porcelain")).toBe("");
     expect(git("log", "-1", "--format=%s").trim()).toBe(
-      "chore(docs): 关闭 demo 任务",
+      "chore(docs): close demo task",
     );
   });
 });
@@ -250,7 +250,7 @@ describe("recoverPartialClose", () => {
     expect(fs.existsSync(memoryAbsolute())).toBe(false);
     expect(git("status", "--porcelain")).toBe("");
     expect(git("log", "-1", "--format=%s").trim()).toBe(
-      "chore(docs): 关闭 demo 任务",
+      "chore(docs): close demo task",
     );
   });
 
@@ -266,7 +266,7 @@ describe("recoverPartialClose", () => {
     );
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain("找不到 plan");
+    if (!result.ok) expect(result.message).toContain("Plan not found");
     expect(fs.existsSync(memoryAbsolute())).toBe(true);
   });
 
@@ -284,7 +284,7 @@ describe("recoverPartialClose", () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.message).toContain("工作区不干净");
+      expect(result.message).toContain("worktree is not clean");
       expect(result.message).toContain("unrelated.txt");
     }
     expect(fs.existsSync(memoryAbsolute())).toBe(true);
@@ -306,7 +306,7 @@ describe("finishClosedTask", () => {
     );
 
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.message).toContain("任务已关闭");
+    if (result.ok) expect(result.message).toContain("Task already closed");
     expect(git("rev-parse", "HEAD")).toBe(head);
   });
 
@@ -326,7 +326,7 @@ describe("finishClosedTask", () => {
     expect(git("rev-parse", "HEAD")).not.toBe(head);
     expect(git("status", "--porcelain")).toBe("");
     expect(git("log", "-1", "--format=%s").trim()).toBe(
-      "chore(docs): 关闭 demo 任务",
+      "chore(docs): close demo task",
     );
   });
 
@@ -345,7 +345,7 @@ describe("finishClosedTask", () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.message).toContain("工作区不干净");
+      expect(result.message).toContain("worktree is not clean");
       expect(result.message).toContain("other.txt");
     }
   });
@@ -363,6 +363,6 @@ describe("finishClosedTask", () => {
     );
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain("工作区不干净");
+    if (!result.ok) expect(result.message).toContain("worktree is not clean");
   });
 });

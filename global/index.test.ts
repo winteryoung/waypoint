@@ -9,7 +9,7 @@ const readFileHook = vi.hoisted(() => ({
   beforeRead: undefined as ((file: string) => void) | undefined,
 }));
 
-// 只为了在两次读取 plan 之间模拟并发改状态；其余调用原样透传。
+// Only to simulate a concurrent status change between the two plan reads; every other call passes through.
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   const readFile = actual.readFile as (
@@ -61,8 +61,8 @@ const MEMORY = `docs/memory/${TASK}.md`;
 describe("handleCommandFailure", () => {
   it("lets a StopError reach the command layer unchanged", () => {
     expect(() =>
-      handleCommandFailure("plan-close", new StopError("任务已关闭。")),
-    ).toThrow("任务已关闭。");
+      handleCommandFailure("plan-close", new StopError("Task already closed.")),
+    ).toThrow("Task already closed.");
   });
 
   it("wraps an internal error and still throws it", () => {
@@ -70,7 +70,7 @@ describe("handleCommandFailure", () => {
     try {
       expect(() =>
         handleCommandFailure("plan-close", new Error("boom")),
-      ).toThrow("内部错误：boom。已停止。");
+      ).toThrow("Internal error: boom Stopped.");
     } finally {
       logged.mockRestore();
     }
@@ -128,7 +128,7 @@ describe("registerContextHook", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       await expect(hook(event("ses_test"))).rejects.toThrow(
-        "无法读取工作流激活标记",
+        "Cannot read the workflow activation marker",
       );
     } finally {
       logged.mockRestore();
@@ -144,7 +144,7 @@ describe("registerContextHook", () => {
     await hook(context);
 
     expect(context.system).toHaveLength(1);
-    expect(context.system[0].text).toContain("# plan 的约定");
+    expect(context.system[0].text).toContain("# Waypoint plan conventions");
     expect(context.tools).toHaveProperty("waypoint_message");
   });
 
@@ -163,7 +163,7 @@ describe("registerContextHook", () => {
     await hook(context);
 
     expect(context.system).toHaveLength(1);
-    expect(context.system[0].text).toContain("# plan 的约定");
+    expect(context.system[0].text).toContain("# Waypoint plan conventions");
     expect(context.tools).toHaveProperty("waypoint_message");
   });
 
@@ -244,22 +244,22 @@ describe("registerCompactionHook", () => {
 
   function planText(status: string): string {
     return [
-      `# 方案：${TASK}`,
+      `# Plan: ${TASK}`,
       "",
-      `> 记忆：\`docs/memory/${TASK}.md\``,
-      `> 工作流状态：${status}`,
+      `> Memory: \`docs/memory/${TASK}.md\``,
+      `> Workflow status: ${status}`,
       "",
-      "## 目标",
+      "## Goal",
       "",
-      "省下交接后的重复读取。",
+      "Saves repeated reads after the handoff.",
       "",
-      "## 待决策",
+      "## Open decisions",
       "",
-      "- 是否保留子代理。",
+      "- Keep the subagent?",
       "",
-      "## 对外契约",
+      "## External contracts",
       "",
-      "不在摘要里。",
+      "Not in the summary.",
       "",
     ].join("\n");
   }
@@ -313,8 +313,8 @@ describe("registerCompactionHook", () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "waypoint-compaction-"));
     fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
     fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
-    fs.writeFileSync(absolute(PLAN), planText("执行中"));
-    fs.writeFileSync(absolute(MEMORY), "# 记忆\n");
+    fs.writeFileSync(absolute(PLAN), planText("Implementing"));
+    fs.writeFileSync(absolute(MEMORY), "# Memory\n");
   });
 
   afterEach(() => {
@@ -331,12 +331,12 @@ describe("registerCompactionHook", () => {
 
     const summary = event.result?.summary;
     expect(summary).toContain(TASK);
-    expect(summary).toContain("执行中");
+    expect(summary).toContain("Implementing");
     expect(summary).toContain(absolute(PLAN));
     expect(summary).toContain(absolute(MEMORY));
-    expect(summary).toContain("省下交接后的重复读取。");
-    expect(summary).not.toContain("是否保留子代理。");
-    expect(summary).not.toContain("不在摘要里。");
+    expect(summary).toContain("Saves repeated reads after the handoff.");
+    expect(summary).not.toContain("Keep the subagent?");
+    expect(summary).not.toContain("Not in the summary.");
     expect(removed).toEqual(["compaction/ses_test"]);
   });
 
@@ -586,8 +586,8 @@ describe("plugin setup", () => {
     );
     expect(descriptions["plan-review"]).toBe(summary("plan-review.md"));
     expect(descriptions["code-review"]).toBe(summary("code-review.md"));
-    expect(summary("plan-review-fast.md")).toBe("方案快复核");
-    expect(summary("code-review-fast.md")).toBe("实现快复核");
+    expect(summary("plan-review-fast.md")).toBe("Fast plan review");
+    expect(summary("code-review-fast.md")).toBe("Fast implementation review");
   });
 
   it("moves status and reporting into the matching common file", () => {
@@ -600,27 +600,27 @@ describe("plugin setup", () => {
     const planReview = `${prompt("plan-review.md")}\n\n${planCommon}`;
     const codeReview = `${prompt("code-review.md")}\n\n${codeCommon}`;
 
-    // 完整版读起来必须仍然完整：状态、上报与 git 禁令由追加段补齐，且不引用「common」。
+    // The full version must still read complete: the appended part supplies status, reporting, and the git ban, and never references "common".
     for (const content of [planReview, codeReview]) {
       expect(content).toContain("waypoint_message");
-      expect(content).toContain("不要手改状态行");
+      expect(content).toContain("never edit the status line by hand");
       expect(content).toContain("git add");
       expect(content).not.toContain("common");
     }
-    // 两份 common 各管本模式的状态与 topic，不混用。
-    expect(planCommon).toContain("方案复核中");
-    expect(planCommon).toContain("方案复核通过");
+    // Each appended part owns its mode's status and topic, never mixed.
+    expect(planCommon).toContain("Plan review");
+    expect(planCommon).toContain("Plan approved");
     expect(planCommon).toContain("plan-review.result");
     expect(planCommon).not.toContain("code-review.result");
-    expect(planCommon).not.toContain("实现复核中");
-    expect(codeCommon).toContain("实现复核中");
-    expect(codeCommon).toContain("实现复核通过");
+    expect(planCommon).not.toContain("Implementation review");
+    expect(codeCommon).toContain("Implementation review");
+    expect(codeCommon).toContain("Implementation approved");
     expect(codeCommon).toContain("code-review.result");
     expect(codeCommon).not.toContain("plan-review.result");
-    expect(codeCommon).not.toContain("方案复核中");
-    // 报告格式与判据留在各提示词，common 不复制。
+    expect(codeCommon).not.toContain("Plan review");
+    // Report format and criteria stay in the main prompts and are not copied into the appended part.
     for (const content of [planCommon, codeCommon]) {
-      expect(content).not.toContain("## 输出");
+      expect(content).not.toContain("## Output");
       expect(content).not.toContain("F1");
     }
   });
@@ -637,32 +637,32 @@ describe("plugin setup", () => {
       expect(content).toContain("F1");
       expect(content).toContain("F2");
       expect(content).toContain("F3");
-      expect(content).toContain("对应完整判据");
-      expect(content).toContain("不启子代理");
-      expect(content).toContain("单轮");
-      expect(content).toContain("不写复核记录");
-      expect(content).toContain("不列普通建议");
-      // 不复制完整版协议与判据正文。
-      expect(content).not.toContain("起一个只读子代理");
-      expect(content).not.toContain("## 复核协议");
-      expect(content).not.toContain("内存与资源");
-      expect(content).not.toContain("魔法常量");
-      // common 由插件内联，提示词不再引用一个模型看不到的文件。
+      expect(content).toContain("maps to full criterion");
+      expect(content).toContain("starts no subagent");
+      expect(content).toContain("single round");
+      expect(content).toContain("writes no review record");
+      expect(content).toContain("lists no ordinary suggestions");
+      // Do not copy the full protocol or criteria text.
+      expect(content).not.toContain("Start a read-only subagent");
+      expect(content).not.toContain("## Review protocol");
+      expect(content).not.toContain("Memory and resources");
+      expect(content).not.toContain("Magic constants");
+      // The appended part is inlined by the plugin, so prompts no longer reference a file the model cannot see.
       expect(content).not.toContain("common");
     }
 
-    expect(planFast).toContain("禁止事实核验");
-    expect(planFast).toContain("不读实现源码");
-    expect(planFast).toContain("运行命令、测试或搜索");
+    expect(planFast).toContain("no fact verification");
+    expect(planFast).toContain("Do not read implementation source");
+    expect(planFast).toContain("run commands, tests, or searches");
     expect(planFast).toContain("AGENTS.md");
 
-    expect(codeFast).toContain("禁止事实核验");
-    expect(codeFast).toContain("不读未改动的实现源码");
-    expect(codeFast).toContain("追调用链");
-    expect(codeFast).toContain("全仓搜索");
-    expect(codeFast).toContain("只跑与改动直接相关的测试");
-    expect(codeFast).toContain("不跑全量");
-    expect(codeFast).toContain("升级完整复核");
+    expect(codeFast).toContain("no fact verification");
+    expect(codeFast).toContain("Do not read unchanged implementation source");
+    expect(codeFast).toContain("follow call chains");
+    expect(codeFast).toContain("repo-wide search");
+    expect(codeFast).toContain("Run only tests directly related to the change");
+    expect(codeFast).toContain("not the full suite");
+    expect(codeFast).toContain("escalate to full review");
   });
 
   it("lists every blocker in both review prompts and drops the old vocabulary", () => {
@@ -680,38 +680,38 @@ describe("plugin setup", () => {
     );
 
     for (const content of Object.values(reviews)) {
-      expect(content).not.toContain("最多 5 条");
-      expect(content).toContain("列全");
-      expect(content).not.toContain("决策是否成立");
-      expect(content).toContain("全仓只读检索");
-      expect(content).toContain("还有没有别处");
-      expect(content).toContain("一次修全");
+      expect(content).not.toContain("at most 5");
+      expect(content).toContain("list them all");
+      expect(content).not.toContain("whether the decision holds");
+      expect(content).toContain("repo-wide read-only search");
+      expect(content).toContain("anywhere else");
+      expect(content).toContain("fix them all at once");
       expect(content).toContain("waypoint_message");
-      expect(content).toContain("不要手改状态行");
-      expect(content).toContain("不调用工具");
+      expect(content).toContain("never edit the status line by hand");
+      expect(content).toContain("do not call the tool");
     }
-    expect(reviews["plan-review.md"]).toMatch(/^### 交付前自检$/m);
+    expect(reviews["plan-review.md"]).toMatch(/^### Pre-handoff self-check$/m);
 
-    const criteria = reviews["code-review.md"].split("## 实现复核判据")[1]
-      .split("## 输出")[0];
+    const criteria = reviews["code-review.md"].split("## Implementation review criteria")[1]
+      .split("## Output")[0];
     expect(criteria.match(/^\d+\. /gm)).toHaveLength(14);
     for (const dimension of [
-      "正确性与边界",
-      "并发与状态",
-      "内存与资源",
-      "安全",
-      "平台与编码兼容",
-      "与既有模式一致",
-      "测试充分性",
-      "规模与抽象",
-      "可读性",
-      "魔法常量",
+      "Correctness and boundaries",
+      "Concurrency and state",
+      "Memory and resources",
+      "Security",
+      "Platform and encoding compatibility",
+      "Consistency with existing patterns",
+      "Test sufficiency",
+      "Size and abstraction",
+      "Readability",
+      "Magic constants",
     ]) {
       expect(criteria).toContain(dimension);
     }
-    // 判据 12 的文件级阈值：只约束代码文件，文档与模板不卡。
-    expect(criteria).toContain("非空行约 400 行");
-    expect(criteria).toContain("只针对代码文件");
+    // Criterion 12's file-level threshold constrains only code files, not docs or templates.
+    expect(criteria).toContain("about 400 non-blank lines");
+    expect(criteria).toContain("only to code files");
   });
 
   it("tells both reviews to read only what the plan or the criteria point to", () => {
@@ -724,21 +724,21 @@ describe("plugin setup", () => {
       "utf8",
     );
 
-    expect(planReview).toContain("plan 与 memory 是复核对象，每轮整读");
-    expect(planReview).toContain("落点表点名");
-    expect(planReview).toContain("300 行");
-    expect(planReview).toContain("按符号取行区间");
-    expect(planReview).toContain("同一文件跨轮不重复整读");
-    expect(planReview).toContain("本轮修复涉及的文件");
-    expect(planReview).toContain("已复核范围");
+    expect(planReview).toContain("The plan and memory are the review targets; read them in full every round");
+    expect(planReview).toContain("named in the touch-point table");
+    expect(planReview).toContain("300 lines");
+    expect(planReview).toContain("line ranges by symbol");
+    expect(planReview).toContain("Never re-read the same file in full across rounds");
+    expect(planReview).toContain("files touched by this round's fixes");
+    expect(planReview).toContain("Reviewed scope");
 
-    expect(codeReview).toContain("从 diff 出发");
-    expect(codeReview).toContain("300 行");
-    expect(codeReview).toContain("按符号取行区间");
-    expect(codeReview).toContain("同一文件跨轮不重复整读");
-    // 复核记录的字段只在 plan-review.md 定义一次，这里只引用。
-    expect(codeReview).toContain("`plan-review.md` 定义");
-    expect(codeReview).not.toContain("轮次：第几轮复核");
+    expect(codeReview).toContain("Start from the diff");
+    expect(codeReview).toContain("300 lines");
+    expect(codeReview).toContain("line ranges by symbol");
+    expect(codeReview).toContain("Never re-read the same file in full across rounds");
+    // The review record fields are defined once in plan-review.md and only referenced here.
+    expect(codeReview).toContain("defined in `plan-review.md`");
+    expect(codeReview).not.toContain("Round: which review round");
   });
 
   it("has both reviews record human decisions in the plan", () => {
@@ -748,11 +748,11 @@ describe("plugin setup", () => {
         "utf8",
       );
 
-      expect(content).toContain("`## 待决策`");
-      expect(content).toContain("不要只在会话里列");
-      expect(content).toContain("无阻塞项为");
-      expect(content).toContain("按影响排序");
-      expect(content).toContain("不受上限限制");
+      expect(content).toContain("`## Open decisions`");
+      expect(content).toContain("do not list them only in the conversation");
+      expect(content).toContain("with no blockers is");
+      expect(content).toContain("sorted by impact");
+      expect(content).toContain("not subject to the limit");
     }
   });
 });
@@ -828,15 +828,15 @@ describe("sediment prompt", () => {
   );
 
   it("confirms todos and candidates one at a time before moving on", () => {
-    expect(content).toContain("一次只摆一条");
-    expect(content).toContain("得到用户的明确答复后再进下一条");
-    expect(content).toContain("停在这一条继续确认");
-    expect(content).toContain("全部条目确认后统一落盘");
-    expect(content).toContain("一条一条摆给用户");
-    expect(content).toContain("全部候选确认后统一写入");
-    expect(content).toContain("算作对整份候选清单的明确回答");
-    expect(content).not.toContain("用户确认清单后由流程落盘");
-    // 模板路径由插件在交接前填充，提示词里不能写死源码仓库路径。
+    expect(content).toContain("present one item at a time");
+    expect(content).toContain("move to the next item only after the user gives a clear answer");
+    expect(content).toContain("stay on that item and keep confirming");
+    expect(content).toContain("write everything once all items are confirmed");
+    expect(content).toContain("present them to the user one by one");
+    expect(content).toContain("write all candidates only after they are all confirmed");
+    expect(content).toContain("counts as a clear answer for the whole candidate list");
+    expect(content).not.toContain("the flow writes files after the user confirms the list");
+    // The plugin fills the template path before the handoff, so prompts must not hard-code source-repository paths.
     expect(content).toContain("<template>");
     expect(content).not.toContain("global/templates");
   });
@@ -847,14 +847,14 @@ describe("codeTask", () => {
 
   function planText(status: string): string {
     return [
-      `# 方案：${TASK}`,
+      `# Plan: ${TASK}`,
       "",
-      `> 记忆：\`docs/memory/${TASK}.md\``,
-      `> 工作流状态：${status}`,
+      `> Memory: \`docs/memory/${TASK}.md\``,
+      `> Workflow status: ${status}`,
       "",
-      "## 目标",
+      "## Goal",
       "",
-      "跑通编码交接。",
+      "Get the coding handoff working.",
       "",
     ].join("\n");
   }
@@ -927,7 +927,7 @@ describe("codeTask", () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "waypoint-code-"));
     fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
     fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
-    fs.writeFileSync(path.join(root, MEMORY), "# 记忆\n");
+    fs.writeFileSync(path.join(root, MEMORY), "# Memory\n");
   });
 
   afterEach(() => {
@@ -935,18 +935,18 @@ describe("codeTask", () => {
   });
 
   it("advances plan review approval to coding and hands off", async () => {
-    fs.writeFileSync(path.join(root, PLAN), planText("方案复核通过"));
+    fs.writeFileSync(path.join(root, PLAN), planText("Plan approved"));
     const { ctx, input, synthetic, compacted, stored, order, removed } =
       makeContext();
 
     await expect(codeTask(ctx, input)).resolves.toBeUndefined();
 
     expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
-      planText("执行中"),
+      planText("Implementing"),
     );
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].resume).toBe(true);
-    expect(synthetic[0].description).toBe("开始编码");
+    expect(synthetic[0].description).toBe("Start coding");
     expect(synthetic[0].delivery).toBe("queue");
     expect(synthetic[0].text).toContain(TASK);
     expect(synthetic[0].text).toContain(absolute(PLAN));
@@ -956,14 +956,14 @@ describe("codeTask", () => {
     expect(stored).toHaveLength(1);
     expect(stored[0][0]).toBe("compaction/ses_test");
     expect(stored[0][1]).toMatchObject({ task: TASK, command: "code" });
-    // 标记 → 压缩 → 交接，顺序不能换。
+    // Marker → compaction → handoff; the order must not change.
     expect(order).toEqual(["set", "compact", "synthetic"]);
-    // 非 fast 的 `/code` 先清掉上一次可能留下的自动快复核标记。
+    // A non-fast `/code` first clears any auto fast review marker left by the previous run.
     expect(removed).toEqual(["auto-fast/ses_test"]);
   });
 
   it("still hands off when the compaction cannot be queued", async () => {
-    fs.writeFileSync(path.join(root, PLAN), planText("方案复核通过"));
+    fs.writeFileSync(path.join(root, PLAN), planText("Plan approved"));
     const { ctx, input, synthetic } = makeContext();
     const removed: string[] = [];
     const harness = ctx as unknown as {
@@ -990,7 +990,7 @@ describe("codeTask", () => {
   });
 
   it("keeps running while coding without touching the file bytes", async () => {
-    const content = `\uFEFF# 方案：${TASK}\r\n\r\n> 工作流状态：执行中\r\n\r\n## 目标\r\n\r\n跑通。\r\n`;
+    const content = `\uFEFF# Plan: ${TASK}\r\n\r\n> Workflow status: Implementing\r\n\r\n## Goal\r\n\r\nWorks.\r\n`;
     fs.writeFileSync(path.join(root, PLAN), content);
     const { ctx, input, synthetic } = makeContext();
 
@@ -1001,22 +1001,22 @@ describe("codeTask", () => {
   });
 
   it("stops before writing or handing off when the status is too early", async () => {
-    const content = planText("方案讨论");
+    const content = planText("Discussing");
     fs.writeFileSync(path.join(root, PLAN), content);
     const { ctx, input, synthetic } = makeContext();
 
-    await expect(codeTask(ctx, input)).rejects.toThrow("只有");
+    await expect(codeTask(ctx, input)).rejects.toThrow("only");
 
     expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
     expect(synthetic).toEqual([]);
   });
 
   it("stops after coding without touching the plan", async () => {
-    const content = planText("实现复核中");
+    const content = planText("Implementation review");
     fs.writeFileSync(path.join(root, PLAN), content);
     const { ctx, input, synthetic } = makeContext();
 
-    await expect(codeTask(ctx, input)).rejects.toThrow("编码阶段已经结束");
+    await expect(codeTask(ctx, input)).rejects.toThrow("the coding phase is over");
 
     expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
     expect(synthetic).toEqual([]);
@@ -1025,45 +1025,45 @@ describe("codeTask", () => {
   it("stops when the plan is missing", async () => {
     const { ctx, input, synthetic } = makeContext();
 
-    await expect(codeTask(ctx, input)).rejects.toThrow("找不到 plan");
+    await expect(codeTask(ctx, input)).rejects.toThrow("Plan not found");
     expect(synthetic).toEqual([]);
   });
 
   it("stops when the status line is missing", async () => {
-    const content = `# 方案：${TASK}\n\n## 目标\n\n跑通。\n`;
+    const content = `# Plan: ${TASK}\n\n## Goal\n\nWorks.\n`;
     fs.writeFileSync(path.join(root, PLAN), content);
     const { ctx, input, synthetic } = makeContext();
 
-    await expect(codeTask(ctx, input)).rejects.toThrow("缺少");
+    await expect(codeTask(ctx, input)).rejects.toThrow("missing");
 
     expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
     expect(synthetic).toEqual([]);
   });
 
   it("rewrites only the status value in a BOM + CRLF plan", async () => {
-    const content = `\uFEFF# 方案：${TASK}\r\n\r\n> 工作流状态：方案复核通过\r\n\r\n## 目标\r\n\r\n跑通。\r\n`;
+    const content = `\uFEFF# Plan: ${TASK}\r\n\r\n> Workflow status: Plan approved\r\n\r\n## Goal\r\n\r\nWorks.\r\n`;
     fs.writeFileSync(path.join(root, PLAN), content);
     const { ctx, input } = makeContext();
 
     await expect(codeTask(ctx, input)).resolves.toBeUndefined();
 
     expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
-      content.replace("方案复核通过", "执行中"),
+      content.replace("Plan approved", "Implementing"),
     );
   });
 
   it("recovers by rerunning when the handoff fails after the status advanced", async () => {
-    fs.writeFileSync(path.join(root, PLAN), planText("方案复核通过"));
+    fs.writeFileSync(path.join(root, PLAN), planText("Plan approved"));
     const failing = makeContext((_input, call) => {
       if (call === 0) throw new Error("synthetic boom");
     });
 
     await expect(codeTask(failing.ctx, failing.input)).rejects.toThrow(
-      "重跑 `/code` 即可补发",
+      "rerun `/code` to resend",
     );
     expect(failing.removed).toContain("compaction/ses_test");
     expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
-      planText("执行中"),
+      planText("Implementing"),
     );
 
     const retry = makeContext();
@@ -1072,7 +1072,7 @@ describe("codeTask", () => {
   });
 
   it("rejects a task argument and points to /plan-start", async () => {
-    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
     const { ctx, input, synthetic } = makeContext(undefined, { prompt: TASK });
 
     await expect(codeTask(ctx, input)).rejects.toThrow("/plan-start");
@@ -1080,7 +1080,7 @@ describe("codeTask", () => {
   });
 
   it("points to /plan-start when no task is active", async () => {
-    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
     const { ctx, input, synthetic } = makeContext(undefined, { active: null });
 
     await expect(codeTask(ctx, input)).rejects.toThrow("/plan-start");
@@ -1088,7 +1088,7 @@ describe("codeTask", () => {
   });
 
   it("accepts --auto-review before or after other whitespace", async () => {
-    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
     const { ctx, input, synthetic } = makeContext(undefined, {
       prompt: "\t --auto-review  ",
     });
@@ -1102,7 +1102,7 @@ describe("codeTask", () => {
   });
 
   it("treats a repeated --auto-review as one flag", async () => {
-    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
     const { ctx, input, synthetic } = makeContext(undefined, {
       prompt: "--auto-review --auto-review",
     });
@@ -1113,7 +1113,7 @@ describe("codeTask", () => {
   });
 
   it("writes the auto-fast marker before handoff and implies auto review", async () => {
-    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
     const { ctx, input, synthetic, stored, order } = makeContext(undefined, {
       prompt: "--auto-fast-review",
     });
@@ -1125,7 +1125,7 @@ describe("codeTask", () => {
       "compaction/ses_test",
     ]);
     expect(stored[0][1]).toEqual({ task: TASK });
-    // 先写快复核标记，再写压缩标记并交接。
+    // Write the fast review marker first, then the compaction marker, then hand off.
     expect(order).toEqual(["set", "set", "compact", "synthetic"]);
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].text).toContain("auto-review.result");
@@ -1133,21 +1133,21 @@ describe("codeTask", () => {
   });
 
   it("rejects --auto-review with --auto-fast-review", async () => {
-    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
     const { ctx, input, synthetic, stored } = makeContext(undefined, {
       prompt: "--auto-review --auto-fast-review",
     });
 
-    await expect(codeTask(ctx, input)).rejects.toThrow("不能同时使用");
+    await expect(codeTask(ctx, input)).rejects.toThrow("cannot be used together");
     expect(stored).toEqual([]);
     expect(synthetic).toEqual([]);
     expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
-      planText("执行中"),
+      planText("Implementing"),
     );
   });
 
   it("stops before handoff when the auto-fast marker cannot be written", async () => {
-    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
     const { ctx, input, synthetic } = makeContext(undefined, {
       prompt: "--auto-fast-review",
     });
@@ -1158,22 +1158,22 @@ describe("codeTask", () => {
       if (key === "auto-fast/ses_test") throw new Error("storage down");
     };
 
-    await expect(codeTask(ctx, input)).rejects.toThrow("自动快复核标记");
+    await expect(codeTask(ctx, input)).rejects.toThrow("auto fast review marker");
 
     expect(synthetic).toEqual([]);
     expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
-      planText("执行中"),
+      planText("Implementing"),
     );
   });
 
   it("clears the auto-fast marker when the coding gate rejects the status", async () => {
-    const content = planText("方案讨论");
+    const content = planText("Discussing");
     fs.writeFileSync(path.join(root, PLAN), content);
     const { ctx, input, synthetic, removed, stored } = makeContext(undefined, {
       prompt: "--auto-fast-review",
     });
 
-    await expect(codeTask(ctx, input)).rejects.toThrow("只有");
+    await expect(codeTask(ctx, input)).rejects.toThrow("only");
 
     expect(stored.map(([key]) => key)).toEqual(["auto-fast/ses_test"]);
     expect(removed).toEqual(["auto-fast/ses_test", "auto-fast/ses_test"]);
@@ -1182,22 +1182,22 @@ describe("codeTask", () => {
   });
 
   it("rejects an unknown -- flag", async () => {
-    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
     const { ctx, input, synthetic } = makeContext(undefined, {
       prompt: "--auto-fix",
     });
 
-    await expect(codeTask(ctx, input)).rejects.toThrow("未知参数");
+    await expect(codeTask(ctx, input)).rejects.toThrow("Unknown argument");
     expect(synthetic).toEqual([]);
   });
 
   it("rejects extra text after --auto-review", async () => {
-    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
     const { ctx, input, synthetic } = makeContext(undefined, {
       prompt: "--auto-review extra",
     });
 
-    await expect(codeTask(ctx, input)).rejects.toThrow("不接受任务参数");
+    await expect(codeTask(ctx, input)).rejects.toThrow("Does not accept a task argument");
     expect(synthetic).toEqual([]);
   });
 });
@@ -1225,14 +1225,14 @@ function describeReviewCommand(config: {
 
     function planText(status: string): string {
       return [
-        `# 方案：${TASK}`,
+        `# Plan: ${TASK}`,
         "",
-        `> 记忆：\`docs/memory/${TASK}.md\``,
-        `> 工作流状态：${status}`,
+        `> Memory: \`docs/memory/${TASK}.md\``,
+        `> Workflow status: ${status}`,
         "",
-        "## 目标",
+        "## Goal",
         "",
-        "跑通复核交接。",
+        "Get the review handoff working.",
         "",
       ].join("\n");
     }
@@ -1302,7 +1302,7 @@ function describeReviewCommand(config: {
       planPath = path.join(root, PLAN);
       fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
       fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
-      fs.writeFileSync(path.join(root, MEMORY), "# 记忆\n");
+      fs.writeFileSync(path.join(root, MEMORY), "# Memory\n");
     });
 
     afterEach(() => {
@@ -1338,10 +1338,10 @@ function describeReviewCommand(config: {
       expect(text).toContain(config.promptPassed);
       expect(text).toContain("waypoint_message");
       expect(text).toContain(config.topic);
-      expect(text).not.toContain("才只把值改成");
-      expect(text).toContain("不要手改状态行");
+      expect(text).not.toContain("only then change the value");
+      expect(text).toContain("never edit the status line by hand");
       expect(text).toContain("git add");
-      expect(text).toContain("起一个只读子代理");
+      expect(text).toContain("Start a read-only subagent");
     });
 
     it("uses the fast prompt and its common on --fast", async () => {
@@ -1359,10 +1359,10 @@ function describeReviewCommand(config: {
       expect(synthetic[0].description).toBe(config.fastSummary);
       const text = synthetic[0].text;
       expect(text).toContain(config.fastMarker);
-      expect(text).toContain("对应完整判据");
+      expect(text).toContain("maps to full criterion");
       expect(text).toContain(config.topic);
-      expect(text).toContain("不要手改状态行");
-      expect(text).not.toContain("起一个只读子代理");
+      expect(text).toContain("never edit the status line by hand");
+      expect(text).not.toContain("Start a read-only subagent");
       expect(text).not.toContain("<task>");
     });
 
@@ -1379,7 +1379,7 @@ function describeReviewCommand(config: {
 
       const unknown = makeContext(undefined, { prompt: "--slow" });
       await expect(config.run(unknown.ctx, unknown.input)).rejects.toThrow(
-        "未知参数",
+        "Unknown argument",
       );
       expect(unknown.synthetic).toEqual([]);
 
@@ -1394,7 +1394,7 @@ function describeReviewCommand(config: {
     });
 
     it("reruns without touching the plan bytes", async () => {
-      const content = `\uFEFF# 方案：${TASK}\r\n\r\n> 工作流状态：${config.reviewing}\r\n\r\n## 目标\r\n\r\n跑通。\r\n`;
+      const content = `\uFEFF# Plan: ${TASK}\r\n\r\n> Workflow status: ${config.reviewing}\r\n\r\n## Goal\r\n\r\nWorks.\r\n`;
       fs.writeFileSync(planPath, content);
       const { ctx, input, synthetic } = makeContext();
 
@@ -1405,11 +1405,11 @@ function describeReviewCommand(config: {
     });
 
     it("stops before writing or handing off when the gate rejects the status", async () => {
-      const content = planText("完成");
+      const content = planText("Done");
       fs.writeFileSync(planPath, content);
       const { ctx, input, synthetic } = makeContext();
 
-      await expect(config.run(ctx, input)).rejects.toThrow("完成");
+      await expect(config.run(ctx, input)).rejects.toThrow("Done");
 
       expect(fs.readFileSync(planPath, "utf8")).toBe(content);
       expect(synthetic).toEqual([]);
@@ -1421,9 +1421,9 @@ function describeReviewCommand(config: {
       readFileHook.beforeRead = (file) => {
         if (path.resolve(file) !== path.resolve(planPath)) return;
         planReads += 1;
-        // 第二次读取前把状态改掉，模拟人或另一个会话并发推进。
+        // Change the status before the second read, simulating a human or another session advancing concurrently.
         if (planReads === 2) {
-          fs.writeFileSync(planPath, planText("知识已沉淀"));
+          fs.writeFileSync(planPath, planText("Knowledge captured"));
         }
       };
 
@@ -1432,9 +1432,9 @@ function describeReviewCommand(config: {
 
         const error = await config.run(ctx, input).catch((reason) => reason);
         expect(error).toBeInstanceOf(Error);
-        expect((error as Error).message).toContain("状态在读取后发生了变化");
+        expect((error as Error).message).toContain("The plan status changed after it was read");
         expect((error as Error).message).toContain(
-          `重跑 \`/${config.command}\``,
+          `rerun \`/${config.command}\``,
         );
         expect(synthetic).toEqual([]);
       } finally {
@@ -1449,7 +1449,7 @@ function describeReviewCommand(config: {
       });
 
       await expect(config.run(failing.ctx, failing.input)).rejects.toThrow(
-        `重跑 \`/${config.command}\` 即可补发`,
+        `rerun \`/${config.command}\` to resend`,
       );
       expect(failing.removed).toContain("compaction/ses_test");
       expect(fs.readFileSync(planPath, "utf8")).toBe(
@@ -1493,9 +1493,9 @@ describeReviewCommand({
   label: "planReviewTask",
   command: "plan-review",
   topic: "plan-review.result",
-  summary: "方案复核",
-  fastSummary: "方案快复核",
-  fastMarker: "F1 目标/范围",
+  summary: "Plan review",
+  fastSummary: "Fast plan review",
+  fastMarker: "F1 Goal/scope",
   run: planReviewTask,
   advanceFrom: PLAN_DISCUSSION_STATUS,
   reviewing: PLAN_REVIEWING_STATUS,
@@ -1507,9 +1507,9 @@ describeReviewCommand({
   label: "codeReviewTask",
   command: "code-review",
   topic: "code-review.result",
-  summary: "实现复核",
-  fastSummary: "实现快复核",
-  fastMarker: "F1 范围/契约",
+  summary: "Implementation review",
+  fastSummary: "Fast implementation review",
+  fastMarker: "F1 Scope/contract",
   run: codeReviewTask,
   advanceFrom: CODING_STATUS,
   reviewing: IMPLEMENTATION_REVIEWING_STATUS,
@@ -1531,14 +1531,14 @@ describe("waypoint_message", () => {
 
   function planTextFor(task: string, status: string): string {
     return [
-      `# 方案：${task}`,
+      `# Plan: ${task}`,
       "",
-      `> 记忆：\`docs/memory/${task}.md\``,
-      `> 工作流状态：${status}`,
+      `> Memory: \`docs/memory/${task}.md\``,
+      `> Workflow status: ${status}`,
       "",
-      "## 目标",
+      "## Goal",
       "",
-      "跑通自动复核。",
+      "Get automatic review working.",
       "",
     ].join("\n");
   }
@@ -1650,8 +1650,8 @@ describe("waypoint_message", () => {
     planPath = path.join(root, PLAN);
     fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
     fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
-    fs.writeFileSync(path.join(root, MEMORY), "# 记忆\n");
-    fs.writeFileSync(planPath, planText("执行中"));
+    fs.writeFileSync(path.join(root, MEMORY), "# Memory\n");
+    fs.writeFileSync(planPath, planText("Implementing"));
   });
 
   afterEach(() => {
@@ -1663,7 +1663,7 @@ describe("waypoint_message", () => {
 
     await expect(
       tool.execute({ topic: "unknown.result" }, { sessionID: "ses_child" }),
-    ).rejects.toThrow("未知 topic");
+    ).rejects.toThrow("Unknown topic");
   });
 
   it("rejects an unknown to target", async () => {
@@ -1674,7 +1674,7 @@ describe("waypoint_message", () => {
         { topic: "auto-review.result", to: "other" },
         { sessionID: "ses_child" },
       ),
-    ).rejects.toThrow("未知的 to");
+    ).rejects.toThrow("Unknown to");
   });
 
   it("forwards an envelope to the parent session", async () => {
@@ -1689,7 +1689,7 @@ describe("waypoint_message", () => {
       { sessionID: "ses_child" },
     );
 
-    expect(result.content).toContain("父会话");
+    expect(result.content).toContain("parent session");
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].sessionID).toBe("ses_parent");
     expect(synthetic[0].resume).toBe(true);
@@ -1697,7 +1697,7 @@ describe("waypoint_message", () => {
     expect(synthetic[0].text).toContain("ses_child");
     expect(synthetic[0].text).toContain("note");
     expect(synthetic[0].text).toContain('"value": 1');
-    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("执行中"));
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementing"));
   });
 
   it("rejects forwarding when the caller has no parent", async () => {
@@ -1705,7 +1705,7 @@ describe("waypoint_message", () => {
 
     await expect(
       tool.execute({ topic: "note", to: "parent" }, { sessionID: "ses_child" }),
-    ).rejects.toThrow("没有父会话");
+    ).rejects.toThrow("no parent session");
   });
 
   it("rejects forwarding when the parent injection fails", async () => {
@@ -1713,7 +1713,7 @@ describe("waypoint_message", () => {
 
     await expect(
       tool.execute({ topic: "note", to: "parent" }, { sessionID: "ses_child" }),
-    ).rejects.toThrow("转发给父会话失败");
+    ).rejects.toThrow("Failed to forward to the parent session");
   });
 
   it("dispatches when to is explicitly plugin", async () => {
@@ -1730,7 +1730,7 @@ describe("waypoint_message", () => {
 
     expect(result.content).toContain("fail");
     expect(synthetic).toEqual([]);
-    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("执行中"));
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementing"));
   });
 
   it("rejects an auto-review report when session.get fails", async () => {
@@ -1772,7 +1772,7 @@ describe("waypoint_message", () => {
         },
         { sessionID: "ses_child" },
       ),
-    ).rejects.toThrow("不可解析");
+    ).rejects.toThrow("unparseable");
   });
 
   it("rejects a report whose task does not match the active task", async () => {
@@ -1786,8 +1786,8 @@ describe("waypoint_message", () => {
         },
         { sessionID: "ses_child" },
       ),
-    ).rejects.toThrow("不一致");
-    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("执行中"));
+    ).rejects.toThrow("does not match");
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementing"));
   });
 
   it("accepts a fail report without changing the plan", async () => {
@@ -1803,7 +1803,7 @@ describe("waypoint_message", () => {
 
     expect(result.content).toContain("fail");
     expect(synthetic).toEqual([]);
-    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("执行中"));
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementing"));
   });
 
   it("advances to implementation review on ok through the existing gate", async () => {
@@ -1817,8 +1817,8 @@ describe("waypoint_message", () => {
       { sessionID: "ses_child" },
     );
 
-    expect(result.content).toContain("实现复核");
-    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("实现复核中"));
+    expect(result.content).toContain("Implementation review");
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementation review"));
     expect(compacted).toEqual([
       { sessionID: "ses_parent", delivery: "queue" },
     ]);
@@ -1828,7 +1828,7 @@ describe("waypoint_message", () => {
     expect(synthetic[0].resume).toBe(true);
     expect(synthetic[0].delivery).toBe("queue");
     expect(synthetic[0].text).toContain(TASK);
-    expect(synthetic[0].text).toContain("实现复核");
+    expect(synthetic[0].text).toContain("Implementation review");
   });
 
   it("uses the fast review prompt when the auto-fast marker matches", async () => {
@@ -1844,15 +1844,15 @@ describe("waypoint_message", () => {
       { sessionID: "ses_child" },
     );
 
-    expect(result.content).toContain("实现复核");
+    expect(result.content).toContain("Implementation review");
     expect(synthetic).toHaveLength(1);
-    expect(synthetic[0].text).toContain("实现快复核");
-    expect(synthetic[0].text).toContain("F1 范围/契约");
+    expect(synthetic[0].text).toContain("Fast implementation review");
+    expect(synthetic[0].text).toContain("F1 Scope/contract");
     expect(synthetic[0].text).toContain("code-review.result");
-    expect(synthetic[0].text).toContain("不要手改状态行");
-    expect(synthetic[0].text).not.toContain("起一个只读子代理");
+    expect(synthetic[0].text).toContain("never edit the status line by hand");
+    expect(synthetic[0].text).not.toContain("Start a read-only subagent");
     expect(removed).toEqual(["auto-fast/ses_parent"]);
-    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("实现复核中"));
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementation review"));
   });
 
   it("falls back to the full prompt and clears a mismatched auto-fast marker", async () => {
@@ -1868,9 +1868,9 @@ describe("waypoint_message", () => {
       { sessionID: "ses_child" },
     );
 
-    expect(result.content).toContain("实现复核");
-    expect(synthetic[0].text).toContain("起一个只读子代理");
-    expect(synthetic[0].text).not.toContain("F1 范围/契约");
+    expect(result.content).toContain("Implementation review");
+    expect(synthetic[0].text).toContain("Start a read-only subagent");
+    expect(synthetic[0].text).not.toContain("F1 Scope/contract");
     expect(removed).toEqual(["auto-fast/ses_parent"]);
   });
 
@@ -1892,8 +1892,8 @@ describe("waypoint_message", () => {
       logged.mockRestore();
     }
 
-    expect(synthetic[0].text).toContain("起一个只读子代理");
-    expect(synthetic[0].text).not.toContain("F1 范围/契约");
+    expect(synthetic[0].text).toContain("Start a read-only subagent");
+    expect(synthetic[0].text).not.toContain("F1 Scope/contract");
     expect(removed).toEqual(["auto-fast/ses_parent"]);
   });
 
@@ -1916,7 +1916,7 @@ describe("waypoint_message", () => {
   });
 
   it("stops on ok when the existing gate rejects the status", async () => {
-    fs.writeFileSync(planPath, planText("方案复核通过"));
+    fs.writeFileSync(planPath, planText("Plan approved"));
     const { tool, synthetic } = await makeHarness();
 
     await expect(
@@ -1927,13 +1927,13 @@ describe("waypoint_message", () => {
         },
         { sessionID: "ses_child" },
       ),
-    ).rejects.toThrow("自动复核推进失败");
-    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("方案复核通过"));
+    ).rejects.toThrow("Auto review advancement failed");
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Plan approved"));
     expect(synthetic).toEqual([]);
   });
 
   it("injects again on a repeated ok without deduplicating", async () => {
-    fs.writeFileSync(planPath, planText("实现复核中"));
+    fs.writeFileSync(planPath, planText("Implementation review"));
     const { tool, synthetic } = await makeHarness();
 
     await expect(
@@ -1945,7 +1945,7 @@ describe("waypoint_message", () => {
         { sessionID: "ses_child" },
       ),
     ).resolves.toHaveProperty("content");
-    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("实现复核中"));
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementation review"));
     expect(synthetic).toHaveLength(1);
   });
 
@@ -1953,8 +1953,8 @@ describe("waypoint_message", () => {
     const other = "other";
     const otherPlan = path.join(root, "docs", "plan", `${other}.md`);
     const otherMemory = path.join(root, "docs", "memory", `${other}.md`);
-    fs.writeFileSync(otherPlan, planTextFor(other, "执行中"));
-    fs.writeFileSync(otherMemory, "# 记忆\n");
+    fs.writeFileSync(otherPlan, planTextFor(other, "Implementing"));
+    fs.writeFileSync(otherMemory, "# Memory\n");
 
     const first = marker();
     const second = { task: other, plan: otherPlan, memory: otherMemory };
@@ -1970,17 +1970,17 @@ describe("waypoint_message", () => {
       { sessionID: "ses_child" },
     );
 
-    expect(result.content).toContain("实现复核");
-    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("实现复核中"));
+    expect(result.content).toContain("Implementation review");
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementation review"));
     expect(fs.readFileSync(otherPlan, "utf8")).toBe(
-      planTextFor(other, "执行中"),
+      planTextFor(other, "Implementing"),
     );
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].text).toContain(TASK);
-    expect(synthetic[0].text).not.toContain(other);
+    expect(synthetic[0].text).not.toContain("other.md");
   });
 
-  it("writes 方案复核通过 on a plan-review pass", async () => {
+  it("writes Plan approved on a plan-review pass", async () => {
     fs.writeFileSync(planPath, planText(PLAN_REVIEWING_STATUS));
     const { tool, synthetic } = await makeHarness();
 
@@ -1999,7 +1999,7 @@ describe("waypoint_message", () => {
     expect(synthetic).toEqual([]);
   });
 
-  it("writes 实现复核通过 on a code-review pass", async () => {
+  it("writes Implementation approved on a code-review pass", async () => {
     fs.writeFileSync(planPath, planText(IMPLEMENTATION_REVIEWING_STATUS));
     const { tool, synthetic } = await makeHarness();
 
@@ -2029,7 +2029,7 @@ describe("waypoint_message", () => {
       { sessionID: "ses_parent" },
     );
 
-    expect(result.content).toContain("无需重复写入");
+    expect(result.content).toContain("no need to write again");
     expect(fs.readFileSync(planPath, "utf8")).toBe(content);
   });
 
@@ -2063,7 +2063,7 @@ describe("waypoint_message", () => {
         },
         { sessionID: "ses_parent" },
       ),
-    ).rejects.toThrow("空串");
+    ).rejects.toThrow("empty");
     expect(fs.readFileSync(planPath, "utf8")).toBe(content);
   });
 
@@ -2080,7 +2080,7 @@ describe("waypoint_message", () => {
         },
         { sessionID: "ses_parent" },
       ),
-    ).rejects.toThrow("不一致");
+    ).rejects.toThrow("does not match");
     expect(fs.readFileSync(planPath, "utf8")).toBe(content);
   });
 
@@ -2142,7 +2142,7 @@ describe("waypoint_message", () => {
       if (path.resolve(file) !== path.resolve(planPath)) return;
       planReads += 1;
       if (planReads === 2) {
-        fs.writeFileSync(planPath, planText("知识已沉淀"));
+        fs.writeFileSync(planPath, planText("Knowledge captured"));
       }
     };
 
@@ -2160,16 +2160,16 @@ describe("waypoint_message", () => {
         .catch((reason) => reason);
 
       expect(error).toBeInstanceOf(Error);
-      expect((error as Error).message).toContain("状态在读取后发生了变化");
-      expect((error as Error).message).toContain("重跑 `/plan-review`");
-      expect(fs.readFileSync(planPath, "utf8")).toBe(planText("知识已沉淀"));
+      expect((error as Error).message).toContain("The plan status changed after it was read");
+      expect((error as Error).message).toContain("rerun `/plan-review`");
+      expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Knowledge captured"));
     } finally {
       readFileHook.beforeRead = undefined;
     }
   });
 
   it("leaves the plan unchanged when the tool is not called", () => {
-    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("执行中"));
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementing"));
   });
 });
 
@@ -2178,14 +2178,14 @@ describe("sedimentTask", () => {
 
   function planText(status: string): string {
     return [
-      `# 方案：${TASK}`,
+      `# Plan: ${TASK}`,
       "",
-      `> 记忆：\`docs/memory/${TASK}.md\``,
-      `> 工作流状态：${status}`,
+      `> Memory: \`docs/memory/${TASK}.md\``,
+      `> Workflow status: ${status}`,
       "",
-      "## 目标",
+      "## Goal",
       "",
-      "跑通沉淀交接。",
+      "Get the knowledge capture handoff working.",
       "",
     ].join("\n");
   }
@@ -2239,7 +2239,7 @@ describe("sedimentTask", () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "waypoint-sediment-"));
     fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
     fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
-    fs.writeFileSync(path.join(root, MEMORY), "# 记忆\n");
+    fs.writeFileSync(path.join(root, MEMORY), "# Memory\n");
   });
 
   afterEach(() => {
@@ -2248,7 +2248,7 @@ describe("sedimentTask", () => {
 
   it("rejects a task argument and points to /plan-start", async () => {
     const planPath = path.join(root, PLAN);
-    const before = planText("实现复核通过");
+    const before = planText("Implementation approved");
     fs.writeFileSync(planPath, before);
     const { ctx, input, synthetic } = makeContext({ prompt: TASK });
 
@@ -2259,7 +2259,7 @@ describe("sedimentTask", () => {
 
   it("compacts the session before handing the sediment checklist over", async () => {
     const planPath = path.join(root, PLAN);
-    const content = planText("实现复核通过");
+    const content = planText("Implementation approved");
     fs.writeFileSync(planPath, content);
     const { ctx, input, synthetic, compacted, order } = makeContext();
 
@@ -2270,7 +2270,7 @@ describe("sedimentTask", () => {
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].resume).toBe(true);
     expect(synthetic[0].delivery).toBe("queue");
-    // 模板路径必须是安装目录的绝对路径，不能是源码仓库的 `global/templates`。
+    // The template path must be absolute in the install directory, never the source repository's `global/templates`.
     expect(synthetic[0].text).toContain(
       path.join(HERE, "templates", "plan.md"),
     );
@@ -2296,18 +2296,18 @@ describe("closeTask", () => {
 
   function planText(status: string): string {
     return [
-      `# 方案：${TASK}`,
+      `# Plan: ${TASK}`,
       "",
-      `> 记忆：\`docs/memory/${TASK}.md\``,
-      `> 工作流状态：${status}`,
+      `> Memory: \`docs/memory/${TASK}.md\``,
+      `> Workflow status: ${status}`,
       "",
-      "## 待决策",
+      "## Open decisions",
       "",
-      "- 无",
+      "- None",
       "",
-      "## 后续待办",
+      "## Follow-ups",
       "",
-      "- 无",
+      "- None",
       "",
     ].join("\n");
   }
@@ -2363,13 +2363,13 @@ describe("closeTask", () => {
     expect(removed).toEqual(["active/ses_test"]);
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].resume).toBe(true);
-    expect(synthetic[0].text).toContain("未找到任务文件");
-    expect(synthetic[0].text).toContain("已清理激活标记");
+    expect(synthetic[0].text).toContain("No task files found");
+    expect(synthetic[0].text).toContain("The activation marker has been cleared");
   });
 
   it("closes a task whose memory is already missing", async () => {
     fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
-    fs.writeFileSync(path.join(root, PLAN), planText("知识已沉淀"));
+    fs.writeFileSync(path.join(root, PLAN), planText("Knowledge captured"));
     git("add", "-A");
     git("commit", "-q", "-m", "init");
     const { ctx, input, removed, synthetic } = makeContext();
@@ -2378,18 +2378,18 @@ describe("closeTask", () => {
 
     expect(fs.existsSync(path.join(root, PLAN))).toBe(false);
     expect(removed).toEqual(["active/ses_test"]);
-    expect(synthetic[0].text).toContain("已删除");
+    expect(synthetic[0].text).toContain("Deleted");
     expect(git("status", "--porcelain")).toBe("");
   });
 
   it("keeps the marker when the status gate stops", async () => {
     fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
     fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
-    fs.writeFileSync(path.join(root, PLAN), planText("执行中"));
-    fs.writeFileSync(path.join(root, MEMORY), "# 记忆\n");
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
+    fs.writeFileSync(path.join(root, MEMORY), "# Memory\n");
     const { ctx, input, removed } = makeContext();
 
-    await expect(closeTask(ctx, input)).rejects.toThrow("只有");
+    await expect(closeTask(ctx, input)).rejects.toThrow("only");
 
     expect(removed).toEqual([]);
     expect(fs.existsSync(path.join(root, PLAN))).toBe(true);
@@ -2406,9 +2406,9 @@ describe("closeTask", () => {
     try {
       await expect(closeTask(ctx, input)).resolves.toBeUndefined();
       expect(synthetic).toHaveLength(1);
-      expect(synthetic[0].text).toContain("未清理");
-      expect(synthetic[0].text).toContain("只会在会话删除时");
-      expect(synthetic[0].text).not.toContain("下次请求");
+      expect(synthetic[0].text).toContain("not cleared");
+      expect(synthetic[0].text).toContain("only be reclaimed when the session is deleted");
+      expect(synthetic[0].text).not.toContain("next request");
     } finally {
       logged.mockRestore();
     }

@@ -1,23 +1,23 @@
-# 方案复核：状态与上报
+# Plan review: status and reporting
 
-下面的约定定义方案复核的状态与上报；判据、报告格式与修复流程以主提示词为准，这里不重复。
+The conventions below define plan review status and reporting; the criteria, report format, and fix flow come from the main prompt and are not repeated here.
 
-## 状态值
+## Status values
 
-- 复核中：`方案复核中`
-- 通过：`方案复核通过`
-- 复核期间保持 `方案复核中`；通过由插件按上报写入 `方案复核通过`，不手改状态行。
+- In review: `Plan review`
+- Passed: `Plan approved`
+- Stay in `Plan review` during review; on pass the plugin writes `Plan approved` from the report; never edit the status line by hand.
 
-## 上报
+## Reporting
 
-- topic：`plan-review.result`
-- payload：`{ "task": "<task>", "conclusion": "pass" | "fail" }`
-  - 通过：`{ "task": "<task>", "conclusion": "pass" }`
-  - 不通过：`{ "task": "<task>", "conclusion": "fail" }`
-- 用 `waypoint_message` 上报，不要传 `to`。工具报错就停下报告，不要手改状态行。
-- 已是 `方案复核通过` 时重复上报 `pass` 幂等成功。
+- topic: `plan-review.result`
+- payload: `{ "task": "<task>", "conclusion": "pass" | "fail" }`
+  - Pass: `{ "task": "<task>", "conclusion": "pass" }`
+  - Fail: `{ "task": "<task>", "conclusion": "fail" }`
+- Report with `waypoint_message`; do not pass `to`. If the tool errors, stop and report; never edit the status line by hand.
+- A repeated `pass` while already `Plan approved` succeeds idempotently.
 
-## 约束
+## Constraints
 
-- 不要手改 plan 的 `> 工作流状态` 行。
-- 不要 `git add`、`git commit`、`git push`。
+- Never edit the plan's `> Workflow status` line by hand.
+- Do not `git add`, `git commit`, or `git push`.

@@ -36,11 +36,11 @@ function install() {
 }
 
 function dest() {
-  return path.join(target, "plugins", "waypoint");
+  return path.join(target, "plugins", "opencode-waypoint");
 }
 
 /**
- * 递归列出文件，返回 POSIX 相对路径。
+ * Recursively list files and return POSIX relative paths.
  * @param {string} dir
  * @param {string} [base]
  * @returns {string[]}
@@ -166,7 +166,7 @@ describe("install.mjs", () => {
     const result = install();
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("目标不是目录");
+    expect(result.stderr).toContain("target is not a directory");
     expect(fs.readFileSync(target, "utf8")).toBe("not a directory\n");
   });
 
@@ -191,7 +191,7 @@ describe("install.mjs", () => {
     const result = spawnSync(process.execPath, [copy, "--target", target], { cwd: root, encoding: "utf8" });
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("源目录不存在");
+    expect(result.stderr).toContain("source directory does not exist");
     expect(fs.existsSync(dest())).toBe(false);
   });
 
@@ -199,6 +199,6 @@ describe("install.mjs", () => {
     const result = run(["--bogus"]);
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("未知参数");
+    expect(result.stderr).toContain("unknown argument");
   });
 });

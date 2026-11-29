@@ -1,8 +1,9 @@
 /**
- * hook：`context` 可见性、`compaction` 交接摘要与标记清理。
+ * Hooks: `context` visibility, the `compaction` handoff summary, and marker cleanup.
  *
- * 交接摘要经 `targetFromMarker` 依赖任务模块，因此放在这里而不是会话模块；
- * 本模块只依赖 `session` / `tasks` 及更下层，不引用命令或消息工具。
+ * The handoff summary depends on the task module via `targetFromMarker`, so it
+ * lives here rather than in the session module; this module only depends on
+ * `session` / `tasks` and below and does not reference commands or the message tool.
  */
 
 import type { Plugin } from "@opencode/plugin";
@@ -27,10 +28,10 @@ import type { CompactionMarker } from "./session.ts";
 import { targetFromMarker } from "./tasks.ts";
 import { locateStatus } from "./status.ts";
 
-const GOAL_HEADING = "目标";
+const GOAL_HEADING = "Goal";
 const SUMMARY_SECTION_PATTERN = /^##\s+(.+?)\s*$/;
 
-/** 取 `## <heading>` 下到下一个二级标题前的原文；没有该节返回 undefined。 */
+/** Take the raw text under `## <heading>` up to the next level-two heading; undefined when the section is absent. */
 function extractSection(text: string, heading: string): string | undefined {
   const lines = text.split(/\r?\n/);
   const start = lines.findIndex((line) => {
@@ -48,9 +49,10 @@ function extractSection(text: string, heading: string): string | undefined {
 }
 
 /**
- * 压缩摘要由插件拼字符串，不发模型请求：模板在 `prompts/handoff-summary.md`，
- * 素材只有任务、状态、路径与 plan 的「目标」原文，确定性可测。
- * plan/memory 之外的内容会丢，所以摘要明确指向文件本身。
+ * The compaction summary is assembled by the plugin and sends no model request:
+ * the template is `prompts/handoff-summary.md`, and the only material is the task,
+ * status, paths and the plan's raw "Goal" text, so it is deterministic and testable.
+ * Anything outside plan/memory is lost, so the summary always points at the files.
  */
 function renderHandoffSummary(
   template: string,
@@ -66,18 +68,18 @@ function renderHandoffSummary(
   const goal = extractSection(input.planText, GOAL_HEADING);
   return fillPrompt(template, {
     task: input.task,
-    status: input.status === undefined ? "缺失" : `\`${input.status}\``,
+    status: input.status === undefined ? "missing" : `\`${input.status}\``,
     command: input.command,
     plan: input.planAbsolute,
     memory: input.memoryAbsolute,
     goal:
       goal === undefined
-        ? `（plan 中没有 \`## ${GOAL_HEADING}\` 一节）`
+        ? `(the plan has no \`## ${GOAL_HEADING}\` section)`
         : goal,
   });
 }
 
-/** 按标记还原 plan；任务对不上或文件读不到都返回 undefined，由调用方回落默认摘要。 */
+/** Restore the plan from the marker; a task mismatch or unreadable file returns undefined so the caller falls back to the default summary. */
 async function buildHandoffSummary(
   ctx: Plugin.Context,
   sessionID: string,
@@ -91,7 +93,7 @@ async function buildHandoffSummary(
   const planText = await readExisting(target.planAbsolute, "plan");
   if (planText === undefined) return undefined;
 
-  const template = await readPrompt("handoff-summary.md", "模板");
+  const template = await readPrompt("handoff-summary.md", "template");
 
   return renderHandoffSummary(template, {
     task: target.task,
@@ -104,12 +106,16 @@ async function buildHandoffSummary(
 }
 
 /**
- * `waypoint_message` 只在有激活标记的会话里可见。本会话有标记 → 注入约定并保留工具；
- * 本会话无、父会话（只查一层）有标记 → 只保留工具；两边都无 → 从本次请求删除工具；
- * 父会话查询或父标记读取失败 → 保留工具（fail open）。
+ * `waypoint_message` is only visible in sessions with an activation marker. This
+ * session has one → inject the conventions and keep the tool; this session has
+ * none but the parent session (only one level is checked) has one → keep the tool
+ * only; neither → remove the tool from this request; looking up the parent or
+ * reading the parent marker fails → keep the tool (fail open).
  *
- * 本会话标记读取失败或约定读取失败时抛错，停止本次请求：约定加载不到就不要让模型裸跑。
- * 标记由 `/plan-start` 写、`/plan-close` 删、`session.deleted` 兜底；这里不检查任务文件。
+ * A failed read of this session's marker or the conventions throws and stops this
+ * request: without the conventions, never let the model run bare.
+ * The marker is written by `/plan-start`, removed by `/plan-close`, and reclaimed
+ * by `session.deleted`; task files are not checked here.
  */
 export async function registerContextHook(
   ctx: Plugin.Context,
@@ -119,9 +125,12 @@ export async function registerContextHook(
     try {
       active = await ctx.storage.get(storageKey(event.sessionID));
     } catch (error) {
-      console.error(`[${PLUGIN_ID}] 无法读取激活标记，停止本次请求:`, error);
+      console.error(
+        `[${PLUGIN_ID}] cannot read the activation marker, stopping this request:`,
+        error,
+      );
       throw new StopError(
-        `无法读取工作流激活标记，已停止本次请求：${errorMessage(error)}`,
+        `Cannot read the workflow activation marker; stopped this request: ${errorMessage(error)}`,
       );
     }
 
@@ -139,9 +148,12 @@ export async function registerContextHook(
     try {
       conventions = await readConventions();
     } catch (error) {
-      console.error(`[${PLUGIN_ID}] 无法读取插件约定，停止本次请求:`, error);
+      console.error(
+        `[${PLUGIN_ID}] cannot read the plugin conventions, stopping this request:`,
+        error,
+      );
       throw new StopError(
-        `plan 约定不可用，已停止本次请求：${errorMessage(error)}`,
+        `The plan conventions are unavailable; stopped this request: ${errorMessage(error)}`,
       );
     }
 
@@ -155,8 +167,9 @@ export async function registerContextHook(
 }
 
 /**
- * 只查一层父会话是否有激活标记。查询或读取失败时返回 undefined，
- * 由 `context` hook 保留工具（fail open），不让一次元数据失败把编码子代理的通道掐掉。
+ * Check only one level of parent session for an activation marker. A lookup or
+ * read failure returns undefined, and the `context` hook keeps the tool (fail
+ * open), so one metadata failure does not cut off the coding subagent's channel.
  */
 async function parentHasActiveMarker(
   ctx: Plugin.Context,
@@ -168,7 +181,7 @@ async function parentHasActiveMarker(
     parentID = session?.parentID;
   } catch (error) {
     console.error(
-      `[${PLUGIN_ID}] 读取会话父级失败，保留 ${MESSAGE_TOOL_NAME}（session ${sessionID}）:`,
+      `[${PLUGIN_ID}] failed to read the session parent, keeping ${MESSAGE_TOOL_NAME} (session ${sessionID}):`,
       error,
     );
     return undefined;
@@ -181,7 +194,7 @@ async function parentHasActiveMarker(
     return active !== undefined && active !== null;
   } catch (error) {
     console.error(
-      `[${PLUGIN_ID}] 读取父会话激活标记失败，保留 ${MESSAGE_TOOL_NAME}（session ${parentID}）:`,
+      `[${PLUGIN_ID}] failed to read the parent session's activation marker, keeping ${MESSAGE_TOOL_NAME} (session ${parentID}):`,
       error,
     );
     return undefined;
@@ -189,12 +202,16 @@ async function parentHasActiveMarker(
 }
 
 /**
- * `compaction` hook：只在一次性标记命中且未过期时用自己的摘要，写完后（无论成败）
- * 删除标记。标记缺失说明是用户手动 `/compact` 或上下文满时的自动压缩，不动 `result`；
- * 摘要生成抛错、标记形状不对、任务对不上都回落默认摘要（fail open），不让压缩失败。
+ * `compaction` hook: use our own summary only when the one-shot marker matches and
+ * has not expired, and delete the marker afterwards (success or failure). A missing
+ * marker means a user's manual `/compact` or an automatic compaction when context
+ * is full, so `result` is left alone; a summary-generation throw, a malformed
+ * marker or a task mismatch all fall back to the default summary (fail open), so
+ * compaction never fails.
  *
- * hook 事件里没有 inbox 的 `inputID`，无法按项精确关联；关联只能靠标记 + 过期时间，
- * 残余风险见 plan 的对外契约。
+ * Hook events carry no inbox `inputID`, so items cannot be correlated precisely;
+ * correlation relies on the marker plus expiry, and the residual risk is described
+ * in the plan's external contracts.
  */
 export async function registerCompactionHook(
   ctx: Plugin.Context,
@@ -206,7 +223,7 @@ export async function registerCompactionHook(
       stored = await ctx.storage.get(compactionKey(sessionID));
     } catch (error) {
       console.error(
-        `[${PLUGIN_ID}] 读取压缩标记失败，使用默认摘要（session ${sessionID}）:`,
+        `[${PLUGIN_ID}] failed to read the compaction marker, using the default summary (session ${sessionID}):`,
         error,
       );
       return;
@@ -224,7 +241,7 @@ export async function registerCompactionHook(
       if (summary !== undefined) event.result = { summary };
     } catch (error) {
       console.error(
-        `[${PLUGIN_ID}] 生成压缩摘要失败，回落默认摘要（session ${sessionID}）:`,
+        `[${PLUGIN_ID}] failed to build the compaction summary, falling back to the default (session ${sessionID}):`,
         error,
       );
     } finally {
@@ -234,9 +251,11 @@ export async function registerCompactionHook(
 }
 
 /**
- * 激活标记的生命周期跟随会话：storage 没有 TTL，只有写不回收会随历史会话增长。
- * 自动快复核标记同样跟随会话删除；压缩标记还要跟随压缩结束：`ended` / `failed`
- * 说明这次压缩已经有结果，残留标记只会让下一次手动压缩拿到固定摘要。
+ * Activation marker lifetime follows the session: storage has no TTL, so writing
+ * without reclaiming would grow with historical sessions. The auto fast review
+ * marker also follows session deletion; the compaction marker also follows the end
+ * of compaction: `ended` / `failed` mean this compaction already has a result, and
+ * a leftover marker would only give the next manual compaction a fixed summary.
  */
 export function startMarkerCleanupWatch(ctx: Plugin.Context): () => void {
   const markerWatch = new AbortController();
@@ -260,7 +279,7 @@ export function startMarkerCleanupWatch(ctx: Plugin.Context): () => void {
             await ctx.storage.remove(storageKey(sessionID));
           } catch (error) {
             console.error(
-              `[${PLUGIN_ID}] 清理激活标记失败（session ${sessionID}）:`,
+              `[${PLUGIN_ID}] failed to clear the activation marker (session ${sessionID}):`,
               error,
             );
           }
@@ -271,7 +290,7 @@ export function startMarkerCleanupWatch(ctx: Plugin.Context): () => void {
     } catch (error) {
       if (markerWatch.signal.aborted) return;
       console.error(
-        `[${PLUGIN_ID}] 订阅会话事件失败，标记不会随会话删除或压缩结束回收:`,
+        `[${PLUGIN_ID}] failed to subscribe to session events; markers will not be reclaimed on session deletion or compaction end:`,
         error,
       );
     }

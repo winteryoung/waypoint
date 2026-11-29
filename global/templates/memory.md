@@ -1,1 +1,1 @@
-# 工作记忆：<任务名>
+# Working memory: <task>
