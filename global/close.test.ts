@@ -127,7 +127,7 @@ describe("deleteTaskFiles", () => {
     expect(fs.existsSync(planAbsolute())).toBe(true);
   });
 
-  it("stops when the task files are ignored and therefore not tracked", async () => {
+  it("deletes ignored task files directly without a commit", async () => {
     writeTask();
     fs.writeFileSync(
       path.join(root, ".gitignore"),
@@ -135,7 +135,84 @@ describe("deleteTaskFiles", () => {
     );
     git("add", ".gitignore");
     git("commit", "-q", "-m", "ignore task files");
+    const head = git("rev-parse", "HEAD");
 
+    const result = await deleteTaskFiles(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+      planText(),
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.message).toContain("Deleted from disk");
+      expect(result.message).toContain("No commit was made");
+    }
+    expect(fs.existsSync(planAbsolute())).toBe(false);
+    expect(fs.existsSync(memoryAbsolute())).toBe(false);
+    expect(git("status", "--porcelain")).toBe("");
+    expect(git("rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("deletes an ignored plan with no memory and makes no commit", async () => {
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.writeFileSync(path.join(root, PLAN), planText());
+    fs.writeFileSync(path.join(root, ".gitignore"), `${PLAN}\n`);
+    git("add", ".gitignore");
+    git("commit", "-q", "-m", "ignore the plan");
+    const head = git("rev-parse", "HEAD");
+
+    const result = await deleteTaskFiles(
+      root,
+      planAbsolute(),
+      undefined,
+      planText(),
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.message).toContain("Deleted from disk");
+    expect(fs.existsSync(planAbsolute())).toBe(false);
+    expect(git("status", "--porcelain")).toBe("");
+    expect(git("rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("commits the tracked file and deletes the ignored one directly", async () => {
+    writeTask();
+    fs.writeFileSync(path.join(root, ".gitignore"), `${MEMORY}\n`);
+    git("add", ".gitignore", PLAN);
+    git("commit", "-q", "-m", "init");
+    const head = git("rev-parse", "HEAD");
+
+    const result = await deleteTaskFiles(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+      planText(),
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.message).toContain("Committed deletions");
+      expect(result.message).toContain("Deleted from disk");
+    }
+    expect(fs.existsSync(planAbsolute())).toBe(false);
+    expect(fs.existsSync(memoryAbsolute())).toBe(false);
+    expect(git("status", "--porcelain")).toBe("");
+    expect(git("rev-parse", "HEAD")).not.toBe(head);
+    expect(git("log", "-1", "--format=%s").trim()).toBe(
+      "chore(docs): close demo task",
+    );
+    expect(git("show", "--name-only", "--format=", "HEAD").trim()).toBe(PLAN);
+  });
+
+  it("stops when a task file is untracked and not ignored", async () => {
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.writeFileSync(path.join(root, PLAN), planText());
+    git("add", "-A");
+    git("commit", "-q", "-m", "init");
+
+    // The memory path was never created and is not covered by .gitignore: not in the index, not ignored.
     const result = await deleteTaskFiles(
       root,
       planAbsolute(),
@@ -145,6 +222,26 @@ describe("deleteTaskFiles", () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.message).toContain("not tracked");
+    expect(fs.existsSync(planAbsolute())).toBe(true);
+  });
+
+  it("stops when an untracked and not ignored task file makes the worktree dirty", async () => {
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
+    fs.writeFileSync(path.join(root, PLAN), planText());
+    git("add", "-A");
+    git("commit", "-q", "-m", "init");
+    fs.writeFileSync(path.join(root, MEMORY), "# Memory\n");
+
+    const result = await deleteTaskFiles(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+      planText(),
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.message).toContain("worktree is not clean");
     expect(fs.existsSync(planAbsolute())).toBe(true);
     expect(fs.existsSync(memoryAbsolute())).toBe(true);
   });

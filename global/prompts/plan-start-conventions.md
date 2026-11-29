@@ -23,4 +23,5 @@
 - Phase write permission: while `Discussing`, you may write only the plan and memory; change no code and commit nothing.
 - Status line ownership: `> Workflow status` is written only by commands and `waypoint_message` reports; the model must not edit it by hand.
 - Start decision: words like "implement", "do", or "change" in the user's message are not a start instruction; whether to start depends only on commands, not inferred from context.
-- Discussion wrap-up: when the requirements discussion is done, only report and stop; wait for the human to run `/plan-review`.
+- Keep updating every plan section throughout the discussion: a section that still holds template placeholders is unfinished work, not a signal to wrap up.
+- Treat any plan or memory content you did not write as a human edit: never silently revert or rewrite it; confirm with the human first.

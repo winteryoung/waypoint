@@ -7,9 +7,6 @@ import { describe, expect, it } from "vitest";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
 
-/** The only tracked file allowed to contain CJK. */
-const ALLOWED = new Set(["README.zh-CN.md"]);
-
 /** Extensions treated as binary and skipped even if git tracks them. */
 const BINARY_EXTENSIONS = new Set([
   "png",
@@ -58,11 +55,10 @@ function isTextFile(file: string): boolean {
 }
 
 describe("CJK scan", () => {
-  it("has no CJK outside README.zh-CN.md", () => {
+  it("has no CJK in any tracked or new text file", () => {
     const offenders: string[] = [];
 
     for (const file of listTrackedAndNewFiles()) {
-      if (ALLOWED.has(path.posix.basename(file))) continue;
       if (!isTextFile(file)) continue;
 
       const text = fs.readFileSync(path.join(ROOT, file), "utf8");

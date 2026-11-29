@@ -29,8 +29,7 @@
     "!global/**/*.test.ts"
   ],
   "scripts": {
-    "test": "vitest run",
-    "install:waypoint": "node scripts/install.mjs"
+    "test": "vitest run"
   },
   "dependencies": {
     "@opencode/plugin": "^2.4.2"

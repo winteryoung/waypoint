@@ -1,7 +1,5 @@
 # waypoint
 
-[Chinese](README.zh-CN.md)
-
 Waypoint is an OpenCode plugin that turns a task into a gated workflow: discuss, review the plan, code, review the implementation, capture knowledge, close. Each step is a command, each state lives in the task's plan file, and a gate refuses to run out of order.
 
 ## Why not just prompts?
@@ -83,7 +81,7 @@ The only valid install command is `opencode plugin add opencode-waypoint`. Do **
 | `code` | Gate from `Plan approved` (advances to `Implementing`), then hands coding and testing to a subagent. `--auto-review` starts implementation review automatically after the subagent reports success; `--auto-fast-review` does the same with the fast review. |
 | `code-review` | Gate from `Implementing` (advances to `Implementation review`), then hands the implementation review protocol to the session. `--fast` runs the fast review. |
 | `plan-sediment` | Gate from `Implementation approved`, then hands over the knowledge capture checklist: resolve open items, scan for reusable knowledge, write the captured knowledge, and advance the status. |
-| `plan-close` | Gate from `Knowledge captured`, then deletes the plan and memory with `git rm` and commits the deletion. Runs entirely in code. |
+| `plan-close` | Gate from `Knowledge captured`, then deletes the plan and memory: files tracked by git are removed with `git rm` and the deletion is committed; files ignored by `.gitignore` are deleted directly from disk. Runs entirely in code. |
 
 Only `plan-start` accepts a task argument. Every other command uses the session's active task, and non-empty text is an error pointing back at `/plan-start`.
 
@@ -103,7 +101,7 @@ Only `plan-start` accepts a task argument. Every other command uses the session'
 
 The order is fixed. A command whose gate does not match the current status stops with the next step to run, and never edits the status itself.
 
-## From zero to the first status transition
+## From zero to a closed task
 
 Install the plugin first, then run the following in a project directory.
 
@@ -113,27 +111,22 @@ git init                # only if the project is not a repository yet
 opencode                # start OpenCode inside the project
 ```
 
-Inside the OpenCode session:
+Inside the OpenCode session, the default chain is:
 
-```
-/plan-start hello-waypoint
-```
+1. `/plan-start hello-waypoint` creates `docs/plan/hello-waypoint.md` and `docs/memory/hello-waypoint.md` with status `Discussing`.
+2. Open the plan file, discuss it with the model, and confirm its content. The plan is the surface you agree on: requirements, approach, and scope are filled in while you talk.
+3. `/plan-review` reviews the plan; add `--fast` for the single-round review. The status reads `Plan review` while it runs and `Plan approved` when it passes.
+4. `/code` implements the approved plan. `/code-review` reviews the implementation, with `--fast` for the fast review; `/code --auto-fast-review` merges the two steps.
+5. `/plan-sediment` captures the knowledge and writes `Knowledge captured`.
+6. `/plan-close` deletes the plan and memory and closes the task.
 
-Waypoint creates `docs/plan/hello-waypoint.md` and `docs/memory/hello-waypoint.md`. The plan's status line reads `Discussing`. Describe the task, answer the questions under `## Open decisions`, and fill in `## Requirements` and `## Approach`.
-
-Then run:
-
-```
-/plan-review
-```
-
-The status line becomes `Plan review` while the review runs, and `Plan approved` when it passes. That is the first state transition you can observe. To check it from a shell:
+To check the state from a shell at any point:
 
 ```sh
 grep "Workflow status" docs/plan/hello-waypoint.md
 ```
 
-The next command after an approved plan is `/code`.
+The command and status tables above list each command's arguments and each transition.
 
 ## Model compatibility
 
@@ -143,11 +136,21 @@ Waypoint has been developed and tested only on DeepSeek; other models are untest
 
 - OpenCode only. There is no adapter layer for other hosts.
 - One active task per session. Use another session for another task.
-- `plan-close` requires a clean worktree and plan/memory tracked by git; it commits the deletion for you.
+- `plan-close` requires a clean worktree. Task files tracked by git are deleted with a commit; files ignored by `.gitignore` are deleted directly from disk. Other untracked files still block the close until you add or remove them.
 - The plan and memory live in `docs/plan/` and `docs/memory/`, which this repository ignores for its own tasks; in your project they are ordinary files you commit.
 - Status values were changed to English before the first release; there is no compatibility layer for the old Chinese values.
 - Automatic review depends on the coding subagent calling `waypoint_message`. If it cannot, run `/code-review` yourself.
 - Fast reviews are a single round and deliberately skip fact verification against the repository; use the full review when that matters.
+
+## Releasing
+
+Run the release script from a clean `main` checkout with the full `X.Y.Z` version to publish:
+
+```sh
+node scripts/release.mjs <version>
+```
+
+The script updates `package.json` and `package-lock.json`, commits those two files, creates the annotated tag `v<version>`, publishes to npm, and pushes with tags. A failing step stops the release and reports the steps already completed; nothing is rolled back. The script does not edit this README, so update it by hand when a release changes the documented behavior.
 
 ## License
 

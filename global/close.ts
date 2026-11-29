@@ -8,7 +8,7 @@
  */
 
 import { execFile } from "node:child_process";
-import { realpath } from "node:fs/promises";
+import { realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -316,10 +316,118 @@ async function canonicalPaths(
   return { ok: true, paths: resolved };
 }
 
+type TaskPathState =
+  | { kind: "tracked"; path: string; indexPath: string }
+  | { kind: "ignored"; path: string }
+  | { kind: "untracked"; path: string };
+
 /**
- * Normal deletion: both sections cleared → worktree clean → files tracked →
- * `git rm` → `commit --only`. `planContent` is read by the caller after the status
- * gate passes; this function only checks plain text.
+ * Classify each task file as tracked (with its exact index spelling), ignored by
+ * `.gitignore`, or untracked but not ignored. Only the ignored state may be deleted
+ * from disk directly; tracked files go through `git rm`, and untracked files stop the
+ * close. `git check-ignore -q` exits 0 for ignored, 1 for not ignored, and anything
+ * else is a failure.
+ */
+async function classifyTaskPaths(
+  root: string,
+  paths: string[],
+): Promise<{ ok: true; entries: TaskPathState[] } | { ok: false; message: string }> {
+  const listed = await git(root, ["ls-files", "-z"]);
+  if (listed.code !== 0) {
+    return failure(
+      [
+        `Failed to check whether the files are tracked: \`${listed.command}\``,
+        listed.stderr.trim(),
+        "Stopped without deleting any files.",
+      ]
+        .filter((line) => line.length > 0)
+        .join("\n"),
+    );
+  }
+
+  const tracked = new Map(
+    listed.stdout
+      .split("\0")
+      .filter((item) => item.length > 0)
+      .map((item) => [normalizePath(item), item]),
+  );
+
+  const entries: TaskPathState[] = [];
+  for (const item of paths) {
+    const actual = tracked.get(normalizePath(item));
+    if (actual !== undefined) {
+      entries.push({ kind: "tracked", path: item, indexPath: actual });
+      continue;
+    }
+
+    const ignored = await git(root, ["check-ignore", "-q", "--", item]);
+    if (ignored.code === 0) {
+      entries.push({ kind: "ignored", path: item });
+      continue;
+    }
+    if (ignored.code !== 1) {
+      return failure(
+        [
+          `Failed to check whether the file is ignored: \`${ignored.command}\``,
+          ignored.stderr.trim(),
+          "Stopped without deleting any files.",
+        ]
+          .filter((line) => line.length > 0)
+          .join("\n"),
+      );
+    }
+
+    entries.push({ kind: "untracked", path: item });
+  }
+
+  return { ok: true, entries };
+}
+
+/**
+ * Delete files that `.gitignore` excludes from git; they were never in the index, so
+ * `git rm` would fail. A missing file is reported as already missing instead of an error.
+ */
+async function removeIgnoredPaths(
+  absoluteByPath: Map<string, string>,
+  paths: string[],
+): Promise<
+  | { ok: true; removed: string[]; missing: string[] }
+  | { ok: false; message: string }
+> {
+  const removed: string[] = [];
+  const missing: string[] = [];
+  for (const item of paths) {
+    const absolute = absoluteByPath.get(item);
+    if (absolute === undefined) {
+      return failure(
+        `Cannot resolve the path for \`${item}\`. Stopped without deleting any files.`,
+      );
+    }
+    try {
+      await rm(absolute);
+      removed.push(item);
+    } catch (error) {
+      if ((error as { code?: unknown }).code === "ENOENT") {
+        missing.push(item);
+        continue;
+      }
+      return failure(
+        [
+          `Failed to delete the ignored task file: \`${item}\``,
+          String((error as { message?: unknown }).message ?? error),
+          "Stopped without deleting the remaining files.",
+        ].join("\n"),
+      );
+    }
+  }
+  return { ok: true, removed, missing };
+}
+
+/**
+ * Normal deletion: both sections cleared → worktree clean → each task file classified
+ * as tracked / ignored / untracked → tracked files `git rm` + `commit --only`, ignored
+ * files removed from disk directly, untracked files stop the close. `planContent` is
+ * read by the caller after the status gate passes; this function only checks plain text.
  */
 export async function deleteTaskFiles(
   root: string,
@@ -369,22 +477,73 @@ export async function deleteTaskFiles(
   }
 
   const paths = memory === undefined ? [plan] : [plan, memory];
-  const canonical = await canonicalPaths(root, paths);
-  if (!canonical.ok) return canonical;
+  const classified = await classifyTaskPaths(root, paths);
+  if (!classified.ok) return classified;
 
-  const removed = await removePaths(root, canonical.paths);
-  if (!removed.ok) return removed;
+  const untracked = classified.entries.find((entry) => entry.kind === "untracked");
+  if (untracked !== undefined) {
+    return failure(
+      [
+        `Task file is not tracked: \`${untracked.path}\`.`,
+        "Deleting an untracked file cannot be recovered from git.",
+        "Run `git add` and commit that file first, then run `/plan-close`. Stopped without deleting any files.",
+      ].join("\n"),
+    );
+  }
 
-  const commit = await commitDeletes(root, canonical.paths);
-  if (!commit.ok) return commit;
+  const trackedPaths = classified.entries
+    .filter((entry): entry is Extract<TaskPathState, { kind: "tracked" }> => entry.kind === "tracked")
+    .map((entry) => entry.indexPath);
+  const ignoredPaths = classified.entries
+    .filter((entry): entry is Extract<TaskPathState, { kind: "ignored" }> => entry.kind === "ignored")
+    .map((entry) => entry.path);
 
-  return {
-    ok: true,
-    message: [
-      `Deleted: ${canonical.paths.map((item) => `\`${item}\``).join(", ")}`,
-      commit.message,
-    ].join("\n"),
-  };
+  const absoluteByPath = new Map<string, string>([[plan, planAbsolute]]);
+  if (memory !== undefined && memoryAbsolute !== undefined) {
+    absoluteByPath.set(memory, memoryAbsolute);
+  }
+
+  // Delete ignored files first: if the tracked commit then fails, both files are
+  // already gone, so a rerun takes the repeated-close recovery branch instead of
+  // getting stuck on an ignored file that `canonicalPaths` cannot handle.
+  let directRemoved: string[] = [];
+  let directMissing: string[] = [];
+  if (ignoredPaths.length > 0) {
+    const direct = await removeIgnoredPaths(absoluteByPath, ignoredPaths);
+    if (!direct.ok) return direct;
+    directRemoved = direct.removed;
+    directMissing = direct.missing;
+  }
+
+  const lines: string[] = [];
+  if (trackedPaths.length > 0) {
+    const removed = await removePaths(root, trackedPaths);
+    if (!removed.ok) return removed;
+
+    const commit = await commitDeletes(root, trackedPaths);
+    if (!commit.ok) return commit;
+
+    lines.push(`Deleted: ${trackedPaths.map((item) => `\`${item}\``).join(", ")}`);
+    lines.push(commit.message);
+  }
+
+  if (directRemoved.length > 0) {
+    lines.push(
+      `Deleted from disk (ignored by \`.gitignore\`): ${directRemoved.map((item) => `\`${item}\``).join(", ")}`,
+    );
+  }
+  if (directMissing.length > 0) {
+    lines.push(
+      `Already missing: ${directMissing.map((item) => `\`${item}\``).join(", ")}`,
+    );
+  }
+  if (trackedPaths.length === 0) {
+    lines.push(
+      "No commit was made: ignored task files are not tracked by git.",
+    );
+  }
+
+  return { ok: true, message: lines.join("\n") };
 }
 
 /**

@@ -116,10 +116,32 @@ describe("discussion phase conventions", () => {
     expect(text).toContain("not inferred from context");
   });
 
-  it("only reports and stops once the discussion is done, waiting for /plan-review", () => {
+  it("keeps updating every plan section during the discussion", () => {
     const text = body();
-    expect(text).toContain("when the requirements discussion is done, only report and stop");
-    expect(text).toContain("`/plan-review`");
+    expect(text).toContain(
+      "Keep updating every plan section throughout the discussion",
+    );
+    expect(text).toContain(
+      "a section that still holds template placeholders is unfinished work, not a signal to wrap up",
+    );
+  });
+
+  it("treats content it did not write as a human edit and confirms first", () => {
+    const text = body();
+    expect(text).toContain(
+      "Treat any plan or memory content you did not write as a human edit",
+    );
+    expect(text).toContain("never silently revert or rewrite it");
+    expect(text).toContain("confirm with the human first");
+  });
+
+  it("does not define when the discussion ends", () => {
+    const text = body();
+    expect(text).not.toContain("Discussion wrap-up");
+    expect(text).not.toContain("only report and stop");
+    expect(text).not.toContain(
+      "when the requirements discussion is done",
+    );
   });
 });
 
