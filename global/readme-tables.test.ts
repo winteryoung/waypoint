@@ -30,8 +30,8 @@ const COMMAND_SEQUENCE = [
   CLOSE_COMMAND,
 ];
 
-const COMMANDS_HEADING = "### Commands";
-const STATES_HEADING = "### Workflow states";
+const COMMANDS_HEADING = "## Commands";
+const STATES_HEADING = "## Workflow states";
 
 /** Take the content under a fixed heading, up to the next heading. */
 function section(content: string, heading: string): string {

@@ -94,11 +94,13 @@ describe("registerContextHook", () => {
       markers?: Record<string, unknown>;
       markerReadFailsFor?: string[];
       session?: (sessionID: string) => Promise<{ parentID?: string }>;
+      options?: unknown;
     } = {},
   ): Promise<{ hook: ContextHook; markers: Record<string, unknown> }> {
     let hook: ContextHook | undefined;
     const markers = options.markers ?? {};
     const ctx = {
+      options: options.options ?? {},
       session: {
         hook: async (_name: string, callback: ContextHook) => {
           hook = callback;
@@ -142,6 +144,86 @@ describe("registerContextHook", () => {
     const context = event("ses_test");
 
     await hook(context);
+
+    expect(context.system).toHaveLength(1);
+    expect(context.system[0].text).toContain("# Waypoint plan conventions");
+    expect(context.tools).toHaveProperty("waypoint_message");
+  });
+
+  it("injects the interaction language next to the conventions when configured", async () => {
+    const { hook } = await makeHook({
+      markers: { "active/ses_test": { task: TASK } },
+      options: { language: "Japanese" },
+    });
+    const context = event("ses_test");
+
+    await hook(context);
+
+    expect(context.system).toHaveLength(2);
+    expect(context.system[0].text).toContain("# Waypoint plan conventions");
+    expect(context.system[1].text).toContain("# Interaction language: Japanese");
+    expect(context.system[1].text).toContain("`> Workflow status`");
+  });
+
+  it("adds no language instruction when the option is blank or not a string", async () => {
+    const blank = await makeHook({
+      markers: { "active/ses_test": { task: TASK } },
+      options: { language: "   " },
+    });
+    const blankEvent = event("ses_test");
+    await blank.hook(blankEvent);
+
+    expect(blankEvent.system).toHaveLength(1);
+    expect(blankEvent.system[0].text).toContain("# Waypoint plan conventions");
+
+    const invalid = await makeHook({
+      markers: { "active/ses_test": { task: TASK } },
+      options: { language: 42 },
+    });
+    const invalidEvent = event("ses_test");
+    await invalid.hook(invalidEvent);
+
+    expect(invalidEvent.system).toHaveLength(1);
+    expect(invalidEvent.system[0].text).toContain("# Waypoint plan conventions");
+  });
+
+  it("does not repeat the language instruction across requests", async () => {
+    const { hook } = await makeHook({
+      markers: { "active/ses_test": { task: TASK } },
+      options: { language: "Japanese" },
+    });
+    const context = event("ses_test");
+
+    await hook(context);
+    await hook(context);
+
+    expect(context.system).toHaveLength(2);
+    expect(
+      context.system.filter((part) =>
+        part.text.includes("# Interaction language: Japanese"),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("keeps the conventions when the language prompt cannot be read", async () => {
+    const { hook } = await makeHook({
+      markers: { "active/ses_test": { task: TASK } },
+      options: { language: "Japanese" },
+    });
+    const context = event("ses_test");
+
+    readFileHook.beforeRead = (file) => {
+      if (path.basename(file) === "interaction-language.md") {
+        throw new Error("language prompt boom");
+      }
+    };
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(hook(context)).resolves.toBeUndefined();
+    } finally {
+      readFileHook.beforeRead = undefined;
+      logged.mockRestore();
+    }
 
     expect(context.system).toHaveLength(1);
     expect(context.system[0].text).toContain("# Waypoint plan conventions");

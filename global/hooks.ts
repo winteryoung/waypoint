@@ -9,6 +9,11 @@
 import type { Plugin } from "@opencode/plugin";
 import { PLUGIN_ID, StopError, errorMessage } from "./errors.ts";
 import {
+  DEFAULT_LANGUAGE,
+  renderLanguageInstruction,
+  resolveLanguage,
+} from "./language.ts";
+import {
   fillPrompt,
   readConventions,
   readPrompt,
@@ -107,13 +112,16 @@ async function buildHandoffSummary(
 
 /**
  * `waypoint_message` is only visible in sessions with an activation marker. This
- * session has one → inject the conventions and keep the tool; this session has
- * none but the parent session (only one level is checked) has one → keep the tool
- * only; neither → remove the tool from this request; looking up the parent or
- * reading the parent marker fails → keep the tool (fail open).
+ * session has one → inject the conventions, plus the interaction language
+ * instruction when a non-default language is configured, and keep the tool; this
+ * session has none but the parent session (only one level is checked) has one →
+ * keep the tool only; neither → remove the tool from this request; looking up the
+ * parent or reading the parent marker fails → keep the tool (fail open).
  *
  * A failed read of this session's marker or the conventions throws and stops this
- * request: without the conventions, never let the model run bare.
+ * request: without the conventions, never let the model run bare. A failed read of
+ * the language instruction is logged and skipped, because the conventions alone
+ * still keep the workflow safe.
  * The marker is written by `/plan-start`, removed by `/plan-close`, and reclaimed
  * by `session.deleted`; task files are not checked here.
  */
@@ -157,12 +165,36 @@ export async function registerContextHook(
       );
     }
 
-    const alreadyPresent = event.system.some(
+    const language = resolveLanguage(ctx.options);
+    let languageInstruction: string | undefined;
+    if (language !== DEFAULT_LANGUAGE) {
+      try {
+        const template = await readPrompt("interaction-language.md", "prompt");
+        languageInstruction = renderLanguageInstruction(template, language);
+      } catch (error) {
+        console.error(
+          `[${PLUGIN_ID}] cannot read the interaction language instruction, skipping it:`,
+          error,
+        );
+      }
+    }
+
+    const hasConventions = event.system.some(
       (part) => part.type === "text" && part.text === conventions,
     );
-    if (alreadyPresent) return;
+    const hasLanguage =
+      languageInstruction === undefined ||
+      event.system.some(
+        (part) => part.type === "text" && part.text === languageInstruction,
+      );
+    if (hasConventions && hasLanguage) return;
 
-    event.system.push({ type: "text", text: conventions });
+    if (!hasConventions) {
+      event.system.push({ type: "text", text: conventions });
+    }
+    if (languageInstruction !== undefined && !hasLanguage) {
+      event.system.push({ type: "text", text: languageInstruction });
+    }
   });
 }
 
