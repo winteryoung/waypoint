@@ -6,7 +6,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/winteryoung/waypoint"
+    "url": "git+https://github.com/winteryoung/waypoint.git"
   },
   "keywords": [
     "opencode",
