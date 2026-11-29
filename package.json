@@ -16,6 +16,9 @@
     "code-review",
     "ai-agents"
   ],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/"
+  },
   "exports": {
     ".": "./global/index.ts"
   },
