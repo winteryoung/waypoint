@@ -22,15 +22,15 @@ To install from a clone instead, clone the repository and run `node scripts/inst
 
 ## Interaction language
 
-By default the assistant replies in English and writes plan and memory body text in English. To use another language the model supports, use the object form of the plugin entry in `opencode.json` and set `language`; any non-empty language name works. Plan and memory headings, the plan's `> Workflow status` line, code, comments, commits, documentation, and machine-read report fields stay English.
+By default the assistant replies in English and writes plan and memory body text in English. To use another language the model supports, pass its name:
 
-```json
-{
-  "plugins": [
-    { "package": "opencode-waypoint", "options": { "language": "<language>" } }
-  ]
-}
+```sh
+npx opencode-waypoint language "Chinese"
 ```
+
+The value is not a setting the editor interprets: it is handed to the model as text and the model replies in the language it names. Use the name the model would recognize, such as `Chinese`, `Spanish`, or `French`; it is passed through verbatim, so any non-empty name works. Run the command without a language to print the current value (`(not set)` when none is configured). It edits your global OpenCode config and keeps your other settings.
+
+Plan and memory headings, the plan's `> Workflow status` line, code, comments, commits, documentation, and machine-read report fields stay English.
 
 ## Commands
 

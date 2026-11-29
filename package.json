@@ -24,15 +24,21 @@
   },
   "main": "./global/index.ts",
   "types": "./global/index.ts",
+  "bin": {
+    "opencode-waypoint": "./bin/waypoint.mjs"
+  },
   "files": [
     "global",
-    "!global/**/*.test.ts"
+    "!global/**/*.test.ts",
+    "bin",
+    "!bin/**/*.test.mjs"
   ],
   "scripts": {
     "test": "vitest run"
   },
   "dependencies": {
-    "@opencode/plugin": "^2.4.2"
+    "@opencode/plugin": "^2.4.2",
+    "jsonc-parser": "^3.3.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
