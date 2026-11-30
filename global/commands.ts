@@ -60,6 +60,7 @@ export const CLOSE_COMMAND = "plan-close";
 export const CODE_AUTO_REVIEW_FLAG = "--auto-review";
 export const CODE_AUTO_FAST_REVIEW_FLAG = "--auto-fast-review";
 export const FAST_REVIEW_FLAG = "--fast";
+export const SEDIMENT_CONSERVATIVE_FLAG = "--conservative";
 
 /** Commands without switches accept no remaining text; the error points at `/plan-start`. */
 function rejectTaskArgument(command: string, raw: string): void {
@@ -115,33 +116,48 @@ function parseCodeArguments(raw: string): CodeArguments {
   return { ok: true, autoReview, autoFastReview };
 }
 
+type SingleFlagArguments =
+  | { ok: true; enabled: boolean }
+  | { ok: false; kind: "unknown"; token: string }
+  | { ok: false; kind: "text"; token: string };
+
+/** Commands with one optional switch share this parser; repeats count once and the caller words the failures. */
+function parseSingleFlag(raw: string, flag: string): SingleFlagArguments {
+  const tokens = raw.match(/\S+/g) ?? [];
+  let enabled = false;
+
+  for (const token of tokens) {
+    if (token === flag) {
+      enabled = true;
+      continue;
+    }
+    if (token.startsWith("--")) {
+      return { ok: false, kind: "unknown", token };
+    }
+    return { ok: false, kind: "text", token };
+  }
+
+  return { ok: true, enabled };
+}
+
 type FastArguments =
   | { ok: true; fast: boolean }
   | { ok: false; reason: string };
 
 /** `/plan-review` and `/code-review` only accept a standalone `--fast`; repeats count once. */
 function parseFastArguments(raw: string): FastArguments {
-  const tokens = raw.match(/\S+/g) ?? [];
-  let fast = false;
-
-  for (const token of tokens) {
-    if (token === FAST_REVIEW_FLAG) {
-      fast = true;
-      continue;
-    }
-    if (token.startsWith("--")) {
-      return {
-        ok: false,
-        reason: `Unknown argument \`${token}\`; only \`${FAST_REVIEW_FLAG}\` is supported.`,
-      };
-    }
+  const parsed = parseSingleFlag(raw, FAST_REVIEW_FLAG);
+  if (parsed.ok) return { ok: true, fast: parsed.enabled };
+  if (parsed.kind === "unknown") {
     return {
       ok: false,
-      reason: `Does not accept a task argument (received \`${token}\`); it only uses the current session's active task.`,
+      reason: `Unknown argument \`${parsed.token}\`; only \`${FAST_REVIEW_FLAG}\` is supported.`,
     };
   }
-
-  return { ok: true, fast };
+  return {
+    ok: false,
+    reason: `Does not accept a task argument (received \`${parsed.token}\`); it only uses the current session's active task.`,
+  };
 }
 
 /** Parse failures match the other commands: point at `/plan-start` and send no handoff. */
@@ -208,6 +224,11 @@ export async function rewriteStatusAfterReread(
   }
 }
 
+/** The handoff sees one document: each part trimmed at the end and joined by a blank line. */
+function joinPromptParts(parts: readonly string[]): string {
+  return parts.map((part) => part.replace(/\s+$/, "")).join("\n\n");
+}
+
 /** After the gate passes, rewrite the status line only when advancing; stop if the prompt is unreadable, before changing the status. */
 export async function runTransitionCommand(
   ctx: Plugin.Context,
@@ -228,9 +249,7 @@ export async function runTransitionCommand(
   const appended = await Promise.all(
     (step.appendPromptFiles ?? []).map((file) => readPrompt(file, "prompt")),
   );
-  const template = [mainTemplate, ...appended]
-    .map((part) => part.replace(/\s+$/, ""))
-    .join("\n\n");
+  const template = joinPromptParts([mainTemplate, ...appended]);
 
   let advancedStatus: string | undefined;
   if (decision.next !== undefined) {
@@ -372,7 +391,16 @@ export async function sedimentTask(
   ctx: Plugin.Context,
   input: CommandInput,
 ): Promise<void> {
-  rejectTaskArgument(SEDIMENT_COMMAND, input.prompt.text);
+  const parsed = parseSingleFlag(input.prompt.text, SEDIMENT_CONSERVATIVE_FLAG);
+  if (!parsed.ok && parsed.kind === "text") {
+    rejectTaskArgument(SEDIMENT_COMMAND, input.prompt.text);
+  }
+  if (!parsed.ok) {
+    throw new StopError(
+      `\`/${SEDIMENT_COMMAND}\` Unknown argument \`${parsed.token}\`; only \`${SEDIMENT_CONSERVATIVE_FLAG}\` is supported. Run \`/plan-start <task>\` to activate a task, then run \`/${SEDIMENT_COMMAND}\`.`,
+    );
+  }
+  const conservative = parsed.enabled;
   const { projectRoot, target } = await resolveTaskContext(ctx, input);
 
   const originalPlan = await readPlanOrStop(target.planAbsolute);
@@ -383,6 +411,10 @@ export async function sedimentTask(
   }
 
   const sedimentTemplate = await readPrompt("plan-sediment.md", "prompt");
+  const appended = conservative
+    ? [await readPrompt("plan-sediment-conservative.md", "prompt")]
+    : [];
+  const template = joinPromptParts([sedimentTemplate, ...appended]);
   // The template ships with the plugin; the handoff gives an absolute path so the model can read it inside the user's project.
   const planTemplatePath = path.join(
     pluginDirectory(),
@@ -401,7 +433,7 @@ export async function sedimentTask(
   try {
     await ctx.session.synthetic({
       sessionID: input.sessionID,
-      text: fillPrompt(sedimentTemplate, {
+      text: fillPrompt(template, {
         task: target.task,
         plan: target.planAbsolute,
         memory: target.memoryAbsolute,
@@ -409,7 +441,7 @@ export async function sedimentTask(
         template: planTemplatePath,
         status: SEDIMENT_STATUS,
       }),
-      description: summarizePrompt(sedimentTemplate),
+      description: summarizePrompt(template),
       resume: true,
       delivery: "queue",
     });

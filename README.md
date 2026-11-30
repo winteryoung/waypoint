@@ -40,7 +40,7 @@ Plan and memory headings, the plan's `> Workflow status` line, code, comments, c
 | `plan-review` | Gate from `Discussing`, then hands the plan review protocol to the session. `--fast` runs a single-round review without a subagent. |
 | `code` | Gate from `Plan approved` (advances to `Implementing`), then hands coding and testing to a subagent. `--auto-review` starts implementation review automatically after the subagent reports success; `--auto-fast-review` does the same with the fast review. |
 | `code-review` | Gate from `Implementing` (advances to `Implementation review`), then hands the implementation review protocol to the session. `--fast` runs the fast review. |
-| `plan-sediment` | Gate from `Implementation approved`, then hands over the knowledge capture checklist: resolve open items, scan for reusable knowledge, write the captured knowledge, and advance the status. |
+| `plan-sediment` | Gate from `Implementation approved`, then hands over the knowledge capture checklist: resolve open items, scan for reusable knowledge, write the captured knowledge, and advance the status. `--conservative` defaults to capturing nothing: a candidate is only listed when it passes the landing criteria and is backed by an error that actually happened in this task or a rule the human stated; everything else is neither listed nor asked about. |
 | `plan-close` | Gate from `Knowledge captured`, then deletes the plan and memory: files tracked by git are removed with `git rm` and the deletion is committed; files ignored by `.gitignore` are deleted directly from disk. Runs entirely in code. |
 
 Only `plan-start` accepts a task argument. Every other command uses the session's active task, and non-empty text is an error pointing back at `/plan-start`.

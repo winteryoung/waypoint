@@ -2683,6 +2683,7 @@ describe("sedimentTask", () => {
     const synthetic: Array<{
       text: string;
       resume?: boolean;
+      description?: string;
       delivery?: unknown;
     }> = [];
     const compacted: Array<{ sessionID: string; delivery?: unknown }> = [];
@@ -2764,6 +2765,76 @@ describe("sedimentTask", () => {
       path.join(HERE, "templates", "plan.md"),
     );
     expect(synthetic[0].text).not.toContain("global/templates");
+    expect(fs.readFileSync(planPath, "utf8")).toBe(content);
+  });
+
+  it("appends the conservative rules after the standard checklist on --conservative", async () => {
+    const planPath = path.join(root, PLAN);
+    const content = planText("Implementation approved");
+    fs.writeFileSync(planPath, content);
+    const { ctx, input, synthetic } = makeContext({
+      prompt: " --conservative ",
+    });
+
+    await expect(sedimentTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].description).toBe("Capture knowledge");
+    const text = synthetic[0].text;
+    // The shared steps appear exactly once: the conservative file only overrides the step 2 threshold.
+    expect(text).toContain("## 1. Resolve open items");
+    expect(text).toContain("### Landing criteria");
+    expect(text).toContain("## 3. Report");
+    expect(text).toContain("Conservative knowledge capture");
+    expect(text).toContain("Strong-reason threshold");
+    expect(text).toContain("an error actually happened while working on this task");
+    expect(text).toContain("the human explicitly stated this rule during this task");
+    expect(text.indexOf("## 2. Scan for knowledge")).toBeLessThan(
+      text.indexOf("# Conservative knowledge capture"),
+    );
+    expect(text).not.toContain("<task>");
+    expect(fs.readFileSync(planPath, "utf8")).toBe(content);
+  });
+
+  it("stays text-identical to the standard checklist without the flag", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementation approved"));
+    const { ctx, input, synthetic } = makeContext();
+
+    await expect(sedimentTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].description).toBe("Capture knowledge");
+    expect(synthetic[0].text).not.toContain("Conservative knowledge capture");
+    expect(synthetic[0].text).not.toContain("Strong-reason threshold");
+  });
+
+  it("treats a repeated --conservative as one flag and rejects unknown or text arguments", async () => {
+    const planPath = path.join(root, PLAN);
+    const content = planText("Implementation approved");
+    fs.writeFileSync(planPath, content);
+
+    const repeated = makeContext({
+      prompt: "--conservative --conservative",
+    });
+    await expect(
+      sedimentTask(repeated.ctx, repeated.input),
+    ).resolves.toBeUndefined();
+    expect(repeated.synthetic).toHaveLength(1);
+    expect(
+      repeated.synthetic[0].text.split("Conservative knowledge capture"),
+    ).toHaveLength(2);
+
+    const unknown = makeContext({ prompt: "--strict" });
+    await expect(sedimentTask(unknown.ctx, unknown.input)).rejects.toThrow(
+      "Unknown argument",
+    );
+    expect(unknown.synthetic).toEqual([]);
+
+    const text = makeContext({ prompt: TASK });
+    await expect(sedimentTask(text.ctx, text.input)).rejects.toThrow(
+      "/plan-start",
+    );
+    expect(text.synthetic).toEqual([]);
     expect(fs.readFileSync(planPath, "utf8")).toBe(content);
   });
 

@@ -81,7 +81,7 @@ export default Plugin.define({
         makeCommand(
           ctx,
           SEDIMENT_COMMAND,
-          "Check that implementation review passed, then hand the knowledge capture checklist to the current session; a human commits the capture",
+          "Check that implementation review passed, then hand the knowledge capture checklist to the current session; `--conservative` lists only candidates backed by an error that happened in this task or a rule the human stated; a human commits the capture",
           sedimentTask,
         ),
       );
