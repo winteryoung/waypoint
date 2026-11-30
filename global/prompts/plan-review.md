@@ -16,7 +16,7 @@ Review the plan by the protocol below; the only conclusions are "pass" or "fail"
 ## Reading discipline
 
 - The plan and memory are the review targets; read them in full every round.
-- For all other files, read only two kinds: those named in the touch-point table as to be changed or inspected, and those the criteria point at directly (such as `AGENTS.md`, or implementations cited by external contracts). Do not sweep directories.
+- For all other files, read only two kinds: those the plan's touch-point table points at, and those the criteria point at directly (such as `AGENTS.md`, or implementations cited by external contracts). Do not sweep directories.
 - When context is needed, files of 300 lines or fewer may be read in full; for files over 300 lines take line ranges by symbol, not the whole file.
 - Never re-read the same file in full across rounds: use the conclusions in the review record for parts already reviewed, and read only the ranges affected by this round's fixes.
 
@@ -26,7 +26,7 @@ Review the plan by the protocol below; the only conclusions are "pass" or "fail"
   - Round: which review round.
   - Conclusion: `pass` or `fail`.
   - Blockers: the blockers listed this round, each keeping its location, reason, and fix.
-  - Files touched by this round's fixes: paths as listed in the plan's touch-point table.
+  - Files touched by this round's fixes: the paths actually changed in this round's fixes.
   - Reviewed scope: the files already read and the criterion numbers.
 - On a rerun, inject these five items into the subagent prompt; the subagent reviews only the blockers and "files touched by this round's fixes", and treats everything else as already reviewed without re-reading it.
 - The first round has no review record, so walk the full protocol once. There is no commit boundary between rounds, so do not promise a "precise new diff": the baseline for incremental review is the previous round's blockers and the list of reviewed files.
@@ -39,7 +39,7 @@ Check each item; if any does not hold, the review fails:
 2. The approach is executable: it can land with the existing repository structure and tools, with no gaps between steps.
 3. Rollback cost: problems can be rolled back at an acceptable cost, and this is fully written down.
 4. Conflicts with existing rules: it does not violate `AGENTS.md`, the plan conventions, or existing external contracts.
-5. Scope and contracts are complete: touch points cover the approach, and contracts state compatibility and the migration or rollback path.
+5. Scope and contracts are complete: the scope is self-consistent, and contracts state compatibility and the migration or rollback path.
 6. Facts match the repository: cited files, commands, and behavior match the actual repository.
 
 ## Output
@@ -51,7 +51,6 @@ Check each item; if any does not hold, the review fails:
 ## Main agent handling
 
 - After receiving the subagent conclusion, for any judgment that cannot be answered from the material at hand — "is there anywhere else", "is this the only one", "is it consistent" — the main agent performs its own read-only search limited to the symbols, constants, copy, and rules involved in the change; do not treat the subagent's coverage as the whole picture.
-- When fixing blockers, search for similar places first: inside this plan's touch points, include them all in the same fix; outside the touch points, only list suggestions for the human.
 - Items for the human always go into the plan's `## Open decisions`; do not list them only in the conversation; maintain that section by the plan conventions afterwards, and list them in the report too.
 - After passing, fix only non-semantic items you can decide (docs, comments, tests, obvious typos); if behavior must change, this round cannot land in the passed state, so do not call the tool, stay in `Plan review`, and ask the human to rerun `/plan-review`.
 - Apply the appended conclusion conventions before reporting: fix what you can decide, escalate what needs a human trade-off, and decide `pass` or `fail` by the post-fix risk judgment. On `fail`, state the residual risk and why a rerun is recommended; do not start a rerun yourself. Before reporting, run the self-check in `### Pre-handoff self-check`.

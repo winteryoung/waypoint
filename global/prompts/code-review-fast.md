@@ -12,7 +12,7 @@ The conventions appended at the end define the conclusion, status, and reporting
 Read only:
 
 - `git diff HEAD` and untracked new files
-- the plan's `## Scope` and `## External contracts`, and memory
+- the plan's `## Requirements`, `## Scope`, and `## External contracts`, and memory
 
 Forbidden:
 
@@ -23,7 +23,7 @@ If the diff is not enough to decide, stop and escalate to full review: report wh
 
 ## Fast review checklist
 
-- F1 Scope/contract: only files inside the plan's touch points are changed, with no out-of-scope behavior; external shapes match `## External contracts`, and compatibility and migration are handled. (maps to full criteria 1, 2, and 3)
+- F1 Scope/contract: no behavior outside the plan's `## Requirements` or `## External contracts`, nothing in `## Scope / Not doing` is touched, and there are no unrelated drive-by changes; external shapes match `## External contracts`, and compatibility and migration are handled. (maps to full criteria 1, 2, and 3)
 - F2 Local correctness of the diff: the changed normal path, empty and exceptional inputs, boundary values, and error paths and messages hold; it does not depend on an unstated call order or concurrency precondition. (maps to full criterion 5)
 - F3 Test coverage: changed behavior has tests, assertions land on behavior, and tests move with the change. (maps to full criterion 11)
 

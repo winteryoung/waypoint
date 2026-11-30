@@ -39,8 +39,8 @@ When the worktree has changes, the subagent gets the scope as follows; when the 
 
 Only judge whether the implementation deviates from the plan's settled scope, goal, and external contracts, plus implementation defects:
 
-1. Scope creep: files outside the plan's touch points were changed, or out-of-scope behavior was introduced.
-2. Omission: a touch point, external contract, or acceptance item in the plan was not implemented.
+1. Scope creep: behavior outside `## Requirements` or `## External contracts` is introduced, `## Scope / Not doing` is touched, or unrelated drive-by changes (refactoring, formatting, dependency changes) are mixed in; changing a file outside the touch-point list does not by itself fail.
+2. Omission: a `## Requirements` item, an `## External contracts` row, or a necessary mechanism named in `## Approach` is missing; an unchanged file listed in the touch-point table does not by itself fail.
 3. Contract drift: external shapes differ from `## External contracts`, or compatibility and migration were not implemented.
 4. Implicit assumptions: the code depends on an unstated environment, data, call order, or concurrency precondition.
 5. Correctness and boundaries: whether the normal path, empty and exceptional inputs, boundary values, error paths, and messages hold.
@@ -65,7 +65,6 @@ Problems with the plan's scope, goal, and contracts are only listed as suggestio
 ## Main agent handling
 
 - After receiving the subagent conclusion, for any judgment that cannot be answered from the material at hand — "is there anywhere else", "is this the only one", "is it consistent" — the main agent performs its own read-only search limited to the symbols, constants, copy, and rules involved in the change; do not treat the subagent's coverage as the whole picture.
-- When fixing blockers, search for similar places first: inside this plan's touch points, include them all in the same fix; outside the touch points, only list suggestions for the human.
 - Items for the human always go into the plan's `## Open decisions`; do not list them only in the conversation; maintain that section by the plan conventions afterwards, and list them in the report too.
 - After passing, fix only non-semantic items you can decide (docs, comments, tests, obvious typos); if behavior must change, this round cannot land in the passed state, so do not call the tool, stay in `Implementation review`, and ask the human to rerun `/code-review`.
 - Rerun tests whenever code changed; if tests fail, report and stop, leave the status unchanged, and do not report pass.

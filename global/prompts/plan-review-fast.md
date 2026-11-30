@@ -24,7 +24,7 @@ Reading the plan, memory, and normative text is not forbidden fact verification.
 
 ## Fast review checklist
 
-- F1 Goal/scope (including requirements): the goal and requirements can be judged by observable results; touch points cover the approach and introduce no out-of-scope behavior. (maps to full criteria 1 and 5)
+- F1 Goal/scope (including requirements): the goal and requirements can be judged by observable results; the scope introduces no out-of-scope behavior. (maps to full criteria 1 and 5)
 - F2 Logic is executable: it can land with the existing repository structure and tools, with no gaps between steps. (maps to full criterion 2)
 - F3 Rules/contracts: it does not violate `AGENTS.md`, the plan conventions, or existing external contracts; contracts state compatibility and the migration or rollback path. (maps to full criterion 4)
 

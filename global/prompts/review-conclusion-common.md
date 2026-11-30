@@ -6,6 +6,7 @@ These conventions are shared by every review mode; the reading scope, checklist,
 
 - Before reporting any conclusion, fix them all at once — every blocker you can decide in the review target — then recheck only the changed parts. Do not hand back a blocker you could have fixed yourself.
 - Escalate only a real fork that needs a human trade-off: write the problem and options into the plan's `## Open decisions` and count it as a blocker. An obvious, low-risk decision is yours to make, even when it touches the goal, scope, or external contracts.
+- When fixing blockers, search for similar places first and include them all in the same fix; the radius is bounded by the files actually changed this round. When a fix must go beyond that radius, explain the reason in the report.
 
 ## Verdict by post-fix risk
 

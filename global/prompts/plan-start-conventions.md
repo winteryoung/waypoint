@@ -14,7 +14,7 @@
 - `## Approach`: only the skeleton of the change: a one-sentence overview plus one or two sentences of conclusion per mechanism (a judgment or constraint that can be described on its own; one mechanism spanning several files counts as one place, defined in A and only referenced in B). Implementation mechanism, call path and reuse belong to this section. Do not explain reasons, do not restate the current state, do not list details or steps, and keep it readable in 2 minutes; reasons and rejected options go to memory, and content unrelated to this section is not written.
 - `## Scope`: boundaries only (not doing / touch points), no reasons; a table per part.
   - Not doing: what this task explicitly will not touch, one per line; if it is a real rejected alternative, write the reason in memory.
-  - Touch points: the coding agent's file whitelist, one file per line; change only the listed files; tests are part of the implementation.
+  - Touch points: expected places to change, one file per line; the list is neither complete nor binding — a listed file may stay unchanged, and a requirement may need changes outside the list; tests are part of the implementation.
 - `## External contracts`: optional section; delete it entirely when no external shape is touched; write each shape once; surface ∈ API / page / data / external resource / tool·CLI / configuration, compatibility ∈ compatible / added / breaking; a breaking change states its migration or rollback path.
 - `## Follow-ups`: outside this plan, to be discussed after execution; one per line, not promised and not in scope; when there are none, write `- None`.
 

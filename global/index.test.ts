@@ -776,6 +776,11 @@ describe("plugin setup", () => {
     expect(codeFast).toContain("Run only tests directly related to the change");
     expect(codeFast).toContain("not the full suite");
     expect(codeFast).toContain("escalate to full review");
+    // Fast implementation review reads requirements and judges scope by requirements, contracts, and not-doing, not the file list.
+    expect(codeFast).toContain("the plan's `## Requirements`, `## Scope`, and `## External contracts`");
+    expect(codeFast).toContain("no behavior outside the plan's `## Requirements` or `## External contracts`");
+    expect(codeFast).toContain("no unrelated drive-by changes");
+    expect(codeFast).not.toContain("only files inside the plan's touch points are changed");
   });
 
   it("defines the conclusion rules once in the shared template", () => {
@@ -793,6 +798,9 @@ describe("plugin setup", () => {
     expect(shared).toContain("residual risk and why a rerun is recommended");
     // Normal mode may pass on its own after fixing a subagent fail, by the same risk rule.
     expect(shared).toContain("may report `pass` itself");
+    // The fix radius is defined only here; mode prompts must not restate it.
+    expect(shared).toContain("the radius is bounded by the files actually changed this round");
+    expect(shared).toContain("explain the reason in the report");
 
     // The four main prompts keep only their own reading scope, checklist, review record, and output format.
     for (const file of [
@@ -807,6 +815,9 @@ describe("plugin setup", () => {
       expect(content).not.toContain("obvious, low-risk decision is yours to make");
       expect(content).not.toContain('not "no blockers remain"');
       expect(content).not.toContain("reported as items for the human");
+      // The fix-radius rule lives only in the shared template.
+      expect(content).not.toContain("search for similar places first");
+      expect(content).not.toContain("only list suggestions for the human");
     }
   });
 
@@ -861,6 +872,43 @@ describe("plugin setup", () => {
     // Criterion 12's file-level threshold constrains only code files, not docs or templates.
     expect(criteria).toContain("about 400 non-blank lines");
     expect(criteria).toContain("only to code files");
+    // Scope and omission are anchored on requirements, contracts, and not-doing, not the touch-point file list.
+    expect(criteria).toContain("behavior outside `## Requirements` or `## External contracts`");
+    expect(criteria).toContain("`## Scope / Not doing` is touched");
+    expect(criteria).toContain("unrelated drive-by changes");
+    expect(criteria).toContain("changing a file outside the touch-point list does not by itself fail");
+    expect(criteria).toContain("a necessary mechanism named in `## Approach`");
+    expect(criteria).toContain("an unchanged file listed in the touch-point table does not by itself fail");
+    expect(criteria).not.toContain("files outside the plan's touch points were changed");
+  });
+
+  it("keeps plan review scope self-consistent without requiring touch points to cover the approach", () => {
+    function prompt(file: string): string {
+      return fs.readFileSync(path.join(HERE, "prompts", file), "utf8");
+    }
+
+    const planReview = prompt("plan-review.md");
+    const planFast = prompt("plan-review-fast.md");
+    const conventions = prompt("plan-start-conventions.md");
+
+    // Touch points are an expectation, not a file whitelist.
+    expect(conventions).toContain("the list is neither complete nor binding");
+    expect(conventions).toContain("a listed file may stay unchanged");
+    expect(conventions).toContain("a requirement may need changes outside the list");
+    expect(conventions).not.toContain("file whitelist");
+
+    expect(planReview).toContain(
+      "Scope and contracts are complete: the scope is self-consistent, and contracts state compatibility and the migration or rollback path.",
+    );
+    expect(planReview).not.toContain("touch points cover the approach");
+    expect(planReview).toContain(
+      "Files touched by this round's fixes: the paths actually changed in this round's fixes.",
+    );
+    expect(planReview).not.toContain("paths as listed in the plan's touch-point table");
+
+    expect(planFast).toContain("the goal and requirements can be judged by observable results");
+    expect(planFast).toContain("the scope introduces no out-of-scope behavior");
+    expect(planFast).not.toContain("touch points cover the approach");
   });
 
   it("tells both reviews to read only what the plan or the criteria point to", () => {
@@ -874,7 +922,7 @@ describe("plugin setup", () => {
     );
 
     expect(planReview).toContain("The plan and memory are the review targets; read them in full every round");
-    expect(planReview).toContain("named in the touch-point table");
+    expect(planReview).toContain("the plan's touch-point table points at");
     expect(planReview).toContain("300 lines");
     expect(planReview).toContain("line ranges by symbol");
     expect(planReview).toContain("Never re-read the same file in full across rounds");
