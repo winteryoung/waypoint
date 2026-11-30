@@ -7,7 +7,7 @@
 - repository root: `<root>`
 - plan template: `<template>`
 
-Follow the order below; stop if a step is not finished and do not skip ahead. Except for the paths written in steps 1 and 2 and the status line in step 3, change no files; do not `git add`, `git commit`, or `git push`. Wrap every path argument in double quotes so a path containing spaces is not split.
+Follow the order below; stop if a step is not finished and do not skip ahead. Except for the paths written in steps 1 and 2 and the status line in step 3, change no files. Default: do not `git add`, `git commit`, or `git push`. When the human asks you to commit, do it for that request only — it does not become your default afterwards — and stage only the paths the request covers; if those are unclear, ask first. Wrap every path argument in double quotes so a path containing spaces is not split.
 
 ## 1. Resolve open items
 
@@ -57,11 +57,11 @@ First give the candidates one by one: present them to the user one by one, write
 
 - Report: list the paths actually written and each piece of knowledge's destination (content → destination), plus anything unverified or left over; when the user cancels knowledge capture, state truthfully that no knowledge content was written.
 - Change the plan's `> Workflow status` from `<status>` to `Knowledge captured`: change only the value on that line, leaving every other byte untouched. This step is a mechanical wrap-up; once done, knowledge capture counts as complete.
-- Remind the user: after checking this change (knowledge capture + status line), commit it themselves. `/plan-sediment` never runs `add` or `commit`.
-- After the user commits, run `/plan-close` to delete the task files; without a commit, `/plan-close` is stopped by the clean-worktree check.
+- Remind the user: after checking this change (knowledge capture + status line), commit it themselves, or tell you to commit for them. When they ask, stage only the plan and memory files and commit; that request covers that commit only. Committing never happens automatically as a wrap-up action; `/plan-sediment` never runs `add` or `commit` on its own initiative.
+- After the commit (the user's own, or the one they asked you to make), run `/plan-close` to delete the task files; without a commit, `/plan-close` is stopped by the clean-worktree check.
 
 ## Stop and report
 
 - If any write fails: stop immediately and print the full error and path; do not roll back automatically and do not continue to the next step.
-- Do not commit knowledge capture: the user does `add` and `commit`; you only write files and change the status line.
+- Do not commit knowledge capture on your own initiative: the user does `add` and `commit`, or asks you to stage the two task files and commit for that request only; otherwise you only write files and change the status line.
 - Writing the status line as `Knowledge captured` is the wrap-up action, not something to do early; when the user has not committed, `/plan-close` refuses to delete, which is expected behavior, so do not work around it.

@@ -20,4 +20,4 @@ The conventions below define implementation review status and reporting; the cri
 ## Constraints
 
 - Never edit the plan's `> Workflow status` line by hand.
-- Do not `git add`, `git commit`, or `git push`.
+- Default: do not `git add`, `git commit`, or `git push`. When the human asks you to commit, do it for that request only — it does not become your default afterwards — and stage only the paths the request covers; if those are unclear, ask first.

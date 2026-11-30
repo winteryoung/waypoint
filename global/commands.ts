@@ -435,7 +435,7 @@ async function reportCloseSuccess(
     text: [
       message,
       "",
-      "The above is the result of `/plan-close`. Relay only these facts to the user; do not read, modify, commit, or delete any files.",
+      "The above is the result of `/plan-close`. Relay only these facts to the user; as part of this report, do not read, modify, commit, or delete any files.",
     ].join("\n"),
     description: summarizePrompt(message),
     resume: true,

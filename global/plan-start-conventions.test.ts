@@ -125,10 +125,15 @@ describe("discussion phase conventions", () => {
     expect(body()).not.toContain("Plan review");
   });
 
-  it("may write only the plan and memory, change no code, and commit nothing", () => {
-    expect(body()).toContain("may write only the plan and memory");
-    expect(body()).toContain("change no code");
-    expect(body()).toContain("commit nothing");
+  it("may write only the plan and memory, change no code, and commits only when asked", () => {
+    const text = body();
+    expect(text).toContain("may write only the plan and memory");
+    expect(text).toContain("change no code");
+    expect(text).toContain(
+      "Default: do not `git add`, `git commit`, or `git push`",
+    );
+    expect(text).toContain("do it for that request only");
+    expect(text).toContain("stage only the paths the request covers");
   });
 
   it("writes the status line only from commands and waypoint_message reports", () => {
