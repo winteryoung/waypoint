@@ -11,7 +11,7 @@ The conventions appended at the end define the conclusion, status, and reporting
 
 Read only:
 
-- `git diff HEAD` and untracked new files
+- the scope fixed by the plan's `> Review baseline:` line: `git diff <value>` plus the untracked new files listed by `git status`, excluding this task's `docs/plan/<task>.md` and `docs/memory/<task>.md`
 - the plan's `## Requirements`, `## Scope`, and `## External contracts`, and memory
 
 Forbidden:
@@ -19,7 +19,7 @@ Forbidden:
 - Do not read unchanged implementation source, follow call chains, or do a repo-wide search or consistency audit
 - use the repository implementation to disprove the diff's self-description
 
-If the diff is not enough to decide, stop and escalate to full review: report why and ask the human to rerun `/code-review`; do not guess.
+If the diff is not enough to decide, stop and escalate to full review: report why and ask the human to rerun `/code-review`; do not guess. If the baseline line is missing, empty, or not a commit git can resolve (such as the `unavailable` marker), do not conclude either: report why and ask the human to rerun `/code-review`.
 
 ## Fast review checklist
 

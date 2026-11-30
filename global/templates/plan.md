@@ -3,6 +3,7 @@
 > Memory: `docs/memory/<task>.md`
 
 > Workflow status: <status>
+> Review baseline: <baseline>
 
 ## Goal
 

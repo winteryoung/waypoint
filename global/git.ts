@@ -69,6 +69,17 @@ export async function git(root: string, args: string[]): Promise<GitRun> {
   }
 }
 
+/**
+ * The commit `HEAD` points at; undefined when git cannot resolve it (no
+ * repository, or a repository without a commit yet). Callers decide the fallback.
+ */
+export async function readHeadCommit(root: string): Promise<string | undefined> {
+  const result = await git(root, ["rev-parse", "HEAD"]);
+  if (result.code !== 0) return undefined;
+  const commit = result.stdout.trim();
+  return commit.length > 0 ? commit : undefined;
+}
+
 export function normalizePath(value: string): string {
   const normalized = value.replaceAll("\\", "/").replace(/\/+$/, "");
   return CASE_INSENSITIVE_PATHS ? normalized.toLowerCase() : normalized;

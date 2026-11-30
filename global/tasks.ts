@@ -10,7 +10,7 @@ import type { Plugin } from "@opencode/plugin";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { StopError, describeFsError, errorMessage, isErrno } from "./errors.ts";
-import { checkCommittedPaths } from "./git.ts";
+import { checkCommittedPaths, readHeadCommit } from "./git.ts";
 import {
   TASK_ID_PATTERN,
   equalsPath,
@@ -44,6 +44,13 @@ import {
 } from "./status.ts";
 
 export const NO_FILES_CREATED = "Stopped without creating any task files.";
+
+/**
+ * Written into the plan's `> Review baseline:` line when git cannot resolve a
+ * commit at task start; the review prompts treat it as a missing baseline.
+ */
+export const MISSING_BASELINE = "unavailable";
+
 const INITIAL_STATUS = PLAN_DISCUSSION_STATUS;
 
 /** Validate that the resolved target still sits inside the project's plan / memory directories. */
@@ -134,20 +141,26 @@ async function readTemplates(): Promise<Templates> {
   return { plan, memory };
 }
 
+/** The commit the review starts from: `HEAD` when git resolves it, otherwise the missing marker. */
+async function resolveBaseline(projectRoot: string): Promise<string> {
+  return (await readHeadCommit(projectRoot)) ?? MISSING_BASELINE;
+}
+
 async function ensureDocuments(
+  projectRoot: string,
   target: Target,
   templates: Templates,
 ): Promise<void> {
-  const planContent = fillSkeleton(templates.plan, {
-    task: target.task,
-    status: INITIAL_STATUS,
-  });
-
   // Check the plan first: an existing plan is read-only, and its status line must be readable.
   const existingPlan = await readExisting(target.planAbsolute, "plan");
   let planCreated = false;
 
   if (existingPlan === undefined) {
+    const planContent = fillSkeleton(templates.plan, {
+      task: target.task,
+      status: INITIAL_STATUS,
+      baseline: await resolveBaseline(projectRoot),
+    });
     // A new plan must also produce a readable status line from the template; it need not equal the initial status.
     const createdStatus = locateStatus(planContent)?.status;
     if (createdStatus === undefined || createdStatus.length === 0) {
@@ -204,6 +217,7 @@ async function resetDocuments(
   const planContent = fillSkeleton(templates.plan, {
     task: target.task,
     status: INITIAL_STATUS,
+    baseline: await resolveBaseline(projectRoot),
   });
   const createdStatus = locateStatus(planContent)?.status;
   if (createdStatus === undefined || createdStatus.length === 0) {
@@ -519,7 +533,7 @@ export async function startTask(
   if (reset) {
     await resetDocuments(projectRoot, target, templates);
   } else {
-    await ensureDocuments(target, templates);
+    await ensureDocuments(projectRoot, target, templates);
   }
 
   await activateTask(ctx, sessionID, target);

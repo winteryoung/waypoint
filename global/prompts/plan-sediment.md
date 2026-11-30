@@ -17,7 +17,7 @@ Read the plan and find `## Open decisions` and `## Follow-ups`.
 - present one item at a time: give the item's text and the proposed destination (a name when turning it into a new plan); never drop it silently; move to the next item only after the user gives a clear answer. If the answer is vague, changes the destination, or adds new information, stay on that item and keep confirming.
 - When one answer covers several items, record it per item; items not covered still proceed one by one.
 - As long as one item has no clear answer, stop here; keep the status `<status>`, do not move to the next step, and do not write anything early.
-- After all items are confirmed, write everything once all items are confirmed: for a new plan create `docs/plan/<name>.md` (using the `<template>` skeleton, with the status `Discussing`); for the backlog append to `docs/backlog.md`.
+- After all items are confirmed, write everything once all items are confirmed: for a new plan create `docs/plan/<name>.md` (using the `<template>` skeleton, with the status `Discussing` and `<baseline>` filled with the current `HEAD` commit from `git rev-parse HEAD`); for the backlog append to `docs/backlog.md`.
 - When both sections are `- None`, go straight to the next step.
 - After writing, set each of the two sections to exactly one line `- None` (do not write `- None.`, and leave no items below it); `/plan-close` treats both sections being cleared as a hard precondition.
 

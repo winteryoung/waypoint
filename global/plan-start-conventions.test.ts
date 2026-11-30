@@ -248,6 +248,15 @@ describe("plan template", () => {
     expect(locateStatus(lines[memory + 2])?.status).toBe("<status>");
   });
 
+  it("places the review baseline line directly below the status line", () => {
+    const lines = template().split(/\r?\n/);
+    const status = lines.findIndex((line) =>
+      line.startsWith("> Workflow status:"),
+    );
+    expect(status).toBeGreaterThanOrEqual(0);
+    expect(lines[status + 1]).toBe("> Review baseline: <baseline>");
+  });
+
   it("starts both follow-up sections cleared, passing the close check directly", () => {
     expect(sectionsCleared(template())).toBe(true);
   });

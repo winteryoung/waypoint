@@ -13,15 +13,18 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { StopError, describeFsError, errorMessage } from "./errors.ts";
 
-/** Fill a document skeleton: only two substitutions; every other template byte is preserved. */
+/** Fill a document skeleton: exact placeholder substitutions; every other template byte is preserved. */
 export function fillSkeleton(
   skeleton: string,
-  values: { task: string; status?: string },
+  values: { task: string; status?: string; baseline?: string },
 ): string {
   let output = skeleton;
   output = output.split("<task>").join(values.task);
   if (values.status !== undefined) {
     output = output.split("<status>").join(values.status);
+  }
+  if (values.baseline !== undefined) {
+    output = output.split("<baseline>").join(values.baseline);
   }
   return output;
 }

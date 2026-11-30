@@ -46,6 +46,7 @@ import {
   SEDIMENT_STATUS,
 } from "./status.ts";
 import { fillSkeleton } from "./plugin-files.ts";
+import { MISSING_BASELINE } from "./tasks.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -953,6 +954,24 @@ describe("plugin setup", () => {
       expect(content).toContain("not subject to the limit");
     }
   });
+
+  it("anchors both implementation reviews on the plan's review baseline", () => {
+    const read = (file: string): string =>
+      fs.readFileSync(path.join(HERE, "prompts", file), "utf8");
+
+    const codeReview = read("code-review.md");
+    const fastReview = read("code-review-fast.md");
+    for (const content of [codeReview, fastReview]) {
+      expect(content).toContain("`> Review baseline:`");
+      expect(content).toContain("`unavailable`");
+      expect(content).toContain("docs/plan/<task>.md");
+      expect(content).toContain("docs/memory/<task>.md");
+      expect(content).not.toContain("git diff HEAD");
+    }
+    // The clean-worktree branch and its inference are gone: one baseline rule for both states.
+    expect(codeReview).not.toContain("Worktree is clean");
+    expect(fastReview).toContain("not a commit git can resolve");
+  });
 });
 
 describe("startTask", () => {
@@ -984,10 +1003,12 @@ describe("startTask", () => {
     ].join("\n");
   }
 
-  function templatePlan(): string {
+  function templatePlan(
+    baseline = git("rev-parse", "HEAD").trim(),
+  ): string {
     return fillSkeleton(
       fs.readFileSync(path.join(HERE, "templates", "plan.md"), "utf8"),
-      { task: TASK, status: PLAN_DISCUSSION_STATUS },
+      { task: TASK, status: PLAN_DISCUSSION_STATUS, baseline },
     );
   }
 
@@ -1190,6 +1211,7 @@ describe("startTask", () => {
     initRepo();
     writeTask(CLOSE_STATUS);
     commitAll();
+    const firstBaseline = git("rev-parse", "HEAD").trim();
     const noArgument = await makeStartContext();
     await noArgument.execute("");
     const noArgumentResult = {
@@ -1197,18 +1219,46 @@ describe("startTask", () => {
       memory: fs.readFileSync(absolute(MEMORY), "utf8"),
       text: noArgument.synthetic[0].text,
     };
+    expect(noArgumentResult.plan).toBe(templatePlan(firstBaseline));
 
     // The reset left a new round; put the task back to its previous state and commit again.
     writeTask(CLOSE_STATUS);
     commitAll();
+    const secondBaseline = git("rev-parse", "HEAD").trim();
     const explicit = await makeStartContext();
     await explicit.execute(TASK);
 
-    expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(noArgumentResult.plan);
+    expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(
+      templatePlan(secondBaseline),
+    );
     expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe(
       noArgumentResult.memory,
     );
     expect(explicit.synthetic[0].text).toBe(noArgumentResult.text);
+  });
+
+  it("writes the starting commit into a new plan's baseline line", async () => {
+    initRepo();
+    commitAll();
+    const baseline = git("rev-parse", "HEAD").trim();
+    const harness = await makeStartContext({ active: undefined });
+
+    await harness.execute(TASK);
+
+    const plan = fs.readFileSync(absolute(PLAN), "utf8");
+    expect(plan).toContain(`> Review baseline: ${baseline}`);
+    expect(plan).not.toContain("<baseline>");
+  });
+
+  it("records a missing baseline instead of failing outside a git repository", async () => {
+    const harness = await makeStartContext({ active: undefined });
+
+    await harness.execute(TASK);
+
+    expect(fs.readFileSync(absolute(PLAN), "utf8")).toContain(
+      `> Review baseline: ${MISSING_BASELINE}`,
+    );
+    expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe(templateMemory());
   });
 
   it("loads a task in another status read-only without compacting", async () => {
@@ -1325,6 +1375,9 @@ describe("sediment prompt", () => {
     // The plugin fills the template path before the handoff, so prompts must not hard-code source-repository paths.
     expect(content).toContain("<template>");
     expect(content).not.toContain("global/templates");
+    // New plans built from the same template must carry a review baseline, or every one of them starts unanchored.
+    expect(content).toContain("<baseline>");
+    expect(content).toContain("git rev-parse HEAD");
   });
 });
 

@@ -15,12 +15,12 @@ Review the implementation by the protocol below; the only conclusions are "pass"
 
 ## Getting the change scope
 
-When the worktree has changes, the subagent gets the scope as follows; when the worktree is clean, the main agent fixes the baseline first and then gives the scope to the subagent.
+The plan's `> Review baseline:` line fixes this task's starting commit, and it is the only baseline: whether the worktree is clean, and whether commits were made during coding, do not change the scope. The subagent gets the scope as follows.
 
-1. Run `git status` first.
-2. Worktree has changes: read `git diff HEAD`, and read untracked files one by one; `git diff HEAD` does not include untracked files.
-3. Worktree is clean: the main agent, using this coding session and `git log`, finds the single baseline commit that corresponds to this coding session, and gives `git diff <baseline>..HEAD` or `git log -p <baseline>..HEAD` to the subagent.
-4. If the candidate is not unique, there is no session record, or unrelated commits are mixed in before HEAD: report the candidates and the evidence and ask the human; do not pass.
+1. Read the baseline from the plan's `> Review baseline:` line and confirm git resolves it to a commit (`git rev-parse --verify "<value>^{commit}"`).
+2. The scope is `git diff <value>` plus the untracked files listed by `git status`; the diff does not include untracked files, so read those one by one.
+3. Exclude this task's own `docs/plan/<task>.md` and `docs/memory/<task>.md` from both the diff and the untracked list.
+4. If the line is missing, empty, or not a commit git can resolve (for example the `unavailable` marker written when `/plan-start` ran outside a git repository): report the candidate baselines you can find, such as the commits that touched the task's plan file, and ask the human; do not pass.
 
 ## Reading discipline
 
@@ -33,7 +33,7 @@ When the worktree has changes, the subagent gets the scope as follows; when the 
 
 - The fields of the review record (round, conclusion, blockers, files touched by this round's fixes, reviewed scope) and the writing responsibility are defined in `plan-review.md` only and are not repeated here.
 - On a rerun, the main agent injects those five items into the subagent prompt; the subagent reviews only the previous round's blockers and the files touched by this round's fixes, and treats other changes and criteria as already reviewed.
-- The first round has no review record, so take the full scope from `git diff`. There is no commit boundary between rounds, so do not promise a "precise new diff": the baseline is the previous round's blockers and the list of reviewed files.
+- The first round has no review record, so take the full scope from the baseline (see "Getting the change scope"). There is no commit boundary between rounds, so do not promise a "precise new diff": the baseline is the previous round's blockers and the list of reviewed files.
 
 ## Implementation review criteria
 
