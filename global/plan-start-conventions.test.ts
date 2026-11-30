@@ -145,6 +145,54 @@ describe("discussion phase conventions", () => {
   });
 });
 
+describe("research routing conventions", () => {
+  function body(): string {
+    return sectionBody(
+      read("prompts/plan-start-conventions.md"),
+      "## Research routing",
+    );
+  }
+
+  it("defines the delegation threshold in files and raw-material tokens", () => {
+    const text = body();
+    expect(text).toContain("about five files");
+    expect(text).toContain("about 20k tokens");
+    expect(text).toContain("compresses to a dozen lines");
+    expect(text).toContain("Reading one or two files yourself costs less");
+  });
+
+  it("routes pure reading to explore and command work to general, read-only", () => {
+    const text = body();
+    expect(text).toContain("read-only `explore` subagent");
+    expect(text).toContain("needs a command or a test run, use `general`");
+    expect(text).toContain("stay read-only and not commit");
+  });
+
+  it("keeps plan writing, open decisions, and contract reading in the main session", () => {
+    const text = body();
+    expect(text).toContain("Never delegate writing any plan section");
+    expect(text).toContain("`## Open decisions` conversation with the human");
+    expect(text).toContain(
+      "the one or two contract files that decide the `## Approach`",
+    );
+  });
+
+  it("requires conclusions first, file:line evidence, bounded length, and no whole files", () => {
+    const text = body();
+    expect(text).toContain("lead with its conclusions");
+    expect(text).toContain("`file:line` evidence");
+    expect(text).toContain("the commands actually executed");
+    expect(text).toContain("bounded length");
+    expect(text).toContain("never paste whole files");
+  });
+
+  it("writes the returned evidence into the task's memory file", () => {
+    const text = body();
+    expect(text).toContain("task's memory file as defined in File roles");
+    expect(text).toContain("survives handoff compaction");
+  });
+});
+
 describe("plan template", () => {
   it("keeps a fixed flat section order and has no `## Current state`", () => {
     expect(templateSections()).toEqual([

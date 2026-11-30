@@ -25,3 +25,11 @@
 - Start decision: words like "implement", "do", or "change" in the user's message are not a start instruction; whether to start depends only on commands, not inferred from context.
 - Keep updating every plan section throughout the discussion: a section that still holds template placeholders is unfinished work, not a signal to wrap up.
 - Treat any plan or memory content you did not write as a human edit: never silently revert or rewrite it; confirm with the human first.
+
+## Research routing
+
+- Delegate when the raw material is much larger than the conclusion: about five files or about 20k tokens to read, with a conclusion that compresses to a dozen lines. Reading one or two files yourself costs less than any delegation.
+- Send pure search and reading to the read-only `explore` subagent. When the answer needs a command or a test run, use `general` and tell it to stay read-only and not commit.
+- Never delegate writing any plan section, the `## Open decisions` conversation with the human, or the direct reading of the one or two contract files that decide the `## Approach`; those stay in the main session.
+- Require every delegated report to lead with its conclusions, cite `file:line` evidence and the commands actually executed, stay within a bounded length, and never paste whole files.
+- Write each returned evidence block into the task's memory file as defined in File roles, so it survives handoff compaction and later review can still trace it to the repository.
