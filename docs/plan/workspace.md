@@ -6,7 +6,7 @@
 
 ## Goal
 
-让插件约定里的「不提交」重新对齐它的初衷——防止 AI 自作主张提交，而不是拒绝人类的提交指令。
+把 Touch points 重新定义为"预期"而非白名单，并让计划审查与实现审查的判据改以需求、合同和"不做什么"为锚。
 
 ## Open decisions
 
@@ -14,20 +14,21 @@
 
 ## Requirements
 
-- 阶段约定里约束主会话自身是否提交的文案，都写成「默认不 `git add`/`commit`/`push`；人类当面要求时执行」，不再出现无条件的 never/do-not 提交措辞。
-- 同一句里写明三件事：授权只覆盖那次提交、不改变后续默认；只暂存请求点名的路径；路径不明先问。
-- `/plan-close` 回执是例外：四个禁止动作全部保留，只限定到「转述这一次」，不能改写成「人类要求就提交」。
-- `/plan-sediment` 保留「提交永不自动发生」：人类要求时才代提交，且只暂存两个任务文件，不把它当收尾动作。
-- 约束子代理只读的文案保持禁止语气。
-- 改动后 `npm test`（即 `vitest run`）全绿，`global/plan-start-conventions.test.ts` 的断言与新文案一致。
-- `docs/backlog.md` 不再包含这条本轮已落地的条目。
+- `plan-start-conventions.md` 的 touch point 条目不再称其为文件白名单，并写明"列出的可能不改、需求需要时可能改到清单外"。
+- 实现审查判据 1 只在三种情况下判 fail：出现 `## Requirements` / `## External contracts` 之外的行为、触及 `## Scope / Not doing`、夹带与任何需求无关的改动（随手重构、格式化、依赖变更）；改动落在清单之外本身不判 fail。
+- 实现审查判据 2 只在 `## Requirements` 某项、`## External contracts` 某行或 `## Approach` 点名的必要机制缺失时判 fail；清单内文件未改动本身不判 fail。
+- 快速实现审查的 F1 与读取范围同步这条语义，读取范围包含 `## Requirements`。
+- 计划审查的范围判据与快速计划审查的 F1 不再要求 touch points 覆盖 approach。
+- 修复半径规则只在 `review-conclusion-common.md` 定义一次：同类位置一起改，半径由本次已改动的文件界定，需要越出时在报告里说明理由；代码审查与计划审查的提示不再各自复述该规则。计划审查记录中的"本轮修复触及的文件"按实际改动路径记录，不再由 touch-point 表限定。
+- 现有测试全绿；测试断言判据 1、2 与快速 F1 不再以文件清单判定，且实现审查判据仍为 14 条。
 
 ## Approach
 
-- 统一句式：主会话三处提交约束共用一句，同时承载「默认值、单次授权、只碰点名路径」三点；约束本身保留，只把触发条件和授权范围写明。
-- `/plan-sediment`：把「never runs add or commit」拆成「提交永不自动发生」和「被要求时代为提交、且只碰两个任务文件」；「用户自己提交」那句补上「或让你提交」。
-- `/plan-close` 的回执把那串禁止动作限定到「转述这一步」：约束一条不减，只是不再让人读成对人类后续指令也成立。
-- 状态行与子代理文案不在本次改动内。
+- 语义单一来源：touch point 的"预期而非白名单"只在 `plan-start-conventions.md` 定义一次，各判据按其语义判断而不重述定义。
+- 判据重锚：两条实现审查判据从文件清单改锚到需求、合同与"不做什么"；清单只作为定向阅读的线索，清单内外都按"这次改动服务于哪条需求"判断。
+- 夹带即越界：与任何需求无关的改动判 fail，不降级为建议。
+- 计划审查去补集：计划审查不再要求清单穷尽 approach，只要求计划内部自洽。
+- 修复半径：规则收敛到 `review-conclusion-common.md` 定义一次，半径由本次已改动的文件界定，越出时说明理由。
 
 ## Scope
 
@@ -35,23 +36,24 @@
 
 | # | Item |
 |---|---|
-| 1 | 不改约束子代理只读的文案（`plan-start-conventions.md:32`、`plan-review.md:12`、`code-review.md:12`、`code-auto-review.md:16`） |
-| 2 | 不改 `global/close.ts` 的插件提交行为和 `/plan-close` 的 clean-worktree 前置检查 |
-| 3 | 不把提交约束抽到 `review-conclusion-common.md` |
-| 4 | 不改 `docs/waypoint-design.md` |
-| 5 | 不改状态行措辞（`never edit the status line by hand` 保持原样） |
+| 1 | 审查的结论裁决、状态值与报告格式（`review-conclusion-common.md` 只新增修复半径条目，其余不动；两个 `*-review-common.md` 不动） |
+| 2 | 计划模板的章节顺序与表格结构（`global/templates/plan.md`） |
+| 3 | 其余 12 条实现审查判据，以及快速审查的 F2、F3 |
+| 4 | `/plan-start` 的讨论流程、命令参数与 `waypoint_message` 工具描述 |
+| 5 | 安装脚本与已安装的 OpenCode 全局配置 |
 
 **Touch points**
 
 | Path | What to do |
 |---|---|
-| `global/prompts/plan-sediment.md` | 改写 10、60、61、66、67 行的提交措辞 |
-| `global/prompts/plan-start-conventions.md` | 第 23 行改成默认 + 人类要求时提交 |
-| `global/prompts/plan-review-common.md` | 第 23 行同改 |
-| `global/prompts/code-review-common.md` | 第 23 行同改 |
-| `global/commands.ts` | 第 438 行回执把禁止动作限定到转述这一步 |
-| `global/plan-start-conventions.test.ts` | 断言随新文案调整 |
-| `docs/backlog.md` | 删掉第 9 行已落地条目 |
+| `global/prompts/plan-start-conventions.md` | 重写 touch point 语义条目 |
+| `global/prompts/review-conclusion-common.md` | 新增修复半径条目（单一定义处） |
+| `global/prompts/code-review.md` | 重写判据 1、2，删除本地修复半径段落 |
+| `global/prompts/code-review-fast.md` | 改 F1 与读取范围 |
+| `global/prompts/plan-review.md` | 改范围判据与修复记录字段，删除本地修复半径段落 |
+| `global/prompts/plan-review-fast.md` | 改 F1 |
+| `global/index.test.ts` | 调整并新增判据措辞断言 |
+| `docs/backlog.md` | 删除本条已转为本任务的条目 |
 
 ## Follow-ups
 
