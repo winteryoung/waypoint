@@ -1,6 +1,6 @@
 {
   "name": "opencode-waypoint",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "description": "Gated, review-driven workflow for OpenCode: plan, review the plan, code, review the implementation, capture knowledge, close.",
   "type": "module",
   "license": "MIT",
