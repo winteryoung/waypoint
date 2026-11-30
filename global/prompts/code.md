@@ -5,4 +5,4 @@
 - plan: `<plan>`
 - memory: `<memory>`
 
-Start a subagent to implement the change and tests according to this plan and memory, then report the result back when done.
+Implement the change and tests directly in this session according to this plan and memory, then report the result back when done.

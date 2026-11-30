@@ -1438,41 +1438,31 @@ describe("codeTask", () => {
     expect(synthetic[0].text).toContain(absolute(PLAN));
     expect(synthetic[0].text).toContain(absolute(MEMORY));
     expect(synthetic[0].text).not.toContain("waypoint_message");
-    expect(compacted).toEqual([{ sessionID: "ses_test", delivery: "queue" }]);
-    expect(stored).toHaveLength(1);
-    expect(stored[0][0]).toBe("compaction/ses_test");
-    expect(stored[0][1]).toMatchObject({ task: TASK, command: "code" });
-    // Marker → compaction → handoff; the order must not change.
-    expect(order).toEqual(["set", "compact", "synthetic"]);
+    expect(synthetic[0].text).not.toContain("subagent");
+    // `/code` implements in the current session, so it neither compacts nor writes a compaction marker.
+    expect(compacted).toEqual([]);
+    expect(stored).toEqual([]);
+    expect(order).toEqual(["synthetic"]);
     // A non-fast `/code` first clears any auto fast review marker left by the previous run.
     expect(removed).toEqual(["auto-fast/ses_test"]);
   });
 
-  it("still hands off when the compaction cannot be queued", async () => {
+  it("hands off without compacting even when compaction would fail", async () => {
     fs.writeFileSync(path.join(root, PLAN), planText("Plan approved"));
-    const { ctx, input, synthetic } = makeContext();
-    const removed: string[] = [];
+    const { ctx, input, synthetic, compacted, removed } = makeContext();
     const harness = ctx as unknown as {
       session: { compact: () => Promise<void> };
-      storage: { remove: (key: string) => Promise<void> };
     };
     harness.session.compact = async () => {
       throw new Error("compact boom");
     };
-    harness.storage.remove = async (key: string) => {
-      removed.push(key);
-    };
 
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      await expect(codeTask(ctx, input)).resolves.toBeUndefined();
-    } finally {
-      logged.mockRestore();
-    }
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
 
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].delivery).toBe("queue");
-    expect(removed).toEqual(["auto-fast/ses_test", "compaction/ses_test"]);
+    expect(compacted).toEqual([]);
+    expect(removed).toEqual(["auto-fast/ses_test"]);
   });
 
   it("keeps running while coding without touching the file bytes", async () => {
@@ -1547,7 +1537,7 @@ describe("codeTask", () => {
     await expect(codeTask(failing.ctx, failing.input)).rejects.toThrow(
       "rerun `/code` to resend",
     );
-    expect(failing.removed).toContain("compaction/ses_test");
+    expect(failing.removed).not.toContain("compaction/ses_test");
     expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
       planText("Implementing"),
     );
@@ -1606,13 +1596,10 @@ describe("codeTask", () => {
 
     await expect(codeTask(ctx, input)).resolves.toBeUndefined();
 
-    expect(stored.map(([key]) => key)).toEqual([
-      "auto-fast/ses_test",
-      "compaction/ses_test",
-    ]);
+    expect(stored.map(([key]) => key)).toEqual(["auto-fast/ses_test"]);
     expect(stored[0][1]).toEqual({ task: TASK });
-    // Write the fast review marker first, then the compaction marker, then hand off.
-    expect(order).toEqual(["set", "set", "compact", "synthetic"]);
+    // Write the fast review marker first, then hand off without compacting.
+    expect(order).toEqual(["set", "synthetic"]);
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].text).toContain("auto-review.result");
     expect(synthetic[0].text).toContain("waypoint_message");
@@ -2079,7 +2066,6 @@ describe("waypoint_message", () => {
     options: {
       active?: unknown;
       activeSequence?: unknown[];
-      childActive?: unknown;
       parentID?: string | null;
       callerGetFails?: boolean;
       syntheticFails?: boolean;
@@ -2114,7 +2100,7 @@ describe("waypoint_message", () => {
       },
       session: {
         get: async ({ sessionID }: { sessionID: string }) => {
-          if (options.callerGetFails && sessionID === "ses_child") {
+          if (options.callerGetFails && sessionID === "ses_parent") {
             throw new Error("session get boom");
           }
           const session = sessions[sessionID];
@@ -2137,11 +2123,6 @@ describe("waypoint_message", () => {
           if (key === "auto-fast/ses_parent") {
             if (options.autoFastReadFails) throw new Error("storage down");
             return options.autoFast;
-          }
-          if (key === "active/ses_child") {
-            return Object.hasOwn(options, "childActive")
-              ? options.childActive
-              : undefined;
           }
           if (key !== "active/ses_parent") return undefined;
           if (options.activeSequence !== undefined) {
@@ -2245,7 +2226,7 @@ describe("waypoint_message", () => {
         payload: { status: "fail", task: TASK },
         to: "plugin",
       },
-      { sessionID: "ses_child" },
+      { sessionID: "ses_parent" },
     );
 
     expect(result.content).toContain("fail");
@@ -2262,13 +2243,27 @@ describe("waypoint_message", () => {
           topic: "auto-review.result",
           payload: { status: "ok", task: TASK },
         },
-        { sessionID: "ses_child" },
+        { sessionID: "ses_parent" },
       ),
     ).rejects.toThrow("session.get");
   });
 
-  it("rejects an auto-review report when the parent has no active task", async () => {
+  it("rejects an auto-review report when the current session has no active task", async () => {
     const { tool } = await makeHarness({ active: null });
+
+    await expect(
+      tool.execute(
+        {
+          topic: "auto-review.result",
+          payload: { status: "ok", task: TASK },
+        },
+        { sessionID: "ses_parent" },
+      ),
+    ).rejects.toThrow("/plan-start");
+  });
+
+  it("rejects an auto-review report from a subagent instead of using its parent's marker", async () => {
+    const { tool, synthetic } = await makeHarness();
 
     await expect(
       tool.execute(
@@ -2279,6 +2274,8 @@ describe("waypoint_message", () => {
         { sessionID: "ses_child" },
       ),
     ).rejects.toThrow("/plan-start");
+    expect(synthetic).toEqual([]);
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementing"));
   });
 
   it("rejects an unparseable activation marker", async () => {
@@ -2290,7 +2287,7 @@ describe("waypoint_message", () => {
           topic: "auto-review.result",
           payload: { status: "ok", task: TASK },
         },
-        { sessionID: "ses_child" },
+        { sessionID: "ses_parent" },
       ),
     ).rejects.toThrow("unparseable");
   });
@@ -2304,7 +2301,7 @@ describe("waypoint_message", () => {
           topic: "auto-review.result",
           payload: { status: "ok", task: "other" },
         },
-        { sessionID: "ses_child" },
+        { sessionID: "ses_parent" },
       ),
     ).rejects.toThrow("does not match");
     expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementing"));
@@ -2318,7 +2315,7 @@ describe("waypoint_message", () => {
         topic: "auto-review.result",
         payload: { status: "fail", task: TASK },
       },
-      { sessionID: "ses_child" },
+      { sessionID: "ses_parent" },
     );
 
     expect(result.content).toContain("fail");
@@ -2334,7 +2331,7 @@ describe("waypoint_message", () => {
         topic: "auto-review.result",
         payload: { status: "ok", task: TASK },
       },
-      { sessionID: "ses_child" },
+      { sessionID: "ses_parent" },
     );
 
     expect(result.content).toContain("Implementation review");
@@ -2361,7 +2358,7 @@ describe("waypoint_message", () => {
         topic: "auto-review.result",
         payload: { status: "ok", task: TASK },
       },
-      { sessionID: "ses_child" },
+      { sessionID: "ses_parent" },
     );
 
     expect(result.content).toContain("Implementation review");
@@ -2386,7 +2383,7 @@ describe("waypoint_message", () => {
         topic: "auto-review.result",
         payload: { status: "ok", task: TASK },
       },
-      { sessionID: "ses_child" },
+      { sessionID: "ses_parent" },
     );
 
     expect(result.content).toContain("Implementation review");
@@ -2407,7 +2404,7 @@ describe("waypoint_message", () => {
           topic: "auto-review.result",
           payload: { status: "ok", task: TASK },
         },
-        { sessionID: "ses_child" },
+        { sessionID: "ses_parent" },
       );
     } finally {
       logged.mockRestore();
@@ -2428,7 +2425,7 @@ describe("waypoint_message", () => {
         topic: "auto-review.result",
         payload: { status: "fail", task: TASK },
       },
-      { sessionID: "ses_child" },
+      { sessionID: "ses_parent" },
     );
 
     expect(result.content).toContain("fail");
@@ -2446,7 +2443,7 @@ describe("waypoint_message", () => {
           topic: "auto-review.result",
           payload: { status: "ok", task: TASK },
         },
-        { sessionID: "ses_child" },
+        { sessionID: "ses_parent" },
       ),
     ).rejects.toThrow("Auto review advancement failed");
     expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Plan approved"));
@@ -2463,7 +2460,7 @@ describe("waypoint_message", () => {
           topic: "auto-review.result",
           payload: { status: "ok", task: TASK },
         },
-        { sessionID: "ses_child" },
+        { sessionID: "ses_parent" },
       ),
     ).resolves.toHaveProperty("content");
     expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementation review"));
@@ -2488,7 +2485,7 @@ describe("waypoint_message", () => {
         topic: "auto-review.result",
         payload: { status: "ok", task: TASK },
       },
-      { sessionID: "ses_child" },
+      { sessionID: "ses_parent" },
     );
 
     expect(result.content).toContain("Implementation review");

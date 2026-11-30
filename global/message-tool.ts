@@ -25,7 +25,6 @@ import {
 } from "./plugin-files.ts";
 import {
   MESSAGE_TOOL_NAME,
-  callerParentID,
   clearAutoFastMarker,
   consumeAutoFastMarker,
   forwardToParent,
@@ -55,35 +54,34 @@ function recordOf(value: unknown): Record<string, unknown> | undefined {
   return value as Record<string, unknown>;
 }
 
-/** Restore the main session's task from the caller's parent session and activation marker; missing any link is a tool error. */
+/** Restore the current session's task from its own activation marker; a missing marker is a tool error. */
 async function resolveAutoReviewTarget(
   ctx: Plugin.Context,
   callerSessionID: string,
-): Promise<{ parentID: string; target: Target }> {
-  const parentID = await callerParentID(ctx, callerSessionID);
-  const projectRoot = await resolveProjectRoot(ctx, parentID);
+): Promise<Target> {
+  const projectRoot = await resolveProjectRoot(ctx, callerSessionID);
 
   let active: unknown;
   try {
-    active = await ctx.storage.get(storageKey(parentID));
+    active = await ctx.storage.get(storageKey(callerSessionID));
   } catch (error) {
     throw new Error(
-      `Cannot read the main session's activation marker (session ${parentID}): ${errorMessage(error)}`,
+      `Cannot read the current session's activation marker (session ${callerSessionID}): ${errorMessage(error)}`,
     );
   }
   if (active === undefined || active === null) {
     throw new Error(
-      "The main session has no active task; cannot confirm this report. Have the main session run `/plan-start <task>` first.",
+      "The current session has no active task; cannot confirm this report. Run `/plan-start <task>` first.",
     );
   }
 
   const target = targetFromMarker(projectRoot, active);
   if (target === undefined) {
     throw new Error(
-      "The main session's activation marker is unparseable; cannot confirm this report.",
+      "The current session's activation marker is unparseable; cannot confirm this report.",
     );
   }
-  return { parentID, target };
+  return target;
 }
 
 function parseAutoReviewPayload(
@@ -104,42 +102,39 @@ function parseAutoReviewPayload(
   }
   if (task !== activeTask) {
     throw new Error(
-      `The reported task \`${task}\` does not match the main session's current task \`${activeTask}\`.`,
+      `The reported task \`${task}\` does not match the current active task \`${activeTask}\`.`,
     );
   }
   return { status };
 }
 
 /**
- * `auto-review.result`: validate the caller, parent session, active task and
- * payload; on `ok`, reuse the existing implementation review gate to advance the
- * status; when a matching auto fast review marker exists, hand off the fast review
- * prompt. `fail` is a valid report that only clears the marker and changes nothing.
+ * `auto-review.result`: validate the caller's own activation marker and payload;
+ * on `ok`, reuse the existing implementation review gate to advance the status;
+ * when a matching auto fast review marker exists, hand off the fast review prompt.
+ * `fail` is a valid report that only clears the marker and changes nothing.
  */
 async function handleAutoReviewResult(
   ctx: Plugin.Context,
   callerSessionID: string,
   rawPayload: unknown,
 ): Promise<string> {
-  const { parentID, target } = await resolveAutoReviewTarget(
-    ctx,
-    callerSessionID,
-  );
+  const target = await resolveAutoReviewTarget(ctx, callerSessionID);
   const { status } = parseAutoReviewPayload(rawPayload, target.task);
 
   if (status === "fail") {
-    await clearAutoFastMarker(ctx, parentID);
+    await clearAutoFastMarker(ctx, callerSessionID);
     return "Received a fail report; no status changed.";
   }
 
   // Reading consumes it: only a match with the same task goes to fast review; a read failure or mismatch falls back to the full review.
-  const fast = await consumeAutoFastMarker(ctx, parentID, target.task);
+  const fast = await consumeAutoFastMarker(ctx, callerSessionID, target.task);
 
   try {
     await runTransitionCommand(
       ctx,
       {
-        sessionID: parentID,
+        sessionID: callerSessionID,
         prompt: { text: target.task },
         delivery: "queue",
       },
@@ -158,7 +153,7 @@ async function handleAutoReviewResult(
     throw new Error(`Auto review advancement failed: ${errorMessage(error)}`);
   }
 
-  return "Received an ok report; the main session has entered Implementation review.";
+  return "Received an ok report; the current session has entered Implementation review.";
 }
 
 type ReviewResultConfig = {

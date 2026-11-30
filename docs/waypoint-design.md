@@ -9,14 +9,14 @@
 | Discussing | `/plan-start` creates the task | `/plan-review` |
 | Plan review | `/plan-review` or `/plan-review --fast` starts it, including a re-review that moves back from `Plan approved` | After passing, the plugin writes it back from `plan-review.result`, or rerun |
 | Plan approved | Written by a `pass` in `plan-review.result` | `/code`, or `/plan-review` to re-open review and write `Plan review` back |
-| Implementing | `/code` starts it; `/code --auto-review` or `/code --auto-fast-review` enters implementation review automatically after the coding subagent reports `ok`, the latter entering fast review | `/code-review` |
+| Implementing | `/code` starts it; `/code --auto-review` or `/code --auto-fast-review` enters implementation review automatically after the coding session reports `ok`, the latter entering fast review | `/code-review` |
 | Implementation review | `/code-review` or `/code-review --fast` starts it, or the plugin advances it after an automatic review receives an `ok` report | After passing, the plugin writes it back from `code-review.result`, or rerun |
 | Implementation approved | Written by a `pass` in `code-review.result` | `/plan-sediment` |
 | Knowledge captured | Written by the prompt at the end of knowledge capture | `/plan-close` |
 
 ## Compaction before handoff
 
-Compact (`queue`) before handing off, then hand off; the summary is assembled by the plugin from `prompts/handoff-summary.md` without calling a model. The `compaction` hook has no inbox `inputID`, so it can only distinguish by a one-shot marker plus a 2-minute TTL plus `ended` / `failed` cleanup; if another compaction wins inside that window, the winner gets the fixed summary and ours falls back to the default.
+Compact (`queue`) before handing off, then hand off; the summary is assembled by the plugin from `prompts/handoff-summary.md` without calling a model. `/code` is the exception: coding happens in the session that already holds the discussion, so it hands off without compacting; the implementation-review handoff still compacts. The `compaction` hook has no inbox `inputID`, so it can only distinguish by a one-shot marker plus a 2-minute TTL plus `ended` / `failed` cleanup; if another compaction wins inside that window, the winner gets the fixed summary and ours falls back to the default.
 
 ## Cross-round reuse
 

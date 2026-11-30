@@ -1,6 +1,6 @@
 # Automatic review: completion contract
 
-Put the "Completion contract" below into the coding subagent's prompt verbatim; do not rewrite or omit it. The coding subagent must receive the current task name `<task>`.
+The session implementing the task must report its result with the "Completion contract" below; do not rewrite or omit it. Use the current task name `<task>`.
 
 ## Completion contract
 

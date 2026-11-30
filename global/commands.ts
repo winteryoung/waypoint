@@ -182,6 +182,8 @@ type TransitionCommand = {
   target?: Target;
   /** Gate decision; when it returns `next`, this routine advances the status. */
   decide: (status: string | undefined) => CodeDecision;
+  /** Compact before the handoff; defaults to true and only `/code` opts out. */
+  compact?: boolean;
 };
 
 /**
@@ -263,8 +265,12 @@ export async function runTransitionCommand(
     advancedStatus = decision.next;
   }
 
+  const compact = step.compact ?? true;
   // Compact before the handoff, so the summary can carry the status just written.
-  await compactBeforeHandoff(ctx, input.sessionID, target.task, step.command);
+  // `/code` opts out: its handoff stays in the same session that already has the discussion.
+  if (compact) {
+    await compactBeforeHandoff(ctx, input.sessionID, target.task, step.command);
+  }
 
   try {
     await ctx.session.synthetic({
@@ -279,7 +285,9 @@ export async function runTransitionCommand(
       delivery: "queue",
     });
   } catch (error) {
-    await clearCompactionMarker(ctx, input.sessionID);
+    if (compact) {
+      await clearCompactionMarker(ctx, input.sessionID);
+    }
     throw new StopError(
       advancedStatus !== undefined
         ? `The status was written as \`${advancedStatus}\`, but the handoff was not sent (${errorMessage(
@@ -354,6 +362,7 @@ export async function codeTask(
           : undefined,
       target,
       decide: decideCode,
+      compact: false,
     });
   } catch (error) {
     // The handoff was not established, so the marker must not stay and mislead the next report.
