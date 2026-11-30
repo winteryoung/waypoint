@@ -58,18 +58,17 @@ Problems with the plan's scope, goal, and contracts are only listed as suggestio
 
 ## Output
 
-- The conclusion with no blockers is `pass`; with blockers it is `fail`.
+- Report the conclusion by the appended verdict rule.
 - On fail, list them all at once, each written as "location (file and line, or symbol) + reason + fix".
-- Ordinary suggestions are sorted by impact, at most 3; items involving the plan's scope, goal, or external contracts are not subject to the limit and are all reported as items for the human (the main agent writes them into `## Open decisions`). Also list the checked items so the main agent can verify coverage.
+- Ordinary suggestions are sorted by impact, at most 3; items involving the plan's scope, goal, or external contracts are not subject to the limit. Also list the checked items so the main agent can verify coverage.
 
 ## Main agent handling
 
 - After receiving the subagent conclusion, for any judgment that cannot be answered from the material at hand — "is there anywhere else", "is this the only one", "is it consistent" — the main agent performs its own read-only search limited to the symbols, constants, copy, and rules involved in the change; do not treat the subagent's coverage as the whole picture.
-- When fixing blockers, search for similar places first: inside this plan's touch points, fix them all at once before reporting; outside the touch points, or involving scope, the goal, or external contracts, only list suggestions for the human and do not change them directly.
-- Fix issues that need no human decision directly; changes involving scope, the goal, or external contracts go to the human.
-- Items for the human always go into the plan's `## Open decisions`; do not list them only in the conversation; write the problem and options for each, list them in the report too, and maintain that section by the plan conventions afterwards.
+- When fixing blockers, search for similar places first: inside this plan's touch points, include them all in the same fix; outside the touch points, only list suggestions for the human.
+- Items for the human always go into the plan's `## Open decisions`; do not list them only in the conversation; maintain that section by the plan conventions afterwards, and list them in the report too.
 - After passing, fix only non-semantic items you can decide (docs, comments, tests, obvious typos); if behavior must change, this round cannot land in the passed state, so do not call the tool, stay in `Implementation review`, and ask the human to rerun `/code-review`.
 - Rerun tests whenever code changed; if tests fail, report and stop, leave the status unchanged, and do not report pass.
-- After tests pass, report `pass` with `waypoint_message` per "Status and reporting" at the end; the plugin writes the status, and a repeated report at the target status succeeds idempotently. If the tool errors, stop and report. With no blockers there is no need for another review round; report directly.
-- On fail, fix the blockers you can decide (code changes rerun tests too) and list the rest for the human; keep the status unchanged, report `fail` with `waypoint_message` per "Status and reporting" at the end, and wait for the human to rerun `/code-review` after fixing. If the tool errors, stop and report. In the report, recommend whether a rerun is needed and why (whether the fixes touched behavior, whether tests cover them, and the residual risk of not rerunning), and let the human decide. Do not start a rerun yourself.
+- Apply the appended conclusion conventions before reporting: fix what you can decide (code changes rerun tests too), escalate what needs a human trade-off, and decide `pass` or `fail` by the post-fix risk judgment. On `fail`, state the residual risk and why a rerun is recommended; do not start a rerun yourself.
+- Report with `waypoint_message` per "Status and reporting" at the end; the plugin writes the status, and a repeated report at the target status succeeds idempotently. If the tool errors, stop and report; never edit the status line by hand.
 - Final report: the conclusion, what was fixed, what went to the user, and the next command (after passing, `/plan-sediment`).

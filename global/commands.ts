@@ -160,8 +160,8 @@ type TransitionCommand = {
   command: string;
   /** Prompt file name under the plugin directory. */
   promptFile: string;
-  /** Optional appended prompt; read together with the main prompt and concatenated. */
-  appendPromptFile?: string;
+  /** Optional appended prompts; read after the main prompt and concatenated in order. */
+  appendPromptFiles?: readonly string[];
   /** Already resolved and validated target; the handler pins the task with it instead of reading the active marker again. */
   target?: Target;
   /** Gate decision; when it returns `next`, this routine advances the status. */
@@ -225,11 +225,12 @@ export async function runTransitionCommand(
   if (decision.action === "stop") throw new StopError(decision.reason);
 
   const mainTemplate = await readPrompt(step.promptFile, "prompt");
-  let template = mainTemplate;
-  if (step.appendPromptFile !== undefined) {
-    const appended = await readPrompt(step.appendPromptFile, "prompt");
-    template = `${mainTemplate.replace(/\s+$/, "")}\n\n${appended}`;
-  }
+  const appended = await Promise.all(
+    (step.appendPromptFiles ?? []).map((file) => readPrompt(file, "prompt")),
+  );
+  const template = [mainTemplate, ...appended]
+    .map((part) => part.replace(/\s+$/, ""))
+    .join("\n\n");
 
   let advancedStatus: string | undefined;
   if (decision.next !== undefined) {
@@ -283,7 +284,7 @@ export async function planReviewTask(
   await runTransitionCommand(ctx, input, {
     command: PLAN_REVIEW_COMMAND,
     promptFile: fast ? "plan-review-fast.md" : "plan-review.md",
-    appendPromptFile: "plan-review-common.md",
+    appendPromptFiles: ["review-conclusion-common.md", "plan-review-common.md"],
     decide: decidePlanReview,
   });
 }
@@ -328,9 +329,9 @@ export async function codeTask(
     await runTransitionCommand(ctx, input, {
       command: CODE_COMMAND,
       promptFile: "code.md",
-      appendPromptFile:
+      appendPromptFiles:
         parsed.autoReview || parsed.autoFastReview
-          ? "code-auto-review.md"
+          ? ["code-auto-review.md"]
           : undefined,
       target,
       decide: decideCode,
@@ -357,7 +358,7 @@ export async function codeReviewTask(
   await runTransitionCommand(ctx, input, {
     command: CODE_REVIEW_COMMAND,
     promptFile: fast ? "code-review-fast.md" : "code-review.md",
-    appendPromptFile: "code-review-common.md",
+    appendPromptFiles: ["review-conclusion-common.md", "code-review-common.md"],
     decide: decideCodeReview,
   });
 }

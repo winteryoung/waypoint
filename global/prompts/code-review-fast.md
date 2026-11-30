@@ -5,7 +5,7 @@
 - plan: `<plan>`
 - memory: `<memory>`
 
-The end of this prompt holds the status and reporting conventions. This mode starts no subagent and finishes in a single round; the only conclusions are "pass" or "fail". The checklist below is self-contained; its labels only point at the corresponding full criteria and do not reference the full text.
+The conventions appended at the end define the conclusion, status, and reporting. This mode starts no subagent and finishes in a single round; the only conclusions are "pass" or "fail". The checklist below is self-contained; its labels only point at the corresponding full criteria and do not reference the full text.
 
 ## Reading scope (no fact verification)
 
@@ -29,17 +29,15 @@ If the diff is not enough to decide, stop and escalate to full review: report wh
 
 Full criteria 4, 6-10, and 12-14 are not checked; this mode writes no review record and does no incremental review.
 
-## Fixes
+## Testing
 
-- Fix blockers you can decide directly in the code, all at once, and recheck only the changed parts.
-- Run only tests directly related to the change, not the full suite.
-- Changes involving the plan's scope, goal, or external contracts go to the human, written into `## Open decisions`.
+Run only tests directly related to the change, not the full suite.
 
 ## Output
 
 Report only the conclusion and blockers:
 
-- Conclusion: `pass` with no blockers, `fail` with blockers.
+- Report the conclusion by the appended verdict rule.
 - On fail, list all blockers at once, each written as "location (file and line, or symbol) + reason + fix".
 - This mode lists no ordinary suggestions and no checked items.
-- After passing, report `pass` per the conventions at the end; on fail report `fail` and say whether a rerun is recommended and why.
+- Report `pass` or `fail` per the status conventions at the end; on fail say whether a rerun is recommended and why.

@@ -57,6 +57,8 @@ type ContextHook = (event: ContextEvent) => Promise<void>;
 const TASK = "demo";
 const PLAN = `docs/plan/${TASK}.md`;
 const MEMORY = `docs/memory/${TASK}.md`;
+/** A phrase only the shared conclusion template owns, used to bind its injection and single definition. */
+const SHARED_CONCLUSION_MARKER = "Fix before concluding";
 
 describe("handleCommandFailure", () => {
   it("lets a StopError reach the command layer unchanged", () => {
@@ -677,18 +679,25 @@ describe("plugin setup", () => {
       return fs.readFileSync(path.join(HERE, "prompts", file), "utf8");
     }
 
+    const shared = prompt("review-conclusion-common.md");
     const planCommon = prompt("plan-review-common.md");
     const codeCommon = prompt("code-review-common.md");
-    const planReview = `${prompt("plan-review.md")}\n\n${planCommon}`;
-    const codeReview = `${prompt("code-review.md")}\n\n${codeCommon}`;
+    const planReview = `${prompt("plan-review.md")}\n\n${shared}\n\n${planCommon}`;
+    const codeReview = `${prompt("code-review.md")}\n\n${shared}\n\n${codeCommon}`;
 
-    // The full version must still read complete: the appended part supplies status, reporting, and the git ban, and never references "common".
+    // The full version must still read complete: the appended parts supply the conclusion, status, reporting, and the git ban, and never reference "common".
     for (const content of [planReview, codeReview]) {
       expect(content).toContain("waypoint_message");
       expect(content).toContain("never edit the status line by hand");
       expect(content).toContain("git add");
       expect(content).not.toContain("common");
     }
+    // The shared conclusion never carries mode status or reporting, which stay in each mode's common file.
+    expect(shared).toContain(SHARED_CONCLUSION_MARKER);
+    expect(shared).not.toContain("plan-review.result");
+    expect(shared).not.toContain("code-review.result");
+    expect(shared).not.toContain("Plan review");
+    expect(shared).not.toContain("Implementation review");
     // Each appended part owns its mode's status and topic, never mixed.
     expect(planCommon).toContain("Plan review");
     expect(planCommon).toContain("Plan approved");
@@ -747,14 +756,50 @@ describe("plugin setup", () => {
     expect(codeFast).toContain("escalate to full review");
   });
 
+  it("defines the conclusion rules once in the shared template", () => {
+    function prompt(file: string): string {
+      return fs.readFileSync(path.join(HERE, "prompts", file), "utf8");
+    }
+
+    const shared = prompt("review-conclusion-common.md");
+    // Fix first, escalate only real forks, and judge `pass` by post-fix risk rather than an empty blocker list.
+    expect(shared).toContain(SHARED_CONCLUSION_MARKER);
+    expect(shared).toContain("real fork");
+    expect(shared).toContain("obvious, low-risk decision is yours to make");
+    expect(shared).toContain("`pass` means the neutral risk judgment after the fixes is acceptable");
+    expect(shared).toContain('not "no blockers remain"');
+    expect(shared).toContain("residual risk and why a rerun is recommended");
+    // Normal mode may pass on its own after fixing a subagent fail, by the same risk rule.
+    expect(shared).toContain("may report `pass` itself");
+
+    // The four main prompts keep only their own reading scope, checklist, review record, and output format.
+    for (const file of [
+      "plan-review-fast.md",
+      "code-review-fast.md",
+      "plan-review.md",
+      "code-review.md",
+    ]) {
+      const content = prompt(file);
+      expect(content).not.toContain(SHARED_CONCLUSION_MARKER);
+      expect(content).not.toContain("real fork");
+      expect(content).not.toContain("obvious, low-risk decision is yours to make");
+      expect(content).not.toContain('not "no blockers remain"');
+      expect(content).not.toContain("reported as items for the human");
+    }
+  });
+
   it("lists every blocker in both review prompts and drops the old vocabulary", () => {
+    const shared = fs.readFileSync(
+      path.join(HERE, "prompts", "review-conclusion-common.md"),
+      "utf8",
+    );
     const reviews = Object.fromEntries(
       [
         ["plan-review.md", "plan-review-common.md"],
         ["code-review.md", "code-review-common.md"],
       ].map(([file, common]) => [
         file,
-        `${fs.readFileSync(path.join(HERE, "prompts", file), "utf8")}\n\n${fs.readFileSync(
+        `${fs.readFileSync(path.join(HERE, "prompts", file), "utf8")}\n\n${shared}\n\n${fs.readFileSync(
           path.join(HERE, "prompts", common),
           "utf8",
         )}`,
@@ -832,7 +877,8 @@ describe("plugin setup", () => {
 
       expect(content).toContain("`## Open decisions`");
       expect(content).toContain("do not list them only in the conversation");
-      expect(content).toContain("with no blockers is");
+      // The verdict rule lives only in the shared template, not in the main prompts.
+      expect(content).not.toContain("with no blockers is");
       expect(content).toContain("sorted by impact");
       expect(content).toContain("not subject to the limit");
     }
@@ -1424,6 +1470,7 @@ function describeReviewCommand(config: {
       expect(text).toContain("never edit the status line by hand");
       expect(text).toContain("git add");
       expect(text).toContain("Start a read-only subagent");
+      expect(text).toContain(SHARED_CONCLUSION_MARKER);
     });
 
     it("uses the fast prompt and its common on --fast", async () => {
@@ -1444,6 +1491,7 @@ function describeReviewCommand(config: {
       expect(text).toContain("maps to full criterion");
       expect(text).toContain(config.topic);
       expect(text).toContain("never edit the status line by hand");
+      expect(text).toContain(SHARED_CONCLUSION_MARKER);
       expect(text).not.toContain("Start a read-only subagent");
       expect(text).not.toContain("<task>");
     });
@@ -1932,6 +1980,7 @@ describe("waypoint_message", () => {
     expect(synthetic[0].text).toContain("F1 Scope/contract");
     expect(synthetic[0].text).toContain("code-review.result");
     expect(synthetic[0].text).toContain("never edit the status line by hand");
+    expect(synthetic[0].text).toContain(SHARED_CONCLUSION_MARKER);
     expect(synthetic[0].text).not.toContain("Start a read-only subagent");
     expect(removed).toEqual(["auto-fast/ses_parent"]);
     expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementation review"));

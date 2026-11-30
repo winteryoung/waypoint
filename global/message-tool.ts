@@ -146,7 +146,10 @@ async function handleAutoReviewResult(
       {
         command: CODE_REVIEW_COMMAND,
         promptFile: fast ? "code-review-fast.md" : "code-review.md",
-        appendPromptFile: "code-review-common.md",
+        appendPromptFiles: [
+          "review-conclusion-common.md",
+          "code-review-common.md",
+        ],
         decide: decideCodeReview,
         target,
       },
