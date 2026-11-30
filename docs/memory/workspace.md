@@ -1,23 +1,13 @@
 # Working memory: workspace
 
-## Evidence
+## Where the rule lives
 
-- `AGENTS.md`: touch-point semantics live in the plan conventions; review criteria must not restate rules defined elsewhere; tests bind template and conventions.
-- `global/prompts/plan-start-conventions.md:17`: current wording calls touch points "the coding agent's file whitelist … change only the listed files" — the text the new semantics replaces.
-- `global/prompts/code-review.md:42`: criterion 1 fails on "files outside the plan's touch points were changed, or out-of-scope behavior was introduced".
-- `global/prompts/code-review.md:43`: criterion 2 fails when "a touch point, external contract, or acceptance item in the plan was not implemented".
-- `global/prompts/code-review.md:68`: fix radius is "inside this plan's touch points … outside … only list suggestions".
-- `global/prompts/code-review-fast.md:14-16`: fast review reads `## Scope` and `## External contracts` only, not `## Requirements`.
-- `global/prompts/code-review-fast.md:26`: F1 requires "only files inside the plan's touch points are changed" and maps to full criteria 1, 2, 3.
-- `global/prompts/plan-review.md:19`: touch-point table is a reading hint ("named in the touch-point table as to be changed or inspected").
-- `global/prompts/plan-review.md:29`: review-record field "files touched by this round's fixes" is defined as paths in the touch-point table.
-- `global/prompts/plan-review.md:42`: criterion 5 requires "touch points cover the approach".
-- `global/prompts/plan-review.md:54`: same fix-radius rule as `code-review.md:68`.
-- `global/prompts/plan-review-fast.md:27`: F1 repeats "touch points cover the approach".
-- `global/index.test.ts:844-846`: asserts exactly 14 numbered criteria under `## Implementation review criteria`.
-- `global/index.test.ts:876-882`: binds plan-review reading-discipline phrases, including "named in the touch-point table".
-- `global/index.test.ts:749-765`: requires every fast prompt to contain F1–F3, "maps to full criterion", and no "common".
-- `global/plan-start-conventions.test.ts:255-271`: binds the Scope table shape (two tables, `| Path | What to do |`); semantics of the rows are not asserted, so no change is needed if only the conventions text changes.
-- No other prompt or doc mentions touch points as a whitelist (`rg` over `docs/` and `global/`); `plan-sediment.md` does not reference touch points.
-- AGENTS.md requires rules shared by review modes to live in `global/prompts/review-conclusion-common.md` and forbids mode prompts restating them, yet the fix-radius rule is duplicated in `code-review.md:68` and `plan-review.md:54`; the plan therefore adds that common file as a touch point instead of editing the two copies.
-- `global/prompts/plan-review.md:29` defines the review-record field "files touched by this round's fixes" as paths in the touch-point table, which the new "expectation, not whitelist" semantics invalidates; the plan now records actual changed paths.
+- `global/prompts/plan-sediment.md:16` 三个去处之一写作 `explicitly decide not to do it with a reason`；`:17` 逐条呈现时要求「不做时给出理由」。
+- 只有新建 plan 与追加 `docs/backlog.md` 带写入动作（`:20`）；`:22` 随后把 `## Open decisions` / `## Follow-ups` 清成 `- None`，`/plan-close` 再删掉 plan 与 memory，所以理由从未落盘，只存在于对话里。
+- 仓库内除 `docs/backlog.md:7`（待议项本身）外没有其他文档描述这条规则；`global/index.test.ts:1310-1329` 的 sediment prompt 测试只断言逐条确认等短语，不涉及理由，文案改动不会破坏测试。
+- 同类规则见 `global/prompts/plan-start-conventions.md:16`：`## Scope / Not doing` 里真实被否的替代方案，理由写进 memory（任务结束同样删除）。本次决定不碰它。
+
+## Decision
+
+- 人已选择：删掉「给理由」，不为理由安排任何落点。
+- 复审时确认：`docs/backlog.md:7` 的「sediment 增加一个保守模式。默认」是人工新增并保留，不属于本次实现。

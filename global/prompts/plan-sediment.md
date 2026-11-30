@@ -13,8 +13,8 @@ Follow the order below; stop if a step is not finished and do not skip ahead. Ex
 
 Read the plan and find `## Open decisions` and `## Follow-ups`.
 
-- Resolve every item one by one; there are only three destinations: turn it into a new plan, move it into `docs/backlog.md`, or explicitly decide not to do it with a reason.
-- present one item at a time: give the item's text and the proposed destination (a name when turning it into a new plan, a reason when not doing it); never drop it silently; move to the next item only after the user gives a clear answer. If the answer is vague, changes the destination, or adds new information, stay on that item and keep confirming.
+- Resolve every item one by one; there are only three destinations: turn it into a new plan, move it into `docs/backlog.md`, or explicitly decide not to do it.
+- present one item at a time: give the item's text and the proposed destination (a name when turning it into a new plan); never drop it silently; move to the next item only after the user gives a clear answer. If the answer is vague, changes the destination, or adds new information, stay on that item and keep confirming.
 - When one answer covers several items, record it per item; items not covered still proceed one by one.
 - As long as one item has no clear answer, stop here; keep the status `<status>`, do not move to the next step, and do not write anything early.
 - After all items are confirmed, write everything once all items are confirmed: for a new plan create `docs/plan/<name>.md` (using the `<template>` skeleton, with the status `Discussing`); for the backlog append to `docs/backlog.md`.
