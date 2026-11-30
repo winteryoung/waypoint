@@ -10,6 +10,7 @@ import type { Plugin } from "@opencode/plugin";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { StopError, describeFsError, errorMessage, isErrno } from "./errors.ts";
+import { checkCommittedPaths } from "./git.ts";
 import {
   TASK_ID_PATTERN,
   equalsPath,
@@ -28,13 +29,19 @@ import {
   summarizePrompt,
 } from "./plugin-files.ts";
 import {
+  compactBeforeHandoff,
+  clearCompactionMarker,
   describePlanCandidates,
   readExisting,
   resolveProjectRoot,
   storageKey,
 } from "./session.ts";
 import type { CommandInput } from "./session.ts";
-import { PLAN_DISCUSSION_STATUS, locateStatus } from "./status.ts";
+import {
+  CLOSE_STATUS,
+  PLAN_DISCUSSION_STATUS,
+  locateStatus,
+} from "./status.ts";
 
 export const NO_FILES_CREATED = "Stopped without creating any task files.";
 const INITIAL_STATUS = PLAN_DISCUSSION_STATUS;
@@ -101,26 +108,37 @@ function annotateMemoryFailure(
   );
 }
 
-async function ensureDocuments(target: Target): Promise<void> {
-  // Read both templates first: if either is missing or unreadable, stop before creating any task file.
+type Templates = {
+  plan: string;
+  memory: string;
+};
+
+/** Read both templates before any task file is created or overwritten. */
+async function readTemplates(): Promise<Templates> {
   const templateDirectory = path.join(
     pluginDirectory(NO_FILES_CREATED),
     "templates",
   );
-  const planTemplate = await readPluginFile(
+  const plan = await readPluginFile(
     path.join(templateDirectory, "plan.md"),
     "templates/plan.md",
     "template",
     NO_FILES_CREATED,
   );
-  const memoryTemplate = await readPluginFile(
+  const memory = await readPluginFile(
     path.join(templateDirectory, "memory.md"),
     "templates/memory.md",
     "template",
     NO_FILES_CREATED,
   );
+  return { plan, memory };
+}
 
-  const planContent = fillSkeleton(planTemplate, {
+async function ensureDocuments(
+  target: Target,
+  templates: Templates,
+): Promise<void> {
+  const planContent = fillSkeleton(templates.plan, {
     task: target.task,
     status: INITIAL_STATUS,
   });
@@ -163,12 +181,71 @@ async function ensureDocuments(target: Target): Promise<void> {
 
   if (existingMemory === undefined) {
     try {
-      const memoryContent = fillSkeleton(memoryTemplate, {
+      const memoryContent = fillSkeleton(templates.memory, {
         task: target.task,
       });
       await createExclusive(target.memoryAbsolute, memoryContent, "memory");
     } catch (error) {
       throw annotateMemoryFailure(error, target, planCreated);
+    }
+  }
+}
+
+/**
+ * Reset branch: both files already exist and the plan is `Knowledge captured`.
+ * Every check (templates, tracked and committed files) runs before any write, so
+ * a failure leaves the previous round untouched.
+ */
+async function resetDocuments(
+  projectRoot: string,
+  target: Target,
+  templates: Templates,
+): Promise<void> {
+  const planContent = fillSkeleton(templates.plan, {
+    task: target.task,
+    status: INITIAL_STATUS,
+  });
+  const createdStatus = locateStatus(planContent)?.status;
+  if (createdStatus === undefined || createdStatus.length === 0) {
+    throw new StopError(
+      "templates/plan.md has no readable `> Workflow status` line. Stopped without overwriting any files.",
+    );
+  }
+  const memoryContent = fillSkeleton(templates.memory, {
+    task: target.task,
+  });
+
+  const blocked = await checkCommittedPaths(projectRoot, [
+    target.planAbsolute,
+    target.memoryAbsolute,
+  ]);
+  if (blocked !== undefined) throw new StopError(blocked);
+
+  for (const absolute of [target.planAbsolute, target.memoryAbsolute]) {
+    try {
+      await mkdir(path.dirname(absolute), { recursive: true });
+    } catch (error) {
+      throw new StopError(
+        `Cannot create the directory for the reset files: \`${path.dirname(
+          absolute,
+        )}\` (${describeFsError(error, "creating the directory")}). Stopped.`,
+      );
+    }
+  }
+
+  for (const [absolute, content] of [
+    [target.planAbsolute, planContent],
+    [target.memoryAbsolute, memoryContent],
+  ] as const) {
+    try {
+      await writeFile(absolute, content, { encoding: "utf8" });
+    } catch (error) {
+      throw new StopError(
+        `Failed to reset the task files: \`${absolute}\` (${describeFsError(
+          error,
+          "writing the file",
+        )}). Stopped.`,
+      );
     }
   }
 }
@@ -223,21 +300,27 @@ type TaskTarget =
   | { ok: true; target: Target }
   | { ok: false; message: string };
 
+/** Read this session's activation marker; a storage failure stops the command. */
+async function readActiveMarker(
+  ctx: Plugin.Context,
+  sessionID: string,
+): Promise<unknown> {
+  try {
+    return await ctx.storage.get(storageKey(sessionID));
+  } catch (error) {
+    throw new StopError(
+      `Cannot read the activation marker (session ${sessionID}): ${errorMessage(error)}. Stopped.`,
+    );
+  }
+}
+
 /** Take the current task only from `active/<sessionID>`; task arguments are accepted only by `/plan-start`. */
 async function resolveTaskTarget(
   ctx: Plugin.Context,
   sessionID: string,
   projectRoot: string,
 ): Promise<TaskTarget> {
-  let active: unknown;
-  try {
-    active = await ctx.storage.get(storageKey(sessionID));
-  } catch (error) {
-    throw new StopError(
-      `Cannot read the activation marker (session ${sessionID}): ${errorMessage(error)}. Stopped.`,
-    );
-  }
-
+  const active = await readActiveMarker(ctx, sessionID);
   const target = targetFromMarker(projectRoot, active);
   if (target === undefined) {
     const candidates = await describePlanCandidates(projectRoot);
@@ -283,64 +366,97 @@ export async function readPlanOrStop(absolute: string): Promise<string> {
   return content;
 }
 
-/**
- * `/plan-start`: prepare the task files and hand off.
- *
- * Only runs in the current session: resolve the project root and task argument,
- * create the missing plan / memory, write the activation marker, then use a
- * synthetic message to make the current session actually read both files.
- */
-export async function startTask(
+/** The task name to start: the explicit argument, or the active task's name when there is no argument. */
+async function resolveStartName(
   ctx: Plugin.Context,
-  input: CommandInput,
-): Promise<void> {
-  const { sessionID } = input;
-  const projectRoot = await resolveProjectRoot(ctx, sessionID);
-  const raw = input.prompt.text.trim();
+  projectRoot: string,
+  sessionID: string,
+  text: string,
+): Promise<string> {
+  const raw = text.trim();
+  if (raw.length > 0) return raw;
 
-  if (raw.length === 0) {
-    const candidates = await describePlanCandidates(projectRoot);
-    throw new StopError(
-      [
-        "No task specified. Pass a task name or plan path, for example `/plan-start my-task`.",
-        "",
-        candidates,
-      ].join("\n"),
-    );
-  }
+  const activeTarget = targetFromMarker(
+    projectRoot,
+    await readActiveMarker(ctx, sessionID),
+  );
+  if (activeTarget !== undefined) return activeTarget.task;
 
+  const candidates = await describePlanCandidates(projectRoot);
+  throw new StopError(
+    [
+      "No task specified. Pass a task name or plan path, for example `/plan-start my-task`.",
+      "",
+      candidates,
+    ].join("\n"),
+  );
+}
+
+/** Parse the task name into a target; an invalid argument stops with the plan candidates. */
+async function parseStartTarget(
+  projectRoot: string,
+  raw: string,
+): Promise<Target> {
   const parsed = parseTarget(projectRoot, raw);
-  if (!parsed.ok) {
-    const candidates = await describePlanCandidates(projectRoot);
-    throw new StopError(
-      [
-        `Cannot parse the task argument \`${raw}\`: ${parsed.reason}.`,
-        "",
-        candidates,
-      ].join("\n"),
-    );
-  }
+  if (parsed.ok) return parsed.target;
 
-  const { target } = parsed;
+  const candidates = await describePlanCandidates(projectRoot);
+  throw new StopError(
+    [
+      `Cannot parse the task argument \`${raw}\`: ${parsed.reason}.`,
+      "",
+      candidates,
+    ].join("\n"),
+  );
+}
 
-  // Validate the conventions and the handoff prompt before creating any task file; if unreadable, stop without writing the activation marker.
+type StartInputs = {
+  handoffTemplate: string;
+  templates: Templates;
+};
+
+/** Validate the conventions, handoff prompt and both templates before any task file is written. */
+async function readStartInputs(): Promise<StartInputs> {
   await readConventions(NO_FILES_CREATED);
   const handoffTemplate = await readPrompt(
     "plan-start.md",
     "prompt",
     NO_FILES_CREATED,
   );
+  const templates = await readTemplates();
+  return { handoffTemplate, templates };
+}
 
-  await ensureDocuments(target);
+/** A plan already at `Knowledge captured` starts a new round: its files are reset instead of loaded. */
+async function isCapturedRound(target: Target): Promise<boolean> {
+  const plan = await readExisting(target.planAbsolute, "plan");
+  return plan !== undefined && locateStatus(plan)?.status === CLOSE_STATUS;
+}
 
+/** Pin the task to the session before handing off. */
+async function activateTask(
+  ctx: Plugin.Context,
+  sessionID: string,
+  target: Target,
+): Promise<void> {
   await ctx.storage.set(storageKey(sessionID), {
     task: target.task,
     plan: target.planAbsolute,
     memory: target.memoryAbsolute,
   });
+}
 
-  // synthetic: the full text reaches the model; the UI only shows the first-line summary.
-  await ctx.session.synthetic({
+function buildHandoff(
+  sessionID: string,
+  target: Target,
+  handoffTemplate: string,
+): {
+  sessionID: string;
+  text: string;
+  description: string;
+  resume: true;
+} {
+  return {
     sessionID,
     text: fillPrompt(handoffTemplate, {
       plan: target.planAbsolute,
@@ -348,6 +464,75 @@ export async function startTask(
     }),
     description: summarizePrompt(handoffTemplate),
     resume: true,
-    delivery: input.delivery,
-  });
+  };
+}
+
+/** Reset handoff: queue compaction first; if the handoff fails, clear its marker and report the half-done reset. */
+async function handOffNewRound(
+  ctx: Plugin.Context,
+  sessionID: string,
+  task: string,
+  handoff: ReturnType<typeof buildHandoff>,
+): Promise<void> {
+  await compactBeforeHandoff(ctx, sessionID, task, "plan-start");
+  try {
+    await ctx.session.synthetic({
+      ...handoff,
+      delivery: "queue",
+    });
+  } catch (error) {
+    await clearCompactionMarker(ctx, sessionID);
+    throw new StopError(
+      `The task files were reset to a new round, but the handoff was not sent (${errorMessage(
+        error,
+      )}). Stopped; rerun \`/plan-start\` to resend.`,
+    );
+  }
+}
+
+/**
+ * `/plan-start`: prepare the task files and hand off.
+ *
+ * Only runs in the current session: resolve the project root and task argument
+ * (falling back to the active task when no argument is given), validate the
+ * templates and prompts, then either load an existing round read-only, create
+ * missing files, or reset a `Knowledge captured` task to a fresh round. A reset
+ * compacts the session before the handoff; every other path keeps the caller's
+ * delivery and never compacts.
+ */
+export async function startTask(
+  ctx: Plugin.Context,
+  input: CommandInput,
+): Promise<void> {
+  const { sessionID } = input;
+  const projectRoot = await resolveProjectRoot(ctx, sessionID);
+  const raw = await resolveStartName(
+    ctx,
+    projectRoot,
+    sessionID,
+    input.prompt.text,
+  );
+  const target = await parseStartTarget(projectRoot, raw);
+  const { handoffTemplate, templates } = await readStartInputs();
+
+  const reset = await isCapturedRound(target);
+  if (reset) {
+    await resetDocuments(projectRoot, target, templates);
+  } else {
+    await ensureDocuments(target, templates);
+  }
+
+  await activateTask(ctx, sessionID, target);
+
+  const handoff = buildHandoff(sessionID, target, handoffTemplate);
+  if (!reset) {
+    await ctx.session.synthetic({
+      ...handoff,
+      delivery: input.delivery,
+    });
+    return;
+  }
+
+  // A reset starts a new round: compact first, then hand off, mirroring the other transitions.
+  await handOffNewRound(ctx, sessionID, target.task, handoff);
 }

@@ -36,7 +36,7 @@ Plan and memory headings, the plan's `> Workflow status` line, code, comments, c
 
 | Command | What it does |
 |---|---|
-| `plan-start` | Creates or loads `docs/plan/<task>.md` and `docs/memory/<task>.md`, pins the task to the session, and hands the conventions to the model. Takes the task name as its only argument. |
+| `plan-start` | Creates or loads `docs/plan/<task>.md` and `docs/memory/<task>.md`, pins the task to the session, and hands the conventions to the model. With no argument it uses the session's active task; a task at `Knowledge captured` is reset to a fresh round instead of loaded. |
 | `plan-review` | Gate from `Discussing`, then hands the plan review protocol to the session. `--fast` runs a single-round review without a subagent. |
 | `code` | Gate from `Plan approved` (advances to `Implementing`), then hands coding and testing to a subagent. `--auto-review` starts implementation review automatically after the subagent reports success; `--auto-fast-review` does the same with the fast review. |
 | `code-review` | Gate from `Implementing` (advances to `Implementation review`), then hands the implementation review protocol to the session. `--fast` runs the fast review. |
@@ -79,6 +79,18 @@ To check the state from a shell at any point:
 
 ```sh
 grep "Workflow status" docs/plan/hello-waypoint.md
+```
+
+## Reusing a plan and memory across rounds
+
+The same plan and memory files can carry consecutive rounds of the same task. When the plan is `Knowledge captured`, running `/plan-start` again — with the task name or with no argument — resets both files to a new round's templates and keeps the same task id and paths. Before overwriting, both files must be tracked by git and have no uncommitted changes; the plugin does not commit, so commit them first. Any other status is loaded read-only.
+
+A reset compacts the session before the handoff, so the new round starts from an empty context. The seven states are still traversed in order every round, and `/plan-close` still ends the task.
+
+To recover an overwritten round, restore both files from the commit that held them:
+
+```sh
+git checkout <commit> -- docs/plan/<task>.md docs/memory/<task>.md
 ```
 
 ## Model compatibility

@@ -18,6 +18,10 @@
 
 Compact (`queue`) before handing off, then hand off; the summary is assembled by the plugin from `prompts/handoff-summary.md` without calling a model. The `compaction` hook has no inbox `inputID`, so it can only distinguish by a one-shot marker plus a 2-minute TTL plus `ended` / `failed` cleanup; if another compaction wins inside that window, the winner gets the fixed summary and ours falls back to the default.
 
+## Cross-round reuse
+
+The same plan and memory pair can carry consecutive rounds of one task. `/plan-start` resets a `Knowledge captured` task to the template instead of loading it; the reset requires both files to be tracked and committed, and the plugin never commits on the user's behalf. There is no rollback command, delta table or snapshot: history stays in git and in the captured knowledge, every round still walks the seven states in order, and recovery is restoring both files from git.
+
 ## Tool declaration files
 
 `waypoint_message` is the channel by which an agent hands structured small results to a plugin handler, or forwards them to the parent session.

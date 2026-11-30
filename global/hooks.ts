@@ -35,6 +35,10 @@ import { locateStatus } from "./status.ts";
 
 const GOAL_HEADING = "Goal";
 const SUMMARY_SECTION_PATTERN = /^##\s+(.+?)\s*$/;
+/** A Goal that is still the template's single-line placeholder, not real content. */
+const PLACEHOLDER_GOAL_PATTERN = /^<[^<>\r\n]+>$/;
+const UNWRITTEN_GOAL =
+  "(the goal is not written yet; this round starts a new discussion)";
 
 /** Take the raw text under `## <heading>` up to the next level-two heading; undefined when the section is absent. */
 function extractSection(text: string, heading: string): string | undefined {
@@ -80,7 +84,9 @@ function renderHandoffSummary(
     goal:
       goal === undefined
         ? `(the plan has no \`## ${GOAL_HEADING}\` section)`
-        : goal,
+        : PLACEHOLDER_GOAL_PATTERN.test(goal)
+          ? UNWRITTEN_GOAL
+          : goal,
   });
 }
 

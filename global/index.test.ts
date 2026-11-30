@@ -37,6 +37,7 @@ import plugin, {
   startMarkerCleanupWatch,
 } from "./index.ts";
 import {
+  CLOSE_STATUS,
   CODING_STATUS,
   IMPLEMENTATION_REVIEWING_STATUS,
   PLAN_APPROVED_STATUS,
@@ -44,6 +45,7 @@ import {
   PLAN_REVIEWING_STATUS,
   SEDIMENT_STATUS,
 } from "./status.ts";
+import { fillSkeleton } from "./plugin-files.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -422,6 +424,26 @@ describe("registerCompactionHook", () => {
     expect(summary).not.toContain("Keep the subagent?");
     expect(summary).not.toContain("Not in the summary.");
     expect(removed).toEqual(["compaction/ses_test"]);
+  });
+
+  it("does not pass a template placeholder goal to the summary", async () => {
+    fs.writeFileSync(
+      absolute(PLAN),
+      planText("Discussing").replace(
+        "Saves repeated reads after the handoff.",
+        "<one-sentence goal>",
+      ),
+    );
+    const { hook } = await makeHook({
+      marker: { task: TASK, command: "plan-start", createdAt: Date.now() },
+    });
+    const event: CompactionEvent = { sessionID: "ses_test" };
+
+    await hook(event);
+
+    const summary = event.result?.summary ?? "";
+    expect(summary).not.toContain("<one-sentence goal>");
+    expect(summary).toContain("this round starts a new discussion");
   });
 
   it("leaves a manual compaction alone when there is no marker", async () => {
@@ -888,20 +910,100 @@ describe("plugin setup", () => {
 describe("startTask", () => {
   let root: string;
 
-  beforeEach(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), "waypoint-start-"));
-  });
+  function absolute(relative: string): string {
+    return path.join(root, ...relative.split("/"));
+  }
 
-  afterEach(() => {
-    fs.rmSync(root, { recursive: true, force: true });
-  });
+  function planText(status: string, body = "Existing round."): string {
+    return [
+      `# Plan: ${TASK}`,
+      "",
+      `> Memory: \`docs/memory/${TASK}.md\``,
+      `> Workflow status: ${status}`,
+      "",
+      "## Goal",
+      "",
+      body,
+      "",
+      "## Open decisions",
+      "",
+      "- None",
+      "",
+      "## Follow-ups",
+      "",
+      "- None",
+      "",
+    ].join("\n");
+  }
 
-  it("passes the delivery through and never compacts", async () => {
+  function templatePlan(): string {
+    return fillSkeleton(
+      fs.readFileSync(path.join(HERE, "templates", "plan.md"), "utf8"),
+      { task: TASK, status: PLAN_DISCUSSION_STATUS },
+    );
+  }
+
+  function templateMemory(): string {
+    return fillSkeleton(
+      fs.readFileSync(path.join(HERE, "templates", "memory.md"), "utf8"),
+      { task: TASK },
+    );
+  }
+
+  function writeTask(status: string, body?: string): void {
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
+    fs.writeFileSync(absolute(PLAN), planText(status, body));
+    fs.writeFileSync(absolute(MEMORY), "# Memory\n");
+  }
+
+  function git(...args: string[]): string {
+    return execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  }
+
+  function initRepo(): void {
+    git("init", "-q");
+    git("config", "user.name", "Waypoint Test");
+    git("config", "user.email", "waypoint@example.com");
+  }
+
+  function commitAll(): void {
+    git("add", "-A");
+    git("commit", "--allow-empty", "-q", "-m", "init");
+  }
+
+  function activeMarker() {
+    return {
+      task: TASK,
+      plan: absolute(PLAN),
+      memory: absolute(MEMORY),
+    };
+  }
+
+  type StartSynthetic = {
+    text: string;
+    resume?: boolean;
+    description?: string;
+    delivery?: unknown;
+  };
+
+  async function makeStartContext(
+    options: {
+      active?: unknown;
+      getThrows?: boolean;
+      syntheticThrows?: boolean;
+    } = {},
+  ) {
     const commands: RegisteredCommand[] = [];
-    const synthetic: Array<{ text: string; delivery?: unknown }> = [];
-    const compacted: unknown[] = [];
+    const synthetic: StartSynthetic[] = [];
+    const compacted: Array<{ sessionID: string; delivery?: unknown }> = [];
     const stored: Array<[string, unknown]> = [];
+    const removed: string[] = [];
+    const order: string[] = [];
     const delivery = { kind: "test-delivery" };
+    const active = Object.hasOwn(options, "active")
+      ? options.active
+      : activeMarker();
 
     const ctx = {
       command: {
@@ -917,19 +1019,29 @@ describe("startTask", () => {
       session: {
         hook: async () => {},
         get: async () => ({ location: { directory: root } }),
-        synthetic: async (input: { text: string; delivery?: unknown }) => {
+        synthetic: async (input: StartSynthetic) => {
+          if (options.syntheticThrows) throw new Error("synthetic boom");
+          order.push("synthetic");
           synthetic.push(input);
         },
-        compact: async (input: unknown) => {
+        compact: async (input: { sessionID: string; delivery?: unknown }) => {
+          order.push("compact");
           compacted.push(input);
         },
       },
       storage: {
-        get: async () => undefined,
+        get: async (key: string) => {
+          if (!key.startsWith("active/")) return undefined;
+          if (options.getThrows) throw new Error("storage down");
+          return active;
+        },
         set: async (key: string, value: unknown) => {
+          order.push("set");
           stored.push([key, value]);
         },
-        remove: async () => {},
+        remove: async (key: string) => {
+          removed.push(key);
+        },
       },
       event: { subscribe: async function* () {} },
     } as unknown as Parameters<typeof plugin.setup>[0];
@@ -938,7 +1050,39 @@ describe("startTask", () => {
     const start = commands.find((command) => command.name === "plan-start");
     if (start === undefined) throw new Error("/plan-start was not registered");
 
-    await start.execute({ sessionID: "ses_test", prompt: { text: TASK }, delivery });
+    return {
+      execute: (text: string) =>
+        start.execute({ sessionID: "ses_test", prompt: { text }, delivery }),
+      synthetic,
+      compacted,
+      stored,
+      removed,
+      order,
+      delivery,
+    };
+  }
+
+  function activeKeyValue(stored: Array<[string, unknown]>) {
+    return stored.find(([key]) => key === "active/ses_test")?.[1];
+  }
+
+  function compactionValue(stored: Array<[string, unknown]>) {
+    return stored.find(([key]) => key === "compaction/ses_test")?.[1];
+  }
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "waypoint-start-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("passes the delivery through and never compacts", async () => {
+    const { execute, synthetic, compacted, stored, delivery } =
+      await makeStartContext({ active: undefined });
+
+    await execute(TASK);
 
     expect(compacted).toEqual([]);
     expect(stored.map(([key]) => key)).toEqual(["active/ses_test"]);
@@ -946,6 +1090,172 @@ describe("startTask", () => {
     expect(synthetic[0].delivery).toBe(delivery);
     expect(fs.existsSync(path.join(root, PLAN))).toBe(true);
     expect(fs.existsSync(path.join(root, MEMORY))).toBe(true);
+  });
+
+  it("resets a `Knowledge captured` task to a new round with no argument", async () => {
+    initRepo();
+    writeTask(CLOSE_STATUS);
+    commitAll();
+    const harness = await makeStartContext();
+
+    await harness.execute("");
+
+    expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(templatePlan());
+    expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe(templateMemory());
+    expect(activeKeyValue(harness.stored)).toMatchObject({
+      task: TASK,
+      plan: absolute(PLAN),
+      memory: absolute(MEMORY),
+    });
+    expect(compactionValue(harness.stored)).toMatchObject({
+      task: TASK,
+      command: "plan-start",
+    });
+    // Activation marker → compaction marker → compaction → handoff.
+    expect(harness.order).toEqual(["set", "set", "compact", "synthetic"]);
+    expect(harness.compacted).toEqual([
+      { sessionID: "ses_test", delivery: "queue" },
+    ]);
+    expect(harness.synthetic).toHaveLength(1);
+    expect(harness.synthetic[0].delivery).toBe("queue");
+    expect(harness.synthetic[0].text).toContain(absolute(PLAN));
+    expect(harness.synthetic[0].text).toContain(absolute(MEMORY));
+  });
+
+  it("resets an explicit `Knowledge captured` task the same way", async () => {
+    initRepo();
+    writeTask(CLOSE_STATUS);
+    commitAll();
+    const harness = await makeStartContext();
+
+    await harness.execute(TASK);
+
+    expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(templatePlan());
+    expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe(templateMemory());
+    expect(harness.compacted).toEqual([
+      { sessionID: "ses_test", delivery: "queue" },
+    ]);
+    expect(harness.synthetic[0].delivery).toBe("queue");
+  });
+
+  it("makes the no-argument and explicit forms produce the same result", async () => {
+    initRepo();
+    writeTask(CLOSE_STATUS);
+    commitAll();
+    const noArgument = await makeStartContext();
+    await noArgument.execute("");
+    const noArgumentResult = {
+      plan: fs.readFileSync(absolute(PLAN), "utf8"),
+      memory: fs.readFileSync(absolute(MEMORY), "utf8"),
+      text: noArgument.synthetic[0].text,
+    };
+
+    // The reset left a new round; put the task back to its previous state and commit again.
+    writeTask(CLOSE_STATUS);
+    commitAll();
+    const explicit = await makeStartContext();
+    await explicit.execute(TASK);
+
+    expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(noArgumentResult.plan);
+    expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe(
+      noArgumentResult.memory,
+    );
+    expect(explicit.synthetic[0].text).toBe(noArgumentResult.text);
+  });
+
+  it("loads a task in another status read-only without compacting", async () => {
+    initRepo();
+    writeTask("Implementing", "Keep this round's content.");
+    commitAll();
+    const harness = await makeStartContext();
+
+    await harness.execute("");
+
+    expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(
+      planText("Implementing", "Keep this round's content."),
+    );
+    expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe("# Memory\n");
+    expect(harness.compacted).toEqual([]);
+    expect(harness.order).toEqual(["set", "synthetic"]);
+    expect(harness.synthetic[0].delivery).toBe(harness.delivery);
+  });
+
+  it("refuses to reset when a task file has uncommitted changes", async () => {
+    initRepo();
+    writeTask(CLOSE_STATUS);
+    commitAll();
+    const dirty = planText(CLOSE_STATUS, "Uncommitted edit.");
+    fs.writeFileSync(absolute(PLAN), dirty);
+    const harness = await makeStartContext();
+
+    await expect(harness.execute("")).rejects.toThrow(
+      /commit `docs\/plan\/demo\.md` and `docs\/memory\/demo\.md`/,
+    );
+
+    expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(dirty);
+    expect(harness.stored).toEqual([]);
+    expect(harness.synthetic).toEqual([]);
+    expect(harness.compacted).toEqual([]);
+  });
+
+  it("refuses to reset when a task file is untracked", async () => {
+    initRepo();
+    writeTask(CLOSE_STATUS);
+    const harness = await makeStartContext();
+
+    await expect(harness.execute("")).rejects.toThrow(/not tracked/);
+
+    expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(
+      planText(CLOSE_STATUS),
+    );
+    expect(harness.stored).toEqual([]);
+    expect(harness.synthetic).toEqual([]);
+  });
+
+  it("refuses to reset outside a git repository", async () => {
+    writeTask(CLOSE_STATUS);
+    const harness = await makeStartContext();
+
+    await expect(harness.execute("")).rejects.toThrow(/git repository/);
+
+    expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(
+      planText(CLOSE_STATUS),
+    );
+    expect(harness.stored).toEqual([]);
+    expect(harness.synthetic).toEqual([]);
+  });
+
+  it("reports a clear error when there is no argument and no active task", async () => {
+    const harness = await makeStartContext({ active: undefined });
+
+    await expect(harness.execute("")).rejects.toThrow(/No task specified/);
+    expect(harness.stored).toEqual([]);
+    expect(harness.synthetic).toEqual([]);
+  });
+
+  it("stops when the activation marker cannot be read", async () => {
+    const harness = await makeStartContext({ getThrows: true });
+
+    await expect(harness.execute("")).rejects.toThrow(
+      /Cannot read the activation marker/,
+    );
+  });
+
+  it("clears the compaction marker when the reset handoff cannot be sent", async () => {
+    initRepo();
+    writeTask(CLOSE_STATUS);
+    commitAll();
+    const harness = await makeStartContext({ syntheticThrows: true });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(harness.execute("")).rejects.toThrow(
+        /reset to a new round, but the handoff was not sent/,
+      );
+    } finally {
+      logged.mockRestore();
+    }
+
+    expect(harness.removed).toEqual(["compaction/ses_test"]);
   });
 });
 

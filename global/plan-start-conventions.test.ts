@@ -81,6 +81,35 @@ describe("plan conventions", () => {
     expect(line).toContain("present one item at a time");
     expect(line).toContain("move to the next item only after a clear answer");
   });
+
+  it("keeps implementation mechanism, call path and reuse in Approach and only points there from Requirements", () => {
+    const body = sectionBody(
+      read("prompts/plan-start-conventions.md"),
+      "## Section responsibilities",
+    );
+    const lines = body.split(/\r?\n/);
+    const requirements = lines.find((line) =>
+      line.includes("`## Requirements`"),
+    );
+    const approach = lines.find((line) =>
+      line.startsWith("- `## Approach`"),
+    );
+
+    expect(requirements).toBeDefined();
+    expect(approach).toBeDefined();
+    expect(approach).toContain(
+      "Implementation mechanism, call path and reuse belong to this section",
+    );
+    expect(requirements).toContain("`## Approach`");
+    expect(requirements).toContain(
+      "Implementation mechanism, call path and reuse",
+    );
+    // Requirements keeps the observable-result definition; the boundary is not duplicated in full.
+    expect(requirements).toContain("each mapping to one observable result");
+    expect(requirements).not.toContain(
+      "Implementation mechanism, call path and reuse belong to this section",
+    );
+  });
 });
 
 describe("discussion phase conventions", () => {
