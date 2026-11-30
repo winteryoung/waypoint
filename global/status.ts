@@ -106,10 +106,11 @@ export function replaceStatus(
 
 /**
  * Plan review gate: `Discussing` continues and asks to write `Plan review`;
- * `Plan review` continues without rewriting. Statuses past review stop and point
- * the way: `Plan approved` and `Implementing` to `/code`, `Implementation review`
- * to `/code-review`, `Implementation approved` to `/plan-sediment`, and
- * `Knowledge captured` to closing.
+ * `Plan review` continues without rewriting; `Plan approved` re-opens review and
+ * asks to write `Plan review` again. Statuses past review stop and point the way:
+ * `Implementing` to `/code`, `Implementation review` to `/code-review`,
+ * `Implementation approved` to `/plan-sediment`, and `Knowledge captured` to
+ * closing.
  */
 export function decidePlanReview(status: string | undefined): CodeDecision {
   if (status === undefined) return missingLine();
@@ -122,10 +123,7 @@ export function decidePlanReview(status: string | undefined): CodeDecision {
   if (status === PLAN_REVIEWING_STATUS) return { action: "continue" };
 
   if (status === PLAN_APPROVED_STATUS) {
-    return {
-      action: "stop",
-      reason: `The status is \`${PLAN_APPROVED_STATUS}\`; plan review already passed. Run \`/code\` to start coding. Stopped without writing any files.`,
-    };
+    return { action: "continue", next: PLAN_REVIEWING_STATUS };
   }
 
   if (status === CODING_STATUS) {
@@ -158,7 +156,7 @@ export function decidePlanReview(status: string | undefined): CodeDecision {
 
   return {
     action: "stop",
-    reason: `The status is \`${status}\`; only \`${PLAN_DISCUSSION_STATUS}\` or \`${PLAN_REVIEWING_STATUS}\` can start plan review. For a new task run \`/plan-start\` first; if the plan already passed review, run \`/code\`. Stopped without writing any files.`,
+    reason: `The status is \`${status}\`; only \`${PLAN_DISCUSSION_STATUS}\`, \`${PLAN_REVIEWING_STATUS}\` or \`${PLAN_APPROVED_STATUS}\` can start plan review. For a new task run \`/plan-start\` first; if the plan already passed review, run \`/code\`. Stopped without writing any files.`,
   };
 }
 

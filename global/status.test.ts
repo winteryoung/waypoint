@@ -183,13 +183,11 @@ describe("decidePlanReview", () => {
     });
   });
 
-  it("points to /code once plan review has passed", () => {
-    const decision = decidePlanReview(PLAN_APPROVED_STATUS);
-    expect(decision.action).toBe("stop");
-    if (decision.action === "stop") {
-      expect(decision.reason).toContain(PLAN_APPROVED_STATUS);
-      expect(decision.reason).toContain("/code");
-    }
+  it("re-opens review from an approved plan", () => {
+    expect(decidePlanReview(PLAN_APPROVED_STATUS)).toEqual({
+      action: "continue",
+      next: PLAN_REVIEWING_STATUS,
+    });
   });
 
   it("stops during coding and points only to /code", () => {

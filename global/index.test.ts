@@ -1704,6 +1704,7 @@ function describeReviewCommand(config: {
   reviewing: string;
   promptReviewing: string;
   promptPassed: string;
+  reentryFrom?: string;
 }) {
   describe(config.label, () => {
     let root: string;
@@ -1830,6 +1831,36 @@ function describeReviewCommand(config: {
       expect(text).toContain("Start a read-only subagent");
       expect(text).toContain(SHARED_CONCLUSION_MARKER);
     });
+
+    const reentryFrom = config.reentryFrom;
+    if (reentryFrom !== undefined) {
+      it("re-opens review from an approved plan and writes the reviewing status", async () => {
+        fs.writeFileSync(planPath, planText(reentryFrom));
+        const { ctx, input, synthetic, order } = makeContext();
+
+        await expect(config.run(ctx, input)).resolves.toBeUndefined();
+
+        expect(fs.readFileSync(planPath, "utf8")).toBe(
+          planText(config.reviewing),
+        );
+        expect(order).toEqual(["compact", "synthetic"]);
+        expect(synthetic).toHaveLength(1);
+        expect(synthetic[0].description).toBe(config.summary);
+        expect(synthetic[0].text).toContain(config.topic);
+        expect(synthetic[0].text).toContain(config.promptReviewing);
+        expect(synthetic[0].text).toContain(config.promptPassed);
+
+        fs.writeFileSync(planPath, planText(reentryFrom));
+        const fast = makeContext(undefined, { prompt: " --fast " });
+        await expect(config.run(fast.ctx, fast.input)).resolves.toBeUndefined();
+
+        expect(fs.readFileSync(planPath, "utf8")).toBe(
+          planText(config.reviewing),
+        );
+        expect(fast.synthetic).toHaveLength(1);
+        expect(fast.synthetic[0].description).toBe(config.fastSummary);
+      });
+    }
 
     it("uses the fast prompt and its common on --fast", async () => {
       fs.writeFileSync(planPath, planText(config.advanceFrom));
@@ -1989,6 +2020,7 @@ describeReviewCommand({
   reviewing: PLAN_REVIEWING_STATUS,
   promptReviewing: PLAN_REVIEWING_STATUS,
   promptPassed: PLAN_APPROVED_STATUS,
+  reentryFrom: PLAN_APPROVED_STATUS,
 });
 
 describeReviewCommand({

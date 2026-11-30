@@ -37,7 +37,7 @@ Plan and memory headings, the plan's `> Workflow status` line, code, comments, c
 | Command | What it does |
 |---|---|
 | `plan-start` | Creates or loads `docs/plan/<task>.md` and `docs/memory/<task>.md`, pins the task to the session, and hands the conventions to the model. With no argument it uses the session's active task; a task at `Knowledge captured` is reset to a fresh round instead of loaded. |
-| `plan-review` | Gate from `Discussing`, then hands the plan review protocol to the session. `--fast` runs a single-round review without a subagent. |
+| `plan-review` | Gate from `Discussing`; from `Plan approved` it re-opens review by writing `Plan review` back, then hands the plan review protocol to the session. `--fast` runs a single-round review without a subagent. |
 | `code` | Gate from `Plan approved` (advances to `Implementing`), then hands coding and testing to a subagent. `--auto-review` starts implementation review automatically after the subagent reports success; `--auto-fast-review` does the same with the fast review. |
 | `code-review` | Gate from `Implementing` (advances to `Implementation review`), then hands the implementation review protocol to the session. `--fast` runs the fast review. |
 | `plan-sediment` | Gate from `Implementation approved`, then hands over the knowledge capture checklist: resolve open items, scan for reusable knowledge, write the captured knowledge, and advance the status. `--conservative` defaults to capturing nothing: a candidate is only listed when it passes the landing criteria and is backed by an error that actually happened in this task or a rule the human stated; everything else is neither listed nor asked about. |
@@ -50,8 +50,8 @@ Only `plan-start` accepts a task argument. Every other command uses the session'
 | Status | How it starts | Next step |
 |---|---|---|
 | `Discussing` | `/plan-start` creates the task | `/plan-review` |
-| `Plan review` | `/plan-review` or `/plan-review --fast` starts it | A passing review writes `Plan approved`, or rerun the review |
-| `Plan approved` | A `pass` in `plan-review.result` | `/code` |
+| `Plan review` | `/plan-review` or `/plan-review --fast` starts it, including a re-review that moves back from `Plan approved` | A passing review writes `Plan approved`, or rerun the review |
+| `Plan approved` | A `pass` in `plan-review.result` | `/code`, or `/plan-review` to re-open review and write `Plan review` back |
 | `Implementing` | `/code` starts it; `--auto-review` / `--auto-fast-review` enter implementation review after the coding subagent reports success | `/code-review` |
 | `Implementation review` | `/code-review` or `/code-review --fast` starts it, or an automatic review receives an `ok` report | A passing review writes `Implementation approved`, or rerun the review |
 | `Implementation approved` | A `pass` in `code-review.result` | `/plan-sediment` |
