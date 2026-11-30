@@ -28,6 +28,8 @@ Model-visible prompts and tool descriptions live in `global/prompts/`; code only
 
 Model-visible prompts must be self-contained: they must not reference an intermediate concept that only exists after concatenation (such as an inlined "common" file name), and must not name relative paths from the plugin source repository; external file paths in the installed artifact are filled from absolute-path placeholders by code.
 
+Rules shared by review modes live in `global/prompts/review-conclusion-common.md`; every review mode and the automatic fast-review handoff inject it at run time, and no mode prompt restates those rules.
+
 ## Plan template and conventions
 
 When changing the heading structure of `global/templates/plan.md`, update the "Section responsibilities" of `global/prompts/plan-start-conventions.md` at the same time; `global/plan-start-conventions.test.ts` checks both sides.

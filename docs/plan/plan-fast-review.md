@@ -2,7 +2,7 @@
 
 > Memory: `docs/memory/plan-fast-review.md`
 
-> Workflow status: Implementation approved
+> Workflow status: Knowledge captured
 
 ## Goal
 
