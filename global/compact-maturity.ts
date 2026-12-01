@@ -18,6 +18,9 @@ export const HANDOFF_SUMMARY_MARKER = "Triggering command: /";
 /** The footer badge's text. */
 export const PAYBACK_BADGE_TEXT = "CPB";
 
+/** The vertical lines framing the badge once the compaction has paid for itself. */
+export const PAYBACK_BORDER_COLOR = "#000000";
+
 export type PaybackModel = {
   readonly providerID: string;
   readonly id: string;
@@ -132,4 +135,13 @@ export function paybackColor(progress: number): string {
       .padStart(2, "0"),
   );
   return `#${channels.join("")}`;
+}
+
+/**
+ * Whether the compaction has paid for itself: `computePayback` caps at `1`, so
+ * "complete" needs no second threshold. An undefined progress (no compaction, no
+ * prices) is not complete in the sense used here, but the badge is hidden then.
+ */
+export function isPaybackComplete(progress: number | undefined): boolean {
+  return progress === 1;
 }

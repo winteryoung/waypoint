@@ -3,7 +3,9 @@ import { Plugin } from "@opencode/plugin/tui";
 import { Show } from "solid-js";
 import {
   PAYBACK_BADGE_TEXT,
+  PAYBACK_BORDER_COLOR,
   computePayback,
+  isPaybackComplete,
   paybackColor,
 } from "./compact-maturity.ts";
 import type {
@@ -111,12 +113,26 @@ export default Plugin.define({
           );
         };
 
+        const badge = () => (
+          <text
+            fg={BADGE_TEXT_COLOR}
+            bg={paybackColor(progress() ?? 0)}
+          >{` ${PAYBACK_BADGE_TEXT} `}</text>
+        );
+
         return (
           <Show when={progress() !== undefined}>
-            <text
-              fg={BADGE_TEXT_COLOR}
-              bg={paybackColor(progress() ?? 0)}
-            >{` ${PAYBACK_BADGE_TEXT} `}</text>
+            <Show when={isPaybackComplete(progress())} fallback={badge()}>
+              {/* Only the two vertical sides, so the footer stays one row tall. */}
+              <box
+                border={["left", "right"]}
+                borderStyle="single"
+                borderColor={PAYBACK_BORDER_COLOR}
+                flexDirection="row"
+              >
+                {badge()}
+              </box>
+            </Show>
           </Show>
         );
       },

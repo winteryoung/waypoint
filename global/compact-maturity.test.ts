@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   HANDOFF_SUMMARY_MARKER,
   PAYBACK_BADGE_TEXT,
+  PAYBACK_BORDER_COLOR,
   computePayback,
+  isPaybackComplete,
   paybackColor,
 } from "./compact-maturity.ts";
 import type {
@@ -140,5 +142,34 @@ describe("paybackColor", () => {
 describe("badge copy", () => {
   it("is the three-letter badge", () => {
     expect(PAYBACK_BADGE_TEXT).toBe("CPB");
+  });
+
+  it("frames the badge in a fixed dark color", () => {
+    expect(PAYBACK_BORDER_COLOR).toBe("#000000");
+  });
+});
+
+describe("isPaybackComplete", () => {
+  it("is complete only at the capped progress", () => {
+    const base = [assistant(20_000, 60_000), handoff(), assistant(10_000, 50_000)];
+    const paid = computePayback(
+      [...base, ...Array.from({ length: 200 }, () => assistant(0, 16_000))],
+      priceOf,
+    );
+
+    expect(paid).toBe(1);
+    expect(isPaybackComplete(paid)).toBe(true);
+  });
+
+  it("is not complete below 100%, without a compaction, or without prices", () => {
+    const partial = computePayback(
+      [assistant(20_000, 60_000), handoff(), assistant(10_000, 50_000)],
+      priceOf,
+    );
+    expect(partial).toBeLessThan(1);
+    expect(isPaybackComplete(partial)).toBe(false);
+
+    expect(isPaybackComplete(computePayback([assistant(10, 0)], priceOf))).toBe(false);
+    expect(isPaybackComplete(undefined)).toBe(false);
   });
 });
