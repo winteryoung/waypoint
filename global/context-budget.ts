@@ -1,7 +1,8 @@
 /**
  * Outbound context budget: truncate oversized `read` / `shell` results at fixed
- * limits and replace repeated tool results with a pointer to their first
- * occurrence. Historical assistant reasoning is sent as stored, untouched.
+ * limits and, for those same tools only, replace a repeated result with a
+ * pointer to its first occurrence once it is large enough to be worth it.
+ * Historical assistant reasoning is sent as stored, untouched.
  *
  * The transform is pure and deterministic: the same message list always yields
  * the same output, nothing reads the clock or external state, and the dedupe
@@ -19,6 +20,13 @@ export const SHELL_MAX_CHARS = 8_000;
 /** Kept characters at each end; with the marker the output stays under `SHELL_MAX_CHARS`, so a second pass is a no-op. */
 const SHELL_HEAD_CHARS = 3_900;
 const SHELL_TAIL_CHARS = 3_900;
+/**
+ * A repeated result is replaced only at or above this many characters, and only
+ * for `read` / `shell`. The pointer is about 250 characters, so a shorter
+ * payload would make the request bigger; one-line `edit` / `write` receipts
+ * carry state, not data, and a pointer loses that.
+ */
+export const DUPLICATE_MIN_CHARS = 1_000;
 
 /** `read` prefixes every file line with its original number and a colon. */
 const READ_LINE_PATTERN = /^(\d+): /;
@@ -128,6 +136,14 @@ function duplicatePointer(id: string, firstID: string): string {
   return `${DUPLICATE_PREFIX}${here}: identical to an earlier tool result${first}; omitted to save context. Re-run the tool if you need it again.`;
 }
 
+/** Whether a repeated result may be replaced by a pointer: a data tool and a payload worth the swap. */
+function dedupeEligible(name: string, payload: string): boolean {
+  return (
+    (name === READ_TOOL_NAME || name === SHELL_TOOL_NAME) &&
+    payload.length >= DUPLICATE_MIN_CHARS
+  );
+}
+
 function transformPart(part: unknown, firstSeen: Map<string, string>): unknown {
   if (typeof part !== "object" || part === null) return part;
   const record = part as {
@@ -145,17 +161,20 @@ function transformPart(part: unknown, firstSeen: Map<string, string>): unknown {
   }
 
   const id = typeof record.id === "string" ? record.id : "";
-  const firstID = firstSeen.get(payload);
-  if (firstID !== undefined) {
-    return {
-      ...record,
-      result: { type: "text", value: duplicatePointer(id, firstID) },
-    };
+  const name = typeof record.name === "string" ? record.name : "";
+
+  if (dedupeEligible(name, payload)) {
+    const firstID = firstSeen.get(payload);
+    if (firstID !== undefined) {
+      return {
+        ...record,
+        result: { type: "text", value: duplicatePointer(id, firstID) },
+      };
+    }
+    firstSeen.set(payload, id);
   }
-  firstSeen.set(payload, id);
 
   if (!isSingleTextPayload(record.result)) return part;
-  const name = typeof record.name === "string" ? record.name : "";
   if (name === READ_TOOL_NAME) {
     const text = truncateRead(payload);
     return text === payload

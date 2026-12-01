@@ -3069,7 +3069,7 @@ describe("sedimentTask", () => {
     expect(fs.readFileSync(planPath, "utf8")).toBe(before);
   });
 
-  it("compacts the session before handing the sediment checklist over", async () => {
+  it("hands the sediment checklist over without compacting the session", async () => {
     const planPath = path.join(root, PLAN);
     const content = planText("Implementation approved");
     fs.writeFileSync(planPath, content);
@@ -3077,8 +3077,9 @@ describe("sedimentTask", () => {
 
     await expect(sedimentTask(ctx, input)).resolves.toBeUndefined();
 
-    expect(compacted).toEqual([{ sessionID: "ses_test", delivery: "queue" }]);
-    expect(order).toEqual(["compact", "synthetic"]);
+    // The round's last handoff: nothing downstream inherits a smaller context.
+    expect(compacted).toEqual([]);
+    expect(order).toEqual(["synthetic"]);
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].resume).toBe(true);
     expect(synthetic[0].delivery).toBe("queue");

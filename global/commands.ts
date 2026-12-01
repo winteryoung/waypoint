@@ -434,32 +434,22 @@ export async function sedimentTask(
   );
   await readPluginFile(planTemplatePath, "templates/plan.md", "template");
 
-  await compactBeforeHandoff(
-    ctx,
-    input.sessionID,
-    target.task,
-    SEDIMENT_COMMAND,
-  );
-
-  try {
-    await ctx.session.synthetic({
-      sessionID: input.sessionID,
-      text: fillPrompt(template, {
-        task: target.task,
-        plan: target.planAbsolute,
-        memory: target.memoryAbsolute,
-        root: projectRoot,
-        template: planTemplatePath,
-        status: SEDIMENT_STATUS,
-      }),
-      description: summarizePrompt(template),
-      resume: true,
-      delivery: "queue",
-    });
-  } catch (error) {
-    await clearCompactionMarker(ctx, input.sessionID);
-    throw error;
-  }
+  // No compaction: the sediment handoff is the round's last one, so nothing
+  // downstream inherits its smaller context and the badge would stay grey.
+  await ctx.session.synthetic({
+    sessionID: input.sessionID,
+    text: fillPrompt(template, {
+      task: target.task,
+      plan: target.planAbsolute,
+      memory: target.memoryAbsolute,
+      root: projectRoot,
+      template: planTemplatePath,
+      status: SEDIMENT_STATUS,
+    }),
+    description: summarizePrompt(template),
+    resume: true,
+    delivery: "queue",
+  });
 }
 
 // ---------------------------------------------------------------------------

@@ -1,49 +1,42 @@
 # Working memory: workspace
 
-## Research evidence
+## CPB 口径下的交接压缩回本测量（2026-12-01 快照）
 
-### 出站上下文预算的现状（`10d0119`）
+数据源 `~/.local/share/opencode/opencode.db`，只读。按 `global/compact-maturity.ts` 的同一公式重算：成本 = 压缩后第一轮 `input` × 输入价；收益 = 之后每轮 `max(0, 压缩前 prompt − 当前 prompt)` × cache-read 价；上限 1。价格用库内 24,349 条 deepseek 轮次回归确认：$0.15 / $0.003 / $0.60 每百万，无分档。
 
-- `global/context-budget.ts` 是唯一的出站变换入口，导出 `applyContextBudget`，由 `global/hooks.ts:171`（子代理路径）与 `global/hooks.ts:177`（主会话路径）调用；只影响 waypoint 会话及其子代理。
-- 三项行为及其定义位置：
-  - 删除推理：`context-budget.ts:147` `if (record.type === "reasoning" && role === "assistant") return REMOVED;`——无条件全删，无保留窗口。
-  - `read` 截断：`READ_MAX_LINES = 300`（`context-budget.ts:16`），超出后在第 300 个编号行后截断并提示 `offset=<下一行>`。
-  - `shell` 截断：`SHELL_MAX_CHARS = 8_000`（`context-budget.ts:18`），头尾各留 3900 字符。
-  - 重复结果去重：`firstSeen` Map 按 payload 全文比对，第二次起替换为指针（`context-budget.ts:156-163`）。
-- 受影响的测试：
-  - `context-budget.test.ts:33` 断言 assistant 的 reasoning 被删除；`:50` 断言非 assistant 的 reasoning 被保留。
-  - `context-budget.test.ts:129`、`:144` 的幂等性用例把 reasoning 当作会被移除的输入。
-  - `index.test.ts:321` 断言主会话历史推理被删；`:344` 断言子代理推理被删（期望 `content` 变为 `[]`）。
-- `README.md` 与 `docs/` 均未描述"删除历史推理"这一行为，只有 `docs/compaction.md` 把 reasoning 当作输出 token 统计口径提及，与本次改动无关。
+- 每段测量的终点取"下一次压缩"，因为下一次压缩会把上下文重置，之后的阶段不继承上一段的小上下文。
+- `/plan-sediment` 共 28 次：完全回本 7 次（25%），回本中位数 0.70，四分为 0.21 / 0.70 / 1.00，净额合计 ≈ −$0.008。
+- 中位压缩前 prompt 39,153，压缩后首轮 17,072，中位 15 轮后即遇下一次压缩或会话结束。
+- 其它交接：`/plan-start` 回本中位 1.00（7/13 回本），`/plan-review` 0.52（9/32），`/code-review` 0.10（5/29）。
+- 沉淀压缩之后：16 次会话结束，10 次接下一轮的 `/plan-start`（该处还会再压缩），2 次是短暂重跑。没有任何阶段继承它的小上下文。
 
-### 本地会话数据（`C:\Users\Administrator\.local\share\opencode\opencode.db`，475 个会话）
+## 结论与取舍
 
-量化动机：判定"简单任务变贵"到底由哪一项预算造成。
+- 盈亏平衡轮数 ≈ 50 × c / (b − c)，c≈17k、b≈39k 时约需 39 轮，实际中位 15 轮；只有压缩前上下文很大（≈90k）或沉淀阶段很长时才回本。
+- 取消沉淀压缩的代价：每轮约多花 $0.001（15 轮 × 22k token × cache-read 价），远小于收益差异，整体是几厘钱级别的权衡。真正的理由是：这是本轮最后一次压缩，没有下游受益者，而它的灰色徽章会一直留在轮末。
+- 被否的选项：按压缩前大小设阈值——会留下"有时绿有时灰"的状态依赖，且仍需解释；直接改 CPB 口径——等于隐藏测量结果。
 
-- `10d0119` 于本地 2026-12-01 19:37 提交，分界点取该时刻。
-- 截断前后主会话对比（分母统一为 assistant 轮数与工具调用数）：
+## 已定范围
 
-| 会话 | 轮数 | 工具 | 工具/轮 | 上下文/轮 | $/轮 (m$) | $/工具 (m$) |
-|---|---|---|---|---|---|---|
-| 11-30 从 coding 回讨论 | 192 | 237 | 1.23 | 78k | 1.01 | 0.82 |
-| 11-30 插件约定与提交禁令 | 269 | 313 | 1.16 | 30k | 0.64 | 0.55 |
-| 11-30 Worktree 基线 | 112 | 144 | 1.29 | 50k | 0.73 | 0.57 |
-| 12-01 上下文截断对比（改该功能时） | 594 | 663 | 1.12 | 98k | 0.93 | 0.83 |
-| 12-01 CPB 计算方式（"简单任务"） | 331 | 376 | 1.15 | 59k | 0.65 | 0.56 |
+- 只关 `/plan-sediment` 的压缩；`/code-review` 的回本问题留作 follow-up，不在本任务内。
+- 不引入阈值判断：压缩点仍是固定的交接点。
+- 去重修复并入本任务：只对 `read`/`shell` 且 payload ≥ 1,000 字符生效。
 
-- 截断前区间（`cost>0.02` 的 waypoint 主会话，`10d0119` 之前）平均：$0.971/轮、$0.852/工具。截断后唯一可比样本 CPB 会话：$0.646/轮、$0.563/工具。**单价确实下降**，与用户"花费上升"的直觉不一致。
-- 成本上升来自轮数：CPB 会话两次提交合计约 100 行改动（`compact-maturity.ts`、`.test.ts`、`tui.tsx`，其余为 plan+memory），却消耗 331 轮、376 次工具。
-- 截断本身在该会话几乎未触发：`read` 超 300 行仅 1 次，`shell` 超 8000 字符仅 2 次。**"限制工具输出"基本可排除为变慢主因。**
-- 行为侧信号：CPB 会话 74% 的轮次只有 1 个工具（20% 多工具并行），对照组 11-30 Worktree 为 57% 单工具、35% 多工具，多工具并行比例接近腰斩。同文件同范围重复 `read` 17/89 次，其中 `workspace.md` 被读 15 次（部分因 plan 在两次读取之间被更新，不能全部算冗余）。
-- 该会话无子代理（`children: 0`），全部 331 轮都在主会话，故子代理不是成本来源。
+## 工具输出去重的事实
 
-## Decisions (resolved with the human)
+近两天 waypoint 会话里完全相同的 payload（同一会话内第二次出现起计）：
 
-- 恢复历史推理上下文，其余三项预算（`read` 截断、`shell` 截断、重复结果去重）保持不变：用户判定"不用太复杂，直接恢复推理的上下文"，不接受"只保留最近 N 条推理"的可配置方案，也不先做 A/B 再改。
-- 归因保留：数据只证明截断单价下降、成本由轮数抬升，未证明"删除推理导致轮数上升"；本次按用户判断先恢复推理，验证留作 follow-up。
+- `edit | Edited docs/plan/workspace.md (1 replacement)` 111 次、`docs/memory/workspace.md` 47 次、`global/index.test.ts` 42 次、`docs/compaction.md` 30 次……
+- `shell | (no output)` 31 次、`grep | No matches found` 15 次、`write | Wrote file successfully` 11 次
+- 真正重复读取同一文件的内容型结果只有 25 次。
 
-## Rejected / not pursued
+指针约 250 字符（含两个 call id），而 edit 回执约 47 字符：对短回执去重反而让请求变大。本次会话已两次触发该问题（两次 edit 后第二个回执被替换，只能回读 plan 确认；最后写 plan 的回执同样被替换）。
 
-- 仅保留最近 1–2 轮推理：会随轮次移动缓存前缀的稳定段，破坏部分 cache 命中，把省下的 input token 吐回去；用户选择整体恢复。
-- 收紧"探索型工具调用"的 prompt（禁止为确认像素/视觉去翻 `node_modules`、禁止重复读同一范围）：能直接压缩轮数，但属于行为约束而非上下文预算，范围更大且未获确认。
-- 先做严格 A/B 再决定：用户明确要求"不用太复杂"，放弃。
+`global/context-budget.test.ts:168` 的用例名写着 "files that are not read/shell" 不去重，但实现对所有非空 payload 去重，用例只用了空串所以没暴露——实现与预期不一致，修复时应把这条断言补实。
+
+
+## 代码位置
+
+- `global/commands.ts:437` `sedimentTask` 直接调 `compactBeforeHandoff`（不走 `runTransitionCommand`）；`:459-462` 失败时清标记。
+- `global/index.test.ts:3072` "compacts the session before handing the sediment checklist over" 需要翻转。
+- 文档口径：`docs/compaction.md:9`、`docs/waypoint-design.md:19`、`README.md:51`、`README.md:95`。

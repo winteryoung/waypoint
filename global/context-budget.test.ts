@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DUPLICATE_MIN_CHARS,
   READ_MAX_LINES,
   SHELL_MAX_CHARS,
   applyContextBudget,
@@ -107,8 +108,9 @@ describe("applyContextBudget", () => {
     expect(applyContextBudget(messages)[0]).toBe(messages[0]);
   });
 
-  it("replaces later identical results with a pointer and keeps the first occurrence", () => {
-    const first = readText(10);
+  it("replaces later identical read results with a pointer and keeps the first occurrence", () => {
+    const first = readText(120);
+    expect(first.length).toBeGreaterThanOrEqual(DUPLICATE_MIN_CHARS);
     const messages = [
       message("tool", [{ type: "tool-result", id: "call_a", name: "read", result: { type: "text", value: first } }]),
       message("tool", [{ type: "tool-result", id: "call_b", name: "read", result: { type: "text", value: first } }]),
@@ -123,6 +125,42 @@ describe("applyContextBudget", () => {
     expect(second).toContain("call_a");
     expect(second).toContain("call_b");
     expect((output[2].content[0].result as { value: string }).value).toBe(`${first}!`);
+  });
+
+  it("replaces a repeated shell result at the size limit and keeps a shorter one", () => {
+    const big = "s".repeat(DUPLICATE_MIN_CHARS);
+    const small = "s".repeat(DUPLICATE_MIN_CHARS - 1);
+    const messages = [
+      message("tool", [{ type: "tool-result", id: "big_a", name: "shell", result: { type: "text", value: big } }]),
+      message("tool", [{ type: "tool-result", id: "big_b", name: "shell", result: { type: "text", value: big } }]),
+      message("tool", [{ type: "tool-result", id: "small_a", name: "shell", result: { type: "text", value: small } }]),
+      message("tool", [{ type: "tool-result", id: "small_b", name: "shell", result: { type: "text", value: small } }]),
+    ];
+
+    const output = applyContextBudget(messages);
+
+    expect((output[1].content[0].result as { value: string }).value).toContain(
+      "[waypoint] duplicate",
+    );
+    // A payload shorter than the pointer would grow the request.
+    expect((output[3].content[0].result as { value: string }).value).toBe(small);
+  });
+
+  it("leaves repeated receipts from other tools untouched, however large", () => {
+    const receipt = "Edited docs/plan/workspace.md (1 replacement)".repeat(40);
+    expect(receipt.length).toBeGreaterThan(DUPLICATE_MIN_CHARS);
+    const messages = [
+      message("tool", [{ type: "tool-result", id: "edit_a", name: "edit", result: { type: "text", value: receipt } }]),
+      message("tool", [{ type: "tool-result", id: "edit_b", name: "edit", result: { type: "text", value: receipt } }]),
+      message("tool", [{ type: "tool-result", id: "grep_a", name: "grep", result: { type: "text", value: receipt } }]),
+      message("tool", [{ type: "tool-result", id: "grep_b", name: "grep", result: { type: "text", value: receipt } }]),
+    ];
+
+    const output = applyContextBudget(messages);
+
+    for (const index of [1, 3]) {
+      expect((output[index].content[0].result as { value: string }).value).toBe(receipt);
+    }
   });
 
   it("is idempotent", () => {
@@ -165,7 +203,7 @@ describe("applyContextBudget", () => {
     expect(applyContextBudget(messages)).toBe(messages);
   });
 
-  it("does not dedupe empty results or files that are not read/shell", () => {
+  it("does not dedupe empty results", () => {
     const empty = [
       message("tool", [
         { type: "tool-result", id: "a", name: "grep", result: { type: "text", value: "" } },
