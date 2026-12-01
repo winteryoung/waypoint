@@ -1,29 +1,48 @@
 # Working memory: workspace
 
-## Evidence: review baseline heuristic
+## 任务背景
 
-- `/code` 与讨论同会话是设计出来的：`global/commands.ts:268-273`，`/code` 显式 `compact: false`，注释为 "its handoff stays in the same session that already has the discussion"；`/code-review` 默认 `compact: true`。
-- 压缩摘要不携带提交信息：`global/prompts/handoff-summary.md:1-13` 只有 task / status / command / plan / memory / Goal。评审开始执行时，"本次编码会话"这条线索已被抹掉。
-- 全量模式的失败方式不是纯 fail-safe：`global/prompts/code-review.md:18,22,23`。`:21`（有改动时只读 `git diff HEAD`）在编码中途提交过的情况下会漏审，且该路径没有人工检查点；`:22` 的干净分支靠会话推断，模型自认候选唯一就会用错基线。
-- fast 模式最直白：`global/prompts/code-review-fast.md:14-22` 只读 `git diff HEAD` 与未跟踪文件，worktree 干净时 diff 为空且无升级规则，可能静默 `pass`。
+- 文档主题是 `9940fb1`（2026-11-28 23:35 +0800，"交接前压缩会话历史，复核按 diff 定点读"）引入的交接点压缩机制。
+- 机制事实：四个交接点先 `compact(queue)` 再交接；摘要由插件从 `global/prompts/handoff-summary.md` 组装，不调模型；`/code` 不在编码前压缩，只在实现复核交接时压缩。设计说明见 `docs/waypoint-design.md:17-19`。
+- 目标口径是省钱，token 单价会随缓存命中变化，所以最终要看金额，不能只看 token。
 
-## Evidence: why not write at a status transition
+## 数据来源与口径（本次实测）
 
-- 状态回退是文档化的路径：`global/status.ts:243-251` 要求人类在继续编码前把状态设回 `Implementing`；`global/status.ts:125-127` 允许 `Plan approved` 退回 `Plan review`。
-- 因此"迁移时写"必须为重复进入、手改回退、`Implementation approved` 退回各加一条"已有不覆盖"的幂等分支，而基线定下后本就不应变动。
-- plan 文件只在两处生成：`global/tasks.ts:137` `ensureDocuments`（仅当文件不存在）与 `global/tasks.ts:199` `resetDocuments`（`Knowledge captured` 后重置）；`startTask` 在 `global/tasks.ts:503-522` 已持有 `projectRoot`，改为传入即可。
+- 库：`~/.local/share/opencode/opencode.db`；`session_v2`（`project_id`、`parent_id`、`title`）+ `session_message`（`type`、`seq`、`time_created`、`data`）。
+- 单回合 prompt = `data.tokens.input + data.tokens.cache.read`，即该回合重发的完整上下文；单回合金额取 `data.cost`。
+- 一轮任务 = 一条 `/plan-start` 交接 synthetic 消息到下一条同类消息或会话结束；任务名从该消息里的 `docs/plan/<task>.md` 提取。
+- 分界点 = `9940fb1` 提交时间；项目 = `D:\code\waypoint`；排除进行中的当前会话。
+- 阶段按 synthetic 消息首行匹配：任务文件已准备 / 方案复核 / 开始编码 / 实现复核 / 沉淀。
 
-## Implementation facts
+## 实测结果（2026-12-01 重新取数，写作当天快照）
 
-- `fillSkeleton` 目前只替换 `<task>` 与 `<status>`（`global/plugin-files.ts:16-27`），新增占位符必须同步扩展它，否则 `<baseline>` 会原样留在 plan 里。
-- `/plan-start` 的新建分支今天不调用 git（git 只在 `resetDocuments` 的 `checkCommittedPaths` 里用到），所以取提交号失败不能硬失败，否则非 git 目录从"可建任务文件"变成"不可建"。
-- 模板头部行位置受测试约束：`global/plan-start-conventions.test.ts:243-249` 断言 `> Memory:` 下一行为空、再下一行是 status；把新行加在 status 之后可保持该断言不变。小节顺序断言在同文件 `:231-241`，不新增 `##` 小节即不受影响。
-- 基线提前到任务起点后，plan 会以整篇新文档出现在 diff 中（讨论结束时提交过的话），memory 里还有评审记录，因此评审范围必须排除这两个路径，diff 与未跟踪清单都要排除。
-- 范围取"基线提交到工作区"，所以任务开始前就已存在的未提交改动与未跟踪文件也会被计入；这是该机制固有的代价，任务开始时工作区脏就会把旧改动带进评审。
-- 模板不只被 `/plan-start` 使用：`/plan-sediment` 步骤 1 会用 `<template>` 新建 plan，所以那句提示词补了 `<baseline>` 的填法，否则新任务会带着字面占位符进入评审。
-- `ensureDocuments` 只在"plan 不存在"分支里取基线，读取已有 plan 的路径不额外跑 git；`resetDocuments` 本来就要写文件，直接取值。
+- 口径与文档 `docs/compaction.md` 第 2、4 节一致；脚本在临时目录（未入库）。
+- 之前 20 轮 2201 回合、prompt 285.7M、$2.735；之后 23 轮 2206 回合、prompt 134.3M、$1.747。单轮 prompt 14.3M → 5.8M，单轮金额 $0.137 → $0.076。
+- 单回合上下文中位 102,872 → 43,895（−57.3%）；p90 251,523 → 130,260；>160k 29.1% → 5.7%；>100k 51.9% → 16.0%；最大 520,427 → 305,197。
+- 各阶段单回合 prompt 中位：讨论 83.1k→55.7k、方案复核 103.1k→61.5k、编码 144.4k→40.7k、实现复核 148.3k→40.8k、沉淀 167.6k→25.4k。
+- 之后窗口 waypoint 项目 87 次压缩：83 次 waypoint 摘要、1 次回落默认、3 次失败；成功压缩后首个回合 prompt 中位 15,908、最大 38,355（无一次超 60k），压缩前一回合中位 37,123。
+- 走到沉淀的完整轮次：13 → 19 轮；回合数中位 124 → 78；每轮 prompt 中位 16.4M → 3.4M。
+- 缓存：命中率 98.1% → 97.3%；每百万 prompt 单价 $0.00957 → $0.01301（+35.9%）；每回合成本 $0.00124 → $0.00079（−36.3%）。
+- 单价上涨拆解：回归得 input $0.15/M、cache.read $0.003/M（约 50 倍）、output $0.6/M；cache miss 占比 1.92% → 2.65%，prompt 侧单价 +18%；每千 prompt 的 output 6.26 → 10.18（+63%），贡献总涨幅约三分之二。
+- 单轮会话（会话内只有一轮）对照：16 → 15 个会话，单回合 prompt 中位 89,274 → 50,360（−43.6%）。
+- 旁证项目 `elec-water-bill`：之前 4 轮 648 回合、单回合中位 179,106；之后 23 轮 2249 回合、中位 65,104。
+- 全局口径：分界点后 156 次压缩，150 次 waypoint 摘要、3 次回落默认、3 次失败，均未阻塞流程。
+- 归因边界：之后窗口同时上线快复核、复核读取纪律、review-conclusion 共享规则、`/code` 当前会话执行、plan/memory 跨轮复用；−53% / −36% 是整套改动的合力，压缩直接可归因的是压缩后的重置规模与阶段分布。
 
-## Decision record
+## 讨论结论
 
-- 采纳：评审范围统一锚在"任务起点"，由插件在 `/plan-start` 写入 plan 头部一行；两个评审模式共用同一范围规则，fast 仅在缺基线时升级全量。
-- 放弃：写 memory（人类不可见、依赖模型自觉）；写独立 `##` 小节（需同步改 conventions、顺序测试与 criterion 1 / F1）；在状态迁移时写（回退路径的幂等开销）；用 memory 文件的首次提交推导基线（plan 与代码同一提交时会漏审）。
+- D1：新建 `docs/compaction.md`；`docs/waypoint-design.md` 不动，由新文档反向引用它。
+- D2：英文写作，与本仓库 docs 的语言约定一致。
+- D3：口径与查询要点写进文档正文，不新增脚本；数字是写作当天的快照。
+
+## 成稿状态
+
+- `docs/compaction.md` 已按 plan 写完英文章节 1–5，机制在前、实测在后，含复算查询。
+- 复核修正：缓存 miss 占比与 output/1000 prompt 改用精确值（1.92/2.65、6.26/10.18），补上回归得到的单价，样本路径改为大小写不敏感匹配，`/code` 例外改为陈述事实而非失败的解释。
+- 篇幅精简：由 304 行压到 94 行，删去重复论述与派生说明，保留全部实测表格、口径、查询与归因。
+- 本文档不新增脚本、不改代码与 `docs/waypoint-design.md`；无适用自动化测试。
+
+## 待核实
+
+- 无（取数已刷新到写作当天）。
+
