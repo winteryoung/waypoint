@@ -13,9 +13,10 @@ Follow the order below; stop if a step is not finished and do not skip ahead. Ex
 
 Read the plan and find `## Open decisions` and `## Follow-ups`.
 
-- Resolve every item one by one; there are only three destinations: turn it into a new plan, move it into `docs/backlog.md`, or explicitly decide not to do it.
-- present one item at a time: give the item's text and the proposed destination (a name when turning it into a new plan); never drop it silently; move to the next item only after the user gives a clear answer. If the answer is vague, changes the destination, or adds new information, stay on that item and keep confirming.
-- When one answer covers several items, record it per item; items not covered still proceed one by one.
+- Resolve every item; there are only three destinations: turn it into a new plan, move it into `docs/backlog.md`, or explicitly decide not to do it.
+- Write each item that still needs an answer into the plan's `## Open decisions` first, on its own line, carrying the item's text and the proposed destination (a name when turning it into a new plan); never drop an item silently.
+- Then confirm the items by the `## Open decisions` rule in the plan conventions; if the answer is vague, changes the destination, or adds new information, stay on that item and keep confirming.
+- When one answer covers several items, record it per item; items not covered follow the same rule.
 - As long as one item has no clear answer, stop here; keep the status `<status>`, do not move to the next step, and do not write anything early.
 - After all items are confirmed, write everything once all items are confirmed: for a new plan create `docs/plan/<name>.md` (using the `<template>` skeleton, with the status `Discussing` and `<baseline>` filled with the current `HEAD` commit from `git rev-parse HEAD`); for the backlog append to `docs/backlog.md`.
 - When both sections are `- None`, go straight to the next step.
@@ -33,7 +34,7 @@ Rules, conventions, and decisions that will come up again go into `AGENTS.md`; i
 4. It is a constraint, not a narrative
 5. It fits in one sentence
 
-The candidate list has one item per line, and each must carry "why code and tests cannot stop it" and "about N lines"; these two are information only, appear only in the candidate list, and are not written into the `AGENTS.md` entry. When unsure, do not add it.
+The candidate list has one item per line, and each must carry "why code and tests cannot stop it" and "about N lines"; these two are information only: they stay with the candidate under `## Open decisions` and are never written into the `AGENTS.md` entry. When unsure, do not add it.
 
 `docs/`: facts, design notes, environment or legacy-system inventories go into the matching top-level document; when there is no matching document, propose creating `docs/<name>.md` and create it after confirmation; existing documents do not set the boundary.
 
@@ -46,10 +47,11 @@ Find what is worth keeping from the conclusions of the plan's sections and from 
 - Measurements and states valid only for this task → do not keep them; they are deleted with memory
 - Memory is only refined, never archived
 
-First give the candidates one by one: present them to the user one by one, write "content → proposed destination" clearly, and include the mandatory "why code and tests cannot stop it" and "about N lines" for each, then wait for the user to confirm; do not write files first.
+Write the candidates into the plan's `## Open decisions` first, one line each: "content → proposed destination", then the mandatory "why code and tests cannot stop it", then "about N lines"; do not write any other file first.
 
 - Anything you judge as "valid only for this task" is not listed and not mentioned; when unsure or when it involves rules or constraints, still list it.
-- Move to the next item only after the user gives a clear answer; if the answer is vague or changes the destination, stay on that item and keep confirming. When one answer covers several items, record it per item, and items not covered still proceed one by one.
+- Then confirm the candidates by the `## Open decisions` rule in the plan conventions; if the answer is vague or changes the destination, stay on that item and keep confirming.
+- When one answer covers several items, record it per item, and items not covered follow the same rule.
 - After all candidates are confirmed, write all candidates only after they are all confirmed, then go to the report.
 - If the user cancels knowledge capture on any item, that counts as a clear answer for the whole candidate list: write no knowledge content, go straight to the report, and still update the status line as usual.
 

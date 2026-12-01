@@ -68,7 +68,7 @@ describe("plan conventions", () => {
     expect(file).not.toContain("| Path | What to do |");
   });
 
-  it("requires open decisions to be written down first and confirmed one by one", () => {
+  it("requires open decisions to be written down first and confirmed in one batch", () => {
     const body = sectionBody(read("prompts/plan-start-conventions.md"), "## Section responsibilities");
     const line = body
       .split(/\r?\n/)
@@ -77,9 +77,15 @@ describe("plan conventions", () => {
     expect(line).toBeDefined();
     expect(line).toContain("during discussion");
     expect(line).toContain("write it into this section first");
-    expect(line).toContain("confirm them one by one with the human");
-    expect(line).toContain("present one item at a time");
-    expect(line).toContain("move to the next item only after a clear answer");
+    expect(line).toContain(
+      "list the currently independent items together in one message",
+    );
+    expect(line).toContain("each with its options");
+    expect(line).toContain("only when it depends on an earlier answer");
+    expect(line).toContain("stay on that item");
+    // The one-at-a-time loop is gone: independent items share a single message.
+    expect(line).not.toContain("present one item at a time");
+    expect(line).not.toContain("move to the next item only after a clear answer");
   });
 
   it("keeps implementation mechanism, call path and reuse in Approach and only points there from Requirements", () => {

@@ -3,12 +3,14 @@ import {
   CLOSE_COMMAND,
   CODE_COMMAND,
   CODE_REVIEW_COMMAND,
+  FAST_COMPACT_COMMAND,
   PLAN_REVIEW_COMMAND,
   SEDIMENT_COMMAND,
   START_COMMAND,
   closeTask,
   codeReviewTask,
   codeTask,
+  fastCompactTask,
   makeCommand,
   planReviewTask,
   sedimentTask,
@@ -32,6 +34,7 @@ export {
   closeTask,
   codeReviewTask,
   codeTask,
+  fastCompactTask,
   planReviewTask,
   sedimentTask,
   registerCompactionHook,
@@ -91,6 +94,14 @@ export default Plugin.define({
           CLOSE_COMMAND,
           "Check that knowledge was captured, then have code delete plan and memory and commit, without handing off to the model",
           closeTask,
+        ),
+      );
+      editor.add(
+        makeCommand(
+          ctx,
+          FAST_COMPACT_COMMAND,
+          "Compact the main session with the fixed handoff summary instead of a model-written one: no model call and no status change; requires an active task, the main session, and a written plan Goal",
+          fastCompactTask,
         ),
       );
     });

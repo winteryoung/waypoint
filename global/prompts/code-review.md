@@ -65,7 +65,7 @@ Problems with the plan's scope, goal, and contracts are only listed as suggestio
 ## Main agent handling
 
 - After receiving the subagent conclusion, for any judgment that cannot be answered from the material at hand — "is there anywhere else", "is this the only one", "is it consistent" — the main agent performs its own read-only search limited to the symbols, constants, copy, and rules involved in the change; do not treat the subagent's coverage as the whole picture.
-- Items for the human always go into the plan's `## Open decisions`; do not list them only in the conversation; maintain that section by the plan conventions afterwards, and list them in the report too.
+- Items for the human always go into the plan's `## Open decisions`; do not list them only in the conversation; maintain that section by the plan conventions afterwards.
 - After passing, fix only non-semantic items you can decide (docs, comments, tests, obvious typos); if behavior must change, this round cannot land in the passed state, so do not call the tool, stay in `Implementation review`, and ask the human to rerun `/code-review`.
 - Rerun tests whenever code changed; if tests fail, report and stop, leave the status unchanged, and do not report pass.
 - Apply the appended conclusion conventions before reporting: fix what you can decide (code changes rerun tests too), escalate what needs a human trade-off, and decide `pass` or `fail` by the post-fix risk judgment. On `fail`, state the residual risk and why a rerun is recommended; do not start a rerun yourself.

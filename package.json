@@ -20,7 +20,8 @@
     "registry": "https://registry.npmjs.org/"
   },
   "exports": {
-    ".": "./global/index.ts"
+    ".": "./global/index.ts",
+    "./tui": "./global/tui.tsx"
   },
   "main": "./global/index.ts",
   "types": "./global/index.ts",
@@ -41,7 +42,9 @@
     "jsonc-parser": "^3.3.1"
   },
   "devDependencies": {
+    "@opentui/solid": "^0.9.12",
     "@types/node": "^26.6.11",
+    "solid-js": "^1.9.20",
     "typescript": "^7.0.2",
     "vitest": "^3.0.0"
   }

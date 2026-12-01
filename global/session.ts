@@ -168,13 +168,15 @@ export async function clearCompactionMarker(
  * No failure blocks the handoff: if the marker cannot be written, fall back to the
  * default summary; if `compact` is not queued, clear the marker and keep handing
  * off, so a leftover marker does not give the next manual compaction a fixed summary.
+ * Returns whether compaction was queued, so `/fast-compact`, which has nothing to
+ * hand off, can report the failure instead of silently doing nothing.
  */
 export async function compactBeforeHandoff(
   ctx: Plugin.Context,
   sessionID: string,
   task: string,
   command: string,
-): Promise<void> {
+): Promise<boolean> {
   try {
     await ctx.storage.set(compactionKey(sessionID), {
       task,
@@ -196,7 +198,9 @@ export async function compactBeforeHandoff(
       error,
     );
     await clearCompactionMarker(ctx, sessionID);
+    return false;
   }
+  return true;
 }
 
 export async function resolveProjectRoot(

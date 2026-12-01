@@ -29,6 +29,7 @@ import {
   readPrompt,
   summarizePrompt,
 } from "./plugin-files.ts";
+import { extractSection, isPlaceholderGoal } from "./hooks.ts";
 import {
   autoFastKey,
   clearAutoFastMarker,
@@ -57,6 +58,7 @@ export const CODE_COMMAND = "code";
 export const CODE_REVIEW_COMMAND = "code-review";
 export const SEDIMENT_COMMAND = "plan-sediment";
 export const CLOSE_COMMAND = "plan-close";
+export const FAST_COMPACT_COMMAND = "fast-compact";
 export const CODE_AUTO_REVIEW_FLAG = "--auto-review";
 export const CODE_AUTO_FAST_REVIEW_FLAG = "--auto-fast-review";
 export const FAST_REVIEW_FLAG = "--fast";
@@ -457,6 +459,72 @@ export async function sedimentTask(
   } catch (error) {
     await clearCompactionMarker(ctx, input.sessionID);
     throw error;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// /fast-compact: rewrite the main session with the fixed handoff summary, with
+// no model turn and no status change. Guards run once at the entry.
+// ---------------------------------------------------------------------------
+
+/** The plan's Goal section must carry real content, not the template placeholder. */
+function compactGoalProblem(goal: string | undefined): string | undefined {
+  if (goal === undefined) return "is missing";
+  if (goal.length === 0 || isPlaceholderGoal(goal)) {
+    return "is still the template placeholder";
+  }
+  return undefined;
+}
+
+/**
+ * `/fast-compact` shares the handoff compaction path and summary but has no
+ * handoff: it only queues compaction. It refuses to run in a sub-session (the
+ * fixed summary would drop the task's goal) and while the plan's Goal is
+ * unwritten, and it never writes files or changes the status.
+ */
+export async function fastCompactTask(
+  ctx: Plugin.Context,
+  input: CommandInput,
+): Promise<void> {
+  rejectTaskArgument(FAST_COMPACT_COMMAND, input.prompt.text);
+
+  // Check the session before the task: a sub-session usually has no activation
+  // marker, and "no active task" would point at the wrong fix.
+  let session: { parentID?: unknown } | undefined;
+  try {
+    session = await ctx.session.get({ sessionID: input.sessionID });
+  } catch (error) {
+    throw new StopError(
+      `Cannot read the current session (session.get failed): ${errorMessage(
+        error,
+      )}. Stopped; nothing was compacted.`,
+    );
+  }
+  if (typeof session?.parentID === "string" && session.parentID.length > 0) {
+    throw new StopError(
+      `\`/${FAST_COMPACT_COMMAND}\` only runs in the main session; a sub-session has no handoff summary to compact around. Run it from the main session. Stopped; nothing was compacted.`,
+    );
+  }
+
+  const { target } = await resolveTaskContext(ctx, input);
+  const plan = await readPlanOrStop(target.planAbsolute);
+  const problem = compactGoalProblem(extractSection(plan, "Goal"));
+  if (problem !== undefined) {
+    throw new StopError(
+      `The plan's \`## Goal\` ${problem}; compacting now would drop the task's goal from the session. Write the Goal in \`${target.planAbsolute}\` (or run \`/plan-start <task>\` for a new round), then run \`/${FAST_COMPACT_COMMAND}\` again. Stopped; nothing was compacted.`,
+    );
+  }
+
+  const queued = await compactBeforeHandoff(
+    ctx,
+    input.sessionID,
+    target.task,
+    FAST_COMPACT_COMMAND,
+  );
+  if (!queued) {
+    throw new StopError(
+      `\`/${FAST_COMPACT_COMMAND}\` could not queue a compaction for this session. Stopped; the session is unchanged. Rerun \`/${FAST_COMPACT_COMMAND}\` to try again.`,
+    );
   }
 }
 

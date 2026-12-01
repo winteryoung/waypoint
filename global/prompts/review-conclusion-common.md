@@ -16,3 +16,7 @@ These conventions are shared by every review mode; the reading scope, checklist,
 ## Reviews with a subagent
 
 - The subagent's conclusion is based on the pre-fix snapshot. After a `fail`, the main agent fixes the blockers it can decide, then applies the verdict rule above: it may report `pass` itself when the post-fix risk is acceptable, saying which blockers it fixed and why the risk is acceptable; when the risk is not acceptable, it reports `fail` with the residual risk and why a rerun is recommended.
+
+## Reporting open items
+
+- Do not restate the content of the plan's `## Open decisions` in a review report; report the conclusion and point at the plan file instead.

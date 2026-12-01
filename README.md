@@ -42,8 +42,15 @@ Plan and memory headings, the plan's `> Workflow status` line, code, comments, c
 | `code-review` | Gate from `Implementing` (advances to `Implementation review`), then hands the implementation review protocol to the session. `--fast` runs the fast review. |
 | `plan-sediment` | Gate from `Implementation approved`, then hands over the knowledge capture checklist: resolve open items, scan for reusable knowledge, write the captured knowledge, and advance the status. `--conservative` defaults to capturing nothing: a candidate is only listed when it passes the landing criteria and is backed by an error that actually happened in this task or a rule the human stated; everything else is neither listed nor asked about. |
 | `plan-close` | Gate from `Knowledge captured`, then deletes the plan and memory: files tracked by git are removed with `git rm` and the deletion is committed; files ignored by `.gitignore` are deleted directly from disk. Runs entirely in code. |
+| `fast-compact` | Compacts the main session with the same fixed summary a phase handoff uses, without a model call and without changing the workflow status. Requires an active task, the main session, and a written plan Goal; otherwise it stops and says what to do. |
 
 Only `plan-start` accepts a task argument. Every other command uses the session's active task, and non-empty text is an error pointing back at `/plan-start`.
+
+## Compaction payback (CPB)
+
+After a waypoint compaction — `/fast-compact` or any phase handoff — the prompt footer shows a `CPB` badge. Its background runs from gray to green as the turns saved by the smaller prompt repay the cost of rebuilding the cache; fully green means the compaction has paid for itself.
+
+The badge covers the most recent waypoint compaction only: a new compaction starts a new payback. It appears only in the main session, only after a waypoint compaction, and only while the model's prices are known. Model-written summaries (automatic compaction and a manual `/compact`) are not counted.
 
 ## Workflow states
 

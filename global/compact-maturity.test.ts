@@ -1,0 +1,144 @@
+import { describe, expect, it } from "vitest";
+import {
+  HANDOFF_SUMMARY_MARKER,
+  PAYBACK_BADGE_TEXT,
+  computePayback,
+  paybackColor,
+} from "./compact-maturity.ts";
+import type {
+  PaybackMessage,
+  PaybackModel,
+  PaybackPrices,
+} from "./compact-maturity.ts";
+
+const MODEL: PaybackModel = { providerID: "deepseek", id: "deepseek-v4" };
+const PRICES: PaybackPrices = { input: 0.15, cacheRead: 0.003 };
+
+const priceOf = () => PRICES;
+
+function assistant(promptInput: number, cacheRead: number, model = MODEL): PaybackMessage {
+  return { type: "assistant", model, tokens: { input: promptInput, cache: { read: cacheRead } } };
+}
+
+function handoff(): PaybackMessage {
+  return {
+    type: "compaction",
+    summary: `# Workflow summary: demo\n\n- ${HANDOFF_SUMMARY_MARKER}plan-review`,
+  };
+}
+
+describe("computePayback", () => {
+  it("returns undefined when there is no handoff compaction", () => {
+    expect(computePayback([assistant(10, 0)], priceOf)).toBeUndefined();
+    expect(
+      computePayback(
+        [
+          { type: "compaction", summary: "a model-written summary" },
+          assistant(10, 0),
+        ],
+        priceOf,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("returns undefined without a turn on either side of the compaction", () => {
+    expect(computePayback([handoff(), assistant(10, 0)], priceOf)).toBeUndefined();
+    expect(computePayback([assistant(10, 0), handoff()], priceOf)).toBeUndefined();
+  });
+
+  it("divides saved prompt tokens by the cost of the first uncached turn", () => {
+    // baseline 80k; first turn after: 60k prompt, 10k of it uncached;
+    // cost = 10k * 0.15/M = 0.0015; saved = (80k-60k) * 0.003/M = 0.00006.
+    const progress = computePayback(
+      [assistant(20_000, 60_000), handoff(), assistant(10_000, 50_000)],
+      priceOf,
+    );
+
+    expect(progress).toBeCloseTo(0.04, 10);
+  });
+
+  it("grows with later turns and stops at 100%", () => {
+    const base = [assistant(20_000, 60_000), handoff(), assistant(10_000, 50_000)];
+    const more = [...base, assistant(0, 16_000), assistant(0, 16_000)];
+
+    const one = computePayback(base, priceOf);
+    const two = computePayback(more, priceOf);
+    expect(one).toBeDefined();
+    expect(two).toBeGreaterThan(one ?? 0);
+
+    const capped = computePayback(
+      [assistant(20_000, 60_000), handoff(), assistant(10_000, 50_000), ...Array.from({ length: 200 }, () => assistant(0, 16_000))],
+      priceOf,
+    );
+    expect(capped).toBe(1);
+  });
+
+  it("never decreases as turns are appended", () => {
+    const base = [assistant(20_000, 60_000), handoff(), assistant(10_000, 50_000)];
+    let previous = computePayback(base, priceOf) ?? 0;
+
+    for (let count = 0; count < 5; count += 1) {
+      const next = computePayback([...base, ...Array.from({ length: count }, () => assistant(0, 30_000))], priceOf) ?? 0;
+      expect(next).toBeGreaterThanOrEqual(previous);
+      previous = next;
+    }
+  });
+
+  it("uses the prices of each turn's own model", () => {
+    const other: PaybackModel = { providerID: "other", id: "x" };
+    const lookup = (model: PaybackModel) =>
+      model.providerID === "other" ? { input: 0.15, cacheRead: 0.03 } : PRICES;
+
+    const cheap = computePayback(
+      [assistant(20_000, 60_000), handoff(), assistant(10_000, 50_000)],
+      lookup,
+    );
+    const pricey = computePayback(
+      [assistant(20_000, 60_000), handoff(), assistant(10_000, 50_000, other)],
+      lookup,
+    );
+
+    expect(pricey).toBeGreaterThan(cheap ?? 0);
+  });
+
+  it("returns undefined when a price is missing", () => {
+    expect(computePayback([assistant(20_000, 60_000), handoff(), assistant(10_000, 50_000)], () => undefined)).toBeUndefined();
+    const noModel: PaybackMessage = { type: "assistant", tokens: { input: 10, cache: { read: 0 } } };
+    expect(computePayback([assistant(20_000, 60_000), handoff(), noModel], priceOf)).toBeUndefined();
+  });
+
+  it("returns undefined when the first turn costs nothing", () => {
+    expect(computePayback([assistant(20_000, 60_000), handoff(), assistant(0, 50_000)], priceOf)).toBeUndefined();
+  });
+});
+
+describe("paybackColor", () => {
+  it("runs from gray to green, clamping outside the range", () => {
+    expect(paybackColor(0)).toBe("#9ca3af");
+    expect(paybackColor(1)).toBe("#22c55e");
+    expect(paybackColor(-5)).toBe("#9ca3af");
+    expect(paybackColor(5)).toBe("#22c55e");
+  });
+
+  it("moves each channel monotonically toward green", () => {
+    const samples = [0, 0.25, 0.5, 0.75, 1].map((progress) =>
+      paybackColor(progress).slice(1).match(/../g)?.map((hex) => Number.parseInt(hex, 16)) ?? [],
+    );
+
+    for (const index of [0, 1, 2]) {
+      for (let sample = 1; sample < samples.length; sample += 1) {
+        if (index === 1) {
+          expect(samples[sample][index]).toBeGreaterThanOrEqual(samples[sample - 1][index]);
+        } else {
+          expect(samples[sample][index]).toBeLessThanOrEqual(samples[sample - 1][index]);
+        }
+      }
+    }
+  });
+});
+
+describe("badge copy", () => {
+  it("is the three-letter badge", () => {
+    expect(PAYBACK_BADGE_TEXT).toBe("CPB");
+  });
+});

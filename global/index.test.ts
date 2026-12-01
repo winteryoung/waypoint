@@ -29,6 +29,7 @@ import plugin, {
   closeTask,
   codeReviewTask,
   codeTask,
+  fastCompactTask,
   handleCommandFailure,
   planReviewTask,
   registerCompactionHook,
@@ -54,6 +55,7 @@ type ContextEvent = {
   sessionID: string;
   system: Array<{ type: "text"; text: string }>;
   tools: Record<string, { description: string; input: unknown }>;
+  messages: unknown[];
 };
 type ContextHook = (event: ContextEvent) => Promise<void>;
 
@@ -87,6 +89,7 @@ describe("registerContextHook", () => {
     return {
       sessionID,
       system: [],
+      messages: [],
       tools: {
         waypoint_message: { description: "waypoint_message", input: {} },
         other_tool: { description: "other", input: {} },
@@ -313,6 +316,57 @@ describe("registerContextHook", () => {
     expect(context.system).toEqual([]);
     expect(context.tools).not.toHaveProperty("waypoint_message");
     expect(context.tools).toHaveProperty("other_tool");
+  });
+
+  it("drops historical reasoning from an active session's outbound messages", async () => {
+    const { hook } = await makeHook({
+      markers: { "active/ses_test": { task: TASK } },
+    });
+    const context = event("ses_test");
+    context.messages = [
+      {
+        role: "assistant",
+        content: [
+          { type: "reasoning", text: "private chain of thought" },
+          { type: "text", text: "visible answer" },
+        ],
+      },
+    ];
+
+    await hook(context);
+
+    expect(JSON.stringify(context.messages)).not.toContain(
+      "private chain of thought",
+    );
+    expect(JSON.stringify(context.messages)).toContain("visible answer");
+  });
+
+  it("reshapes a subagent's messages when the parent session is active", async () => {
+    const { hook } = await makeHook({
+      markers: { "active/ses_parent": { task: TASK } },
+      session: async () => ({ parentID: "ses_parent" }),
+    });
+    const context = event("ses_child");
+    context.messages = [
+      { role: "assistant", content: [{ type: "reasoning", text: "subagent reasoning" }] },
+    ];
+
+    await hook(context);
+
+    expect(context.messages).toEqual([{ role: "assistant", content: [] }]);
+  });
+
+  it("leaves ordinary sessions' messages unchanged", async () => {
+    const { hook } = await makeHook();
+    const context = event("ses_child");
+    const messages = [
+      { role: "assistant", content: [{ type: "reasoning", text: "keep" }] },
+    ];
+    context.messages = messages;
+
+    await hook(context);
+
+    expect(context.messages).toBe(messages);
   });
 });
 
@@ -651,6 +705,7 @@ describe("plugin setup", () => {
       "code-review",
       "plan-sediment",
       "plan-close",
+      "fast-compact",
     ]);
   });
 
@@ -1363,14 +1418,16 @@ describe("sediment prompt", () => {
     "utf8",
   );
 
-  it("confirms todos and candidates one at a time before moving on", () => {
-    expect(content).toContain("present one item at a time");
-    expect(content).toContain("move to the next item only after the user gives a clear answer");
+  it("writes open items and candidates into Open decisions and confirms them in a batch", () => {
+    expect(content).toContain("into the plan's `## Open decisions` first");
+    expect(content).toContain("by the `## Open decisions` rule in the plan conventions");
     expect(content).toContain("stay on that item and keep confirming");
     expect(content).toContain("write everything once all items are confirmed");
-    expect(content).toContain("present them to the user one by one");
     expect(content).toContain("write all candidates only after they are all confirmed");
     expect(content).toContain("counts as a clear answer for the whole candidate list");
+    expect(content).not.toContain("present one item at a time");
+    expect(content).not.toContain("present them to the user one by one");
+    expect(content).not.toContain("move to the next item only after");
     expect(content).not.toContain("the flow writes files after the user confirms the list");
     // The plugin fills the template path before the handoff, so prompts must not hard-code source-repository paths.
     expect(content).toContain("<template>");
@@ -2741,6 +2798,186 @@ describe("waypoint_message", () => {
 
   it("leaves the plan unchanged when the tool is not called", () => {
     expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementing"));
+  });
+});
+
+describe("fastCompactTask", () => {
+  let root: string;
+
+  function absolute(relative: string): string {
+    return path.join(root, ...relative.split("/"));
+  }
+
+  function planText(status: string, goal: string): string {
+    return [
+      `# Plan: ${TASK}`,
+      "",
+      `> Memory: \`docs/memory/${TASK}.md\``,
+      `> Workflow status: ${status}`,
+      "",
+      "## Goal",
+      "",
+      goal,
+      "",
+    ].join("\n");
+  }
+
+  function makeContext(
+    options: {
+      active?: unknown;
+      prompt?: string;
+      parentID?: string;
+      compactThrows?: boolean;
+    } = {},
+  ) {
+    const compacted: Array<{ sessionID: string; delivery?: unknown }> = [];
+    const stored: Array<[string, unknown]> = [];
+    const removed: string[] = [];
+    const synthetic: unknown[] = [];
+    const order: string[] = [];
+    const active = Object.hasOwn(options, "active")
+      ? options.active
+      : {
+          task: TASK,
+          plan: absolute(PLAN),
+          memory: absolute(MEMORY),
+        };
+    const session = {
+      location: { directory: root },
+      ...(options.parentID === undefined ? {} : { parentID: options.parentID }),
+    };
+    const ctx = {
+      session: {
+        get: async () => session,
+        compact: async (input: { sessionID: string; delivery?: unknown }) => {
+          order.push("compact");
+          if (options.compactThrows === true) throw new Error("compact boom");
+          compacted.push(input);
+        },
+        synthetic: async (input: unknown) => {
+          order.push("synthetic");
+          synthetic.push(input);
+        },
+      },
+      storage: {
+        get: async () => active,
+        set: async (key: string, value: unknown) => {
+          order.push("set");
+          stored.push([key, value]);
+        },
+        remove: async (key: string) => {
+          order.push("remove");
+          removed.push(key);
+        },
+      },
+    } as unknown as Parameters<typeof fastCompactTask>[0];
+    const input = {
+      sessionID: "ses_test",
+      prompt: { text: options.prompt ?? "" },
+      delivery: undefined,
+    } as unknown as Parameters<typeof fastCompactTask>[1];
+    return { ctx, input, compacted, stored, removed, synthetic, order };
+  }
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "waypoint-fast-compact-"));
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
+    fs.writeFileSync(path.join(root, MEMORY), "# Memory\n");
+  });
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("queues compaction with the fixed summary and leaves the status alone", async () => {
+    const planPath = path.join(root, PLAN);
+    const content = planText("Implementing", "Ship the payback badge.");
+    fs.writeFileSync(planPath, content);
+    const { ctx, input, compacted, stored, synthetic, order } = makeContext();
+
+    await expect(fastCompactTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(fs.readFileSync(planPath, "utf8")).toBe(content);
+    expect(compacted).toEqual([{ sessionID: "ses_test", delivery: "queue" }]);
+    expect(stored).toHaveLength(1);
+    expect(stored[0][0]).toBe("compaction/ses_test");
+    expect(stored[0][1]).toMatchObject({
+      task: TASK,
+      command: "fast-compact",
+    });
+    expect(synthetic).toEqual([]);
+    expect(order).toEqual(["set", "compact"]);
+  });
+
+  it("reports a failed compaction instead of silently doing nothing", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing", "Real goal."));
+    const { ctx, input, order, removed } = makeContext({ compactThrows: true });
+
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(fastCompactTask(ctx, input)).rejects.toThrow(
+        "could not queue a compaction",
+      );
+    } finally {
+      logged.mockRestore();
+    }
+    expect(order).toEqual(["set", "compact", "remove"]);
+    expect(removed).toEqual(["compaction/ses_test"]);
+  });
+
+  it("rejects a task argument and points to /plan-start", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("Discussing", "Real goal."));
+    const { ctx, input, order } = makeContext({ prompt: TASK });
+
+    await expect(fastCompactTask(ctx, input)).rejects.toThrow("/plan-start");
+    expect(order).toEqual([]);
+  });
+
+  it("refuses to run in a sub-session", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing", "Real goal."));
+    const { ctx, input, order } = makeContext({ parentID: "ses_parent" });
+
+    await expect(fastCompactTask(ctx, input)).rejects.toThrow("main session");
+    expect(order).toEqual([]);
+  });
+
+  it("names the main-session fix first in a sub-session with no activation marker", async () => {
+    const { ctx, input, order } = makeContext({ active: undefined, parentID: "ses_parent" });
+
+    await expect(fastCompactTask(ctx, input)).rejects.toThrow("main session");
+    expect(order).toEqual([]);
+  });
+
+  it("refuses while the plan has no active task", async () => {
+    const { ctx, input, order } = makeContext({ active: undefined });
+
+    await expect(fastCompactTask(ctx, input)).rejects.toThrow("/plan-start");
+    expect(order).toEqual([]);
+  });
+
+  it("refuses while the Goal is still the template placeholder", async () => {
+    fs.writeFileSync(
+      path.join(root, PLAN),
+      planText("Discussing", "<one sentence on what this task must achieve>"),
+    );
+    const { ctx, input, order } = makeContext();
+
+    await expect(fastCompactTask(ctx, input)).rejects.toThrow(
+      "template placeholder",
+    );
+    expect(order).toEqual([]);
+  });
+
+  it("refuses while the plan has no Goal section", async () => {
+    fs.writeFileSync(
+      path.join(root, PLAN),
+      [`# Plan: ${TASK}`, "", "> Workflow status: Discussing", ""].join("\n"),
+    );
+    const { ctx, input, order } = makeContext();
+
+    await expect(fastCompactTask(ctx, input)).rejects.toThrow("is missing");
+    expect(order).toEqual([]);
   });
 });
 

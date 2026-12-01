@@ -1,6 +1,6 @@
 # Conservative knowledge capture
 
-This run defaults to "do not capture". These rules change only two things inside step 2 ("Scan for knowledge"): the threshold a candidate must meet before it is listed, and the instruction that an uncertain candidate is still listed. Everything else in the checklist, including the five landing questions in "Landing criteria" and the confirmation flow, stays as written and is not repeated here.
+This run defaults to "do not capture". These rules change only two things inside step 2 ("Scan for knowledge"): the threshold a candidate must meet before it is listed, and the instruction that an uncertain candidate is still listed. Everything else in the checklist, including the five landing questions in "Landing criteria" and the confirmation rule of the plan's `## Open decisions` section, stays as written and is not repeated here.
 
 ## Strong-reason threshold
 
@@ -15,5 +15,5 @@ A preference of yours, a general best practice, or something merely useful to kn
 
 - Every candidate that fails the threshold is neither listed nor asked about; do not explain why it was dropped.
 - The "when unsure, still list it" default does not apply in this mode: when unsure whether a condition holds, treat it as not met.
-- A candidate that passes the threshold is still only a candidate: present it to the user one by one exactly as the checklist requires, with "content → proposed destination", "why code and tests cannot stop it", and "about N lines", and write nothing before the user confirms. A cancel still counts as a clear answer for the whole candidate list.
+- A candidate that passes the threshold is still only a candidate: write it into the plan's `## Open decisions` and confirm it exactly as the checklist requires, with "content → proposed destination", "why code and tests cannot stop it", and "about N lines", and write nothing before the user confirms. A cancel still counts as a clear answer for the whole candidate list.
 - If no candidate passes the threshold, state that nothing met the conservative threshold, go straight to the report step, and still change the status line as usual.

@@ -7,6 +7,7 @@
  */
 
 import type { Plugin } from "@opencode/plugin";
+import { applyContextBudget } from "./context-budget.ts";
 import { PLUGIN_ID, StopError, errorMessage } from "./errors.ts";
 import {
   DEFAULT_LANGUAGE,
@@ -40,8 +41,13 @@ const PLACEHOLDER_GOAL_PATTERN = /^<[^<>\r\n]+>$/;
 const UNWRITTEN_GOAL =
   "(the goal is not written yet; this round starts a new discussion)";
 
+/** Whether a Goal section is still the template's single-line placeholder, not real content. */
+export function isPlaceholderGoal(goal: string): boolean {
+  return PLACEHOLDER_GOAL_PATTERN.test(goal);
+}
+
 /** Take the raw text under `## <heading>` up to the next level-two heading; undefined when the section is absent. */
-function extractSection(text: string, heading: string): string | undefined {
+export function extractSection(text: string, heading: string): string | undefined {
   const lines = text.split(/\r?\n/);
   const start = lines.findIndex((line) => {
     const match = SUMMARY_SECTION_PATTERN.exec(line);
@@ -84,7 +90,7 @@ function renderHandoffSummary(
     goal:
       goal === undefined
         ? `(the plan has no \`## ${GOAL_HEADING}\` section)`
-        : PLACEHOLDER_GOAL_PATTERN.test(goal)
+        : isPlaceholderGoal(goal)
           ? UNWRITTEN_GOAL
           : goal,
   });
@@ -119,10 +125,11 @@ async function buildHandoffSummary(
 /**
  * `waypoint_message` is only visible in sessions with an activation marker. This
  * session has one → inject the conventions, plus the interaction language
- * instruction when a non-default language is configured, and keep the tool; this
- * session has none but the parent session (only one level is checked) has one →
- * keep the tool only; neither → remove the tool from this request; looking up the
- * parent or reading the parent marker fails → keep the tool (fail open).
+ * instruction when a non-default language is configured, keep the tool, and
+ * reshape the outbound messages; this session has none but the parent session
+ * (only one level is checked) has one → keep the tool and reshape too; neither →
+ * remove the tool and leave the messages alone; looking up the parent or reading
+ * the parent marker fails → keep the tool and leave the messages alone (fail open).
  *
  * A failed read of this session's marker or the conventions throws and stops this
  * request: without the conventions, never let the model run bare. A failed read of
@@ -130,6 +137,9 @@ async function buildHandoffSummary(
  * still keep the workflow safe.
  * The marker is written by `/plan-start`, removed by `/plan-close`, and reclaimed
  * by `session.deleted`; task files are not checked here.
+ *
+ * The outbound budget only reshapes waypoint sessions and their subagents, so
+ * ordinary OpenCode sessions keep their native request shape.
  */
 export async function registerContextHook(
   ctx: Plugin.Context,
@@ -154,9 +164,17 @@ export async function registerContextHook(
       const parentActive = await parentHasActiveMarker(ctx, event.sessionID);
       if (parentActive === false) {
         delete event.tools[MESSAGE_TOOL_NAME];
+        return;
+      }
+      // A subagent of a waypoint session carries the same workflow context; budget it too.
+      if (parentActive === true) {
+        event.messages = applyContextBudget(event.messages);
       }
       return;
     }
+
+    // Only waypoint sessions (and their subagents) are reshaped; ordinary sessions are left alone.
+    event.messages = applyContextBudget(event.messages);
 
     let conventions: string;
     try {
