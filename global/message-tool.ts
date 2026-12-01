@@ -12,6 +12,7 @@ import path from "node:path";
 import {
   CODE_REVIEW_COMMAND,
   PLAN_REVIEW_COMMAND,
+  codeReviewHandoff,
   rewriteStatusAfterReread,
   runTransitionCommand,
 } from "./commands.ts";
@@ -37,7 +38,6 @@ import {
   PLAN_APPROVED_STATUS,
   PLAN_REVIEWING_STATUS,
   SEDIMENT_STATUS,
-  decideCodeReview,
   locateStatus,
 } from "./status.ts";
 
@@ -139,13 +139,7 @@ async function handleAutoReviewResult(
         delivery: "queue",
       },
       {
-        command: CODE_REVIEW_COMMAND,
-        promptFile: fast ? "code-review-fast.md" : "code-review.md",
-        appendPromptFiles: [
-          "review-conclusion-common.md",
-          "code-review-common.md",
-        ],
-        decide: decideCodeReview,
+        ...codeReviewHandoff(fast),
         target,
       },
     );

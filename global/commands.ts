@@ -184,7 +184,7 @@ type TransitionCommand = {
   target?: Target;
   /** Gate decision; when it returns `next`, this routine advances the status. */
   decide: (status: string | undefined) => CodeDecision;
-  /** Compact before the handoff; defaults to true and only `/code` opts out. */
+  /** Compact before the handoff; defaults to true. `/code` and the full implementation review opt out. */
   compact?: boolean;
 };
 
@@ -269,7 +269,8 @@ export async function runTransitionCommand(
 
   const compact = step.compact ?? true;
   // Compact before the handoff, so the summary can carry the status just written.
-  // `/code` opts out: its handoff stays in the same session that already has the discussion.
+  // `/code` and the full implementation review opt out: their handoff stays in the
+  // session that already has the context the next step needs.
   if (compact) {
     await compactBeforeHandoff(ctx, input.sessionID, target.task, step.command);
   }
@@ -380,17 +381,27 @@ export async function codeTask(
 // review protocol to the current session.
 // ---------------------------------------------------------------------------
 
+/**
+ * The implementation review handoff, shared by the command and the automatic
+ * review so the compaction rule lives in one place: fast review compacts before
+ * the handoff, full review keeps the session that already holds the implementation.
+ */
+export function codeReviewHandoff(fast: boolean): TransitionCommand {
+  return {
+    command: CODE_REVIEW_COMMAND,
+    promptFile: fast ? "code-review-fast.md" : "code-review.md",
+    appendPromptFiles: ["review-conclusion-common.md", "code-review-common.md"],
+    decide: decideCodeReview,
+    compact: fast,
+  };
+}
+
 export async function codeReviewTask(
   ctx: Plugin.Context,
   input: CommandInput,
 ): Promise<void> {
   const fast = parseFastArgumentsOrStop(CODE_REVIEW_COMMAND, input.prompt.text);
-  await runTransitionCommand(ctx, input, {
-    command: CODE_REVIEW_COMMAND,
-    promptFile: fast ? "code-review-fast.md" : "code-review.md",
-    appendPromptFiles: ["review-conclusion-common.md", "code-review-common.md"],
-    decide: decideCodeReview,
-  });
+  await runTransitionCommand(ctx, input, codeReviewHandoff(fast));
 }
 
 // ---------------------------------------------------------------------------

@@ -3,11 +3,11 @@
 > Memory: `docs/memory/workspace.md`
 
 > Workflow status: Knowledge captured
-> Review baseline: bcd0a89a1d7ffa9c5030f5d4a4d38fd11c969c1a
+> Review baseline: 52166345cda65b53a5dc003bef2814095236b557
 
 ## Goal
 
-让沉淀交接不再压缩会话，并让重复结果的去重只替换真正更省的内容。
+让 `/code-review` 的交接压缩只作用于快复核，完整复核的交接不再压缩。
 
 ## Open decisions
 
@@ -15,19 +15,18 @@
 
 ## Requirements
 
-- `/plan-sediment`（含 `--conservative`）不再入队压缩，也不写或清压缩标记；交接消息照常在当前会话发送。
-- `/plan-start` 重置、`/plan-review`、`/code-review` 仍照旧压缩；`/code` 仍不压缩。
-- 重复结果只有在工具是 `read`/`shell` 且 payload 不少于 1,000 字符时才替换为指针；`edit`/`write` 等回执和更短的重复结果原样保留。
-- 指针仍指回第一次出现的 call id，第一次出现永不改写；截断阈值（read 300 行、shell 8,000 字符）不变。
-- 描述"哪些交接会压缩"的文档与实现一致：README、`docs/compaction.md`、`docs/waypoint-design.md`。
-- 测试覆盖以上各条：沉淀不压缩、短回执不被去重、大结果仍被去重、截断与幂等不变。
+- `/code-review`（不带 `--fast`）通过状态门后不压缩，交接继续在原有主会话里进行；`/code-review --fast` 仍然先压缩再交接。
+- `--auto-review` 收到 `ok` 后的完整复核交接不压缩；`--auto-fast-review` 的快速复核交接仍然先压缩。
+- 「快复核压缩、完整复核不压缩」只在一个地方确定，命令入口与消息入口共用它，两处都不再各自写压缩条件。
+- `global/index.test.ts` 覆盖命令入口与消息入口各两种模式：完整复核断言没有压缩调用，快复核断言有一次压缩调用。
+- `README.md` 与 `global/commands.ts` 中涉及压缩的说明与实现一致。
 
 ## Approach
 
-- 概览：两处改动各自独立——`sedimentTask` 去掉压缩调用，`context-budget.ts` 收窄去重条件。
-- `sedimentTask` 不再调用 `compactBeforeHandoff`，交接退化为一次普通合成消息，失败时不再需要清标记。
-- `context-budget.ts` 的去重只在 `read`/`shell` 且 payload 不少于 1,000 字符时生效；指针本身约 250 字符，这条下限保证替换后的请求一定更短，且只吃掉大块内容。
-- 压缩交接的范围变成"除 `/code` 和 `/plan-sediment` 外的所有交接"，三处文档按这一口径同步。
+- 概述：压缩与复核模式绑定——快复核交接前压缩，完整复核不压缩。
+- 配置集中：由按 `fast` 生成复核交接配置（prompt 文件、追加 prompt、判定函数、是否压缩）的单一函数提供，`codeReviewTask` 与 `handleAutoReviewResult` 都通过它取配置。
+- 测试：`describeReviewCommand` 与自动复核用例按模式参数化压缩断言，不再对所有复核一律断言压缩。
+- 文档：压缩交接命令列表改为按模式描述。
 
 ## Scope
 
@@ -35,22 +34,19 @@
 
 | # | Item |
 |---|---|
-| 1 | 不改截断阈值和截断方式 |
-| 2 | 不改 CPB 的计算口径、配色和徽章触发条件 |
-| 3 | 不改 `/fast-compact` |
-| 4 | 不引入按阶段或按大小的压缩阈值，压缩仍只发生在固定交接点 |
+| 1 | 不改 `/plan-review`、`/plan-start`、`/fast-compact` 的压缩行为 |
+| 2 | 不改 CPB 的计算、徽章或统计口径 |
+| 3 | 不改 `/code` 已有的不压缩决定 |
+| 4 | 不改快复核的阅读范围、检查清单与输出格式 |
 
 **Touch points**
 
 | Path | What to do |
 |---|---|
-| `global/commands.ts` | `sedimentTask` 去掉 `compactBeforeHandoff` 与失败时的标记清理 |
-| `global/context-budget.ts` | 去重限定为 `read`/`shell` 且 payload ≥ 1,000 字符 |
-| `global/index.test.ts` | 沉淀用例改为断言不压缩，保留交接内容断言 |
-| `global/context-budget.test.ts` | 补短回执不去重、大结果仍去重的断言 |
-| `docs/compaction.md` | §1 的交接清单与"每次交接都压缩"的说法 |
-| `docs/waypoint-design.md` | "Compaction before handoff" 的例外列表 |
-| `README.md` | CPB 段落的 "any phase handoff" 表述 |
+| `global/commands.ts` | 复核交接配置按 `fast` 决定是否压缩；同步 `TransitionCommand.compact` 的注释 |
+| `global/message-tool.ts` | 自动复核复用同一份交接配置 |
+| `global/index.test.ts` | 两个入口按模式断言压缩 |
+| `README.md` | 压缩交接命令列表按模式改写 |
 
 ## Follow-ups
 

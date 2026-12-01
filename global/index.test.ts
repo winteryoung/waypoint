@@ -1804,6 +1804,8 @@ function describeReviewCommand(config: {
   reviewing: string;
   promptReviewing: string;
   promptPassed: string;
+  /** Whether the full (non-fast) handoff compacts before handing off. */
+  fullCompacts: boolean;
   reentryFrom?: string;
 }) {
   describe(config.label, () => {
@@ -1905,10 +1907,15 @@ function describeReviewCommand(config: {
       expect(fs.readFileSync(planPath, "utf8")).toBe(
         planText(config.reviewing),
       );
-      expect(compacted).toEqual([
-        { sessionID: "ses_test", delivery: "queue" },
-      ]);
-      expect(order).toEqual(["compact", "synthetic"]);
+      if (config.fullCompacts) {
+        expect(compacted).toEqual([
+          { sessionID: "ses_test", delivery: "queue" },
+        ]);
+        expect(order).toEqual(["compact", "synthetic"]);
+      } else {
+        expect(compacted).toEqual([]);
+        expect(order).toEqual(["synthetic"]);
+      }
       expect(synthetic).toHaveLength(1);
       expect(synthetic[0].resume).toBe(true);
       expect(synthetic[0].description).toBe(config.summary);
@@ -1964,7 +1971,7 @@ function describeReviewCommand(config: {
 
     it("uses the fast prompt and its common on --fast", async () => {
       fs.writeFileSync(planPath, planText(config.advanceFrom));
-      const { ctx, input, synthetic } = makeContext(undefined, {
+      const { ctx, input, synthetic, compacted, order } = makeContext(undefined, {
         prompt: " --fast ",
       });
 
@@ -1973,6 +1980,8 @@ function describeReviewCommand(config: {
       expect(fs.readFileSync(planPath, "utf8")).toBe(
         planText(config.reviewing),
       );
+      expect(compacted).toEqual([{ sessionID: "ses_test", delivery: "queue" }]);
+      expect(order).toEqual(["compact", "synthetic"]);
       expect(synthetic).toHaveLength(1);
       expect(synthetic[0].description).toBe(config.fastSummary);
       const text = synthetic[0].text;
@@ -2070,7 +2079,11 @@ function describeReviewCommand(config: {
       await expect(config.run(failing.ctx, failing.input)).rejects.toThrow(
         `rerun \`/${config.command}\` to resend`,
       );
-      expect(failing.removed).toContain("compaction/ses_test");
+      if (config.fullCompacts) {
+        expect(failing.removed).toContain("compaction/ses_test");
+      } else {
+        expect(failing.removed).toEqual([]);
+      }
       expect(fs.readFileSync(planPath, "utf8")).toBe(
         planText(config.reviewing),
       );
@@ -2120,6 +2133,7 @@ describeReviewCommand({
   reviewing: PLAN_REVIEWING_STATUS,
   promptReviewing: PLAN_REVIEWING_STATUS,
   promptPassed: PLAN_APPROVED_STATUS,
+  fullCompacts: true,
   reentryFrom: PLAN_APPROVED_STATUS,
 });
 
@@ -2135,6 +2149,7 @@ describeReviewCommand({
   reviewing: IMPLEMENTATION_REVIEWING_STATUS,
   promptReviewing: IMPLEMENTATION_REVIEWING_STATUS,
   promptPassed: SEDIMENT_STATUS,
+  fullCompacts: false,
 });
 
 describe("waypoint_message", () => {
@@ -2436,7 +2451,7 @@ describe("waypoint_message", () => {
     expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementing"));
   });
 
-  it("advances to implementation review on ok through the existing gate", async () => {
+  it("advances to implementation review on ok through the existing gate without compacting", async () => {
     const { tool, synthetic, compacted, order } = await makeHarness();
 
     const result = await tool.execute(
@@ -2449,10 +2464,8 @@ describe("waypoint_message", () => {
 
     expect(result.content).toContain("Implementation review");
     expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementation review"));
-    expect(compacted).toEqual([
-      { sessionID: "ses_parent", delivery: "queue" },
-    ]);
-    expect(order).toEqual(["compact", "synthetic"]);
+    expect(compacted).toEqual([]);
+    expect(order).toEqual(["synthetic"]);
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].sessionID).toBe("ses_parent");
     expect(synthetic[0].resume).toBe(true);
@@ -2461,8 +2474,8 @@ describe("waypoint_message", () => {
     expect(synthetic[0].text).toContain("Implementation review");
   });
 
-  it("uses the fast review prompt when the auto-fast marker matches", async () => {
-    const { tool, synthetic, removed } = await makeHarness({
+  it("uses the fast review prompt and compacts when the auto-fast marker matches", async () => {
+    const { tool, synthetic, compacted, order, removed } = await makeHarness({
       autoFast: { task: TASK },
     });
 
@@ -2475,6 +2488,10 @@ describe("waypoint_message", () => {
     );
 
     expect(result.content).toContain("Implementation review");
+    expect(compacted).toEqual([
+      { sessionID: "ses_parent", delivery: "queue" },
+    ]);
+    expect(order).toEqual(["compact", "synthetic"]);
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].text).toContain("Fast implementation review");
     expect(synthetic[0].text).toContain("F1 Scope/contract");
@@ -2487,7 +2504,7 @@ describe("waypoint_message", () => {
   });
 
   it("falls back to the full prompt and clears a mismatched auto-fast marker", async () => {
-    const { tool, synthetic, removed } = await makeHarness({
+    const { tool, synthetic, compacted, removed } = await makeHarness({
       autoFast: { task: "other" },
     });
 
@@ -2502,6 +2519,7 @@ describe("waypoint_message", () => {
     expect(result.content).toContain("Implementation review");
     expect(synthetic[0].text).toContain("Start a read-only subagent");
     expect(synthetic[0].text).not.toContain("F1 Scope/contract");
+    expect(compacted).toEqual([]);
     expect(removed).toEqual(["auto-fast/ses_parent"]);
   });
 

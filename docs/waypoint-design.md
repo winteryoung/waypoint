@@ -16,7 +16,7 @@
 
 ## Compaction before handoff
 
-Compact (`queue`) before handing off, then hand off; the summary is assembled by the plugin from `prompts/handoff-summary.md` without calling a model. Two handoffs are exceptions. `/code` hands off without compacting because coding happens in the session that already holds the discussion; its implementation-review handoff still compacts. `/plan-sediment` hands off uncompacted in the current session because it is the round's last handoff, so no later phase inherits a smaller context. The `compaction` hook has no inbox `inputID`, so it can only distinguish by a one-shot marker plus a 2-minute TTL plus `ended` / `failed` cleanup; if another compaction wins inside that window, the winner gets the fixed summary and ours falls back to the default.
+Compact (`queue`) before handing off, then hand off; the summary is assembled by the plugin from `prompts/handoff-summary.md` without calling a model. Three handoffs are exceptions. `/code` hands off without compacting because coding happens in the session that already holds the discussion. The full implementation review hands off uncompacted because the session still needs the implementation context to fix blockers and rerun tests; the fast review still compacts, since it works from the diff rather than the transcript. `/plan-sediment` hands off uncompacted in the current session because it is the round's last handoff, so no later phase inherits a smaller context. The `compaction` hook has no inbox `inputID`, so it can only distinguish by a one-shot marker plus a 2-minute TTL plus `ended` / `failed` cleanup; if another compaction wins inside that window, the winner gets the fixed summary and ours falls back to the default.
 
 ## Cross-round reuse
 
