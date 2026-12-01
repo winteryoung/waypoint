@@ -30,7 +30,7 @@ function readText(count: number, first = 1): string {
 }
 
 describe("applyContextBudget", () => {
-  it("drops reasoning parts from assistant messages and keeps assistant text", () => {
+  it("keeps reasoning parts in assistant messages", () => {
     const messages = [
       message("user", [{ type: "text", text: "hello" }]),
       message("assistant", [
@@ -41,10 +41,13 @@ describe("applyContextBudget", () => {
 
     const output = applyContextBudget(messages);
 
-    expect(output[1].content).toEqual([{ type: "text", text: "answer" }]);
-    expect(JSON.stringify(output)).not.toContain("secret chain of thought");
-    // Other messages are reused untouched.
-    expect(output[0]).toBe(messages[0]);
+    expect(output[1].content).toEqual([
+      { type: "reasoning", text: "secret chain of thought" },
+      { type: "text", text: "answer" },
+    ]);
+    expect(JSON.stringify(output)).toContain("secret chain of thought");
+    // Nothing changed, so the same array is reused.
+    expect(output).toBe(messages);
   });
 
   it("does not touch reasoning outside assistant messages", () => {
@@ -136,6 +139,10 @@ describe("applyContextBudget", () => {
     const twice = applyContextBudget(once);
 
     expect(twice).toEqual(once);
+    expect(twice[0].content).toEqual([
+      { type: "reasoning", text: "r" },
+      { type: "text", text: "t" },
+    ]);
   });
 
   it("keeps earlier output unchanged when a message is appended", () => {

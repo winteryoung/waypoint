@@ -3,11 +3,11 @@
 > Memory: `docs/memory/workspace.md`
 
 > Workflow status: Knowledge captured
-> Review baseline: 16125d9643891f781d45216ad508907688029c70
+> Review baseline: e9e8e41c65a9cd9abd2914ff0358d1b1808c3449
 
 ## Goal
 
-CPB 徽章在压缩成本付清后用深色竖线框起来，让人一眼看出"这次压缩已经回本"。
+waypoint 会话的出站请求不再删除历史 assistant 推理内容，其余上下文预算行为保持不变。
 
 ## Open decisions
 
@@ -15,17 +15,15 @@ CPB 徽章在压缩成本付清后用深色竖线框起来，让人一眼看出"
 
 ## Requirements
 
-- 进度小于 100% 时，CPB 徽章外观与现状一致：文本 ` CPB `（前后各一空格）、背景按灰→绿插值、文字固定黑色、不出现边框。
-- 进度达到 100% 时，徽章文本仍是 ` CPB `（前后各一空格），左右两条深绿色（`#15803d`）竖线紧贴在这两个空格之外，在黑色脚注背景上肉眼可辨；徽章宽度只增加 2 列，高度仍为 1 行，脚注不因此增高。
-- 达到 100% 不改变 CPB 徽章的显示条件：仍只在主会话、最近一次交接压缩之后、模型价格可查时显示。
-- 达到 100% 不新增百分比或任何其它文字。
-- 进度不足 100%、无交接压缩、或价格不可查时，徽章行为与现状逐项一致。
+- waypoint 主会话及其子代理的出站 `messages` 中，assistant 消息里的 `reasoning` 部分原样保留，内容与顺序都不变。
+- `read` 结果超过 300 行仍被截断、`shell` 结果超过 8000 字符仍保留头尾、内容完全相同的工具结果仍被替换为指针，三者行为逐项不变。
+- 非 waypoint 会话的出站 `messages` 逐字节不变。
+- 出站变换仍是纯函数：不读写时钟与外部状态、同一输入得到同一输出、不写回会话存储。
 
 ## Approach
 
-- "是否已付清"由 `global/compact-maturity.ts` 新增的纯函数判定，直接取 `computePayback` 的封顶结果，不引入第二套阈值。
-- 深绿色边框色作为 `global/compact-maturity.ts` 的导出常量，与既有 `PAYBACK_BADGE_TEXT` 同一处定义；选色要求是在黑色脚注背景上对比度不低于 3:1，纯黑因此不可用。
-- `global/tui.tsx` 用 opentui `box` 的左右两侧边框包住原有 `text`，未付清时不加边框。
+- 移除 `global/context-budget.ts` 中按角色删除 assistant `reasoning` 的分支，同一函数内 `read` / `shell` 截断与重复结果去重的逻辑不动。
+- 描述该模块用途的文件头注释随之改写，只保留仍在生效的三项预算行为。
 
 ## Scope
 
@@ -33,25 +31,25 @@ CPB 徽章在压缩成本付清后用深色竖线框起来，让人一眼看出"
 
 | # | Item |
 |---|---|
-| 1 | 不改 CPB 的进度算法、基线取法或价格选档 |
-| 2 | 不改徽章的显示条件与位置（提示词脚注、仅主会话） |
-| 3 | 不引入新的配置项或开关 |
-| 4 | 不做 `/fast-compact` 前的收益预判提示 |
+| 1 | 不改 `read` 的行数阈值与 `shell` 的字符阈值 |
+| 2 | 不改重复工具结果的去重规则 |
+| 3 | 不改 CPB 徽章的算法、显色与显示条件 |
+| 4 | 不引入"只保留最近 N 条推理"之类的可配置策略 |
+| 5 | 不改 `tui.tsx`、`compact-maturity.ts` 及其测试 |
 
 **Touch points**
 
 | Path | What to do |
 |---|---|
-| `global/compact-maturity.ts` | 新增已付清判定与深绿色边框色常量 |
-| `global/compact-maturity.test.ts` | 覆盖新判定、常量字面值，以及边框色在黑底上的对比度 |
-| `global/tui.tsx` | 100% 时用左右边框包住徽章 |
-| `README.md` | CPB 段落补充 100% 的视觉变化 |
+| `global/context-budget.ts` | 移除删除 assistant reasoning 的分支，改写文件头注释 |
+| `global/context-budget.test.ts` | 把"丢弃推理"的用例改为断言推理原样保留，并让幂等性用例的输入不再依赖被删除的推理 |
+| `global/index.test.ts` | 主会话与子代理两个用例改为断言推理原样保留 |
 
 ## External contracts
 
 | ID | Surface | Before | After | Consumers | Compatibility |
 |---|---|---|---|---|---|
-| C1 | page（TUI 提示词脚注） | CPB 徽章只有底色灰→绿，没有边框 | 回本进度到 100% 时徽章左右各加一条深绿色 `#15803d` 竖线，宽度 +2 列、高度不变 | 使用者 | compatible |
+| C1 | API（发给模型服务的出站消息） | 历史 assistant 消息的 `reasoning` 部分被删除 | 原样保留 | 模型服务 | compatible |
 
 ## Follow-ups
 

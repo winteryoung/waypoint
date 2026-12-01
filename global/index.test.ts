@@ -318,12 +318,12 @@ describe("registerContextHook", () => {
     expect(context.tools).toHaveProperty("other_tool");
   });
 
-  it("drops historical reasoning from an active session's outbound messages", async () => {
+  it("keeps historical reasoning in an active session's outbound messages", async () => {
     const { hook } = await makeHook({
       markers: { "active/ses_test": { task: TASK } },
     });
     const context = event("ses_test");
-    context.messages = [
+    const messages = [
       {
         role: "assistant",
         content: [
@@ -332,28 +332,31 @@ describe("registerContextHook", () => {
         ],
       },
     ];
+    context.messages = messages;
 
     await hook(context);
 
-    expect(JSON.stringify(context.messages)).not.toContain(
+    expect(context.messages).toBe(messages);
+    expect(JSON.stringify(context.messages)).toContain(
       "private chain of thought",
     );
     expect(JSON.stringify(context.messages)).toContain("visible answer");
   });
 
-  it("reshapes a subagent's messages when the parent session is active", async () => {
+  it("keeps a subagent's reasoning when the parent session is active", async () => {
     const { hook } = await makeHook({
       markers: { "active/ses_parent": { task: TASK } },
       session: async () => ({ parentID: "ses_parent" }),
     });
     const context = event("ses_child");
-    context.messages = [
+    const messages = [
       { role: "assistant", content: [{ type: "reasoning", text: "subagent reasoning" }] },
     ];
+    context.messages = messages;
 
     await hook(context);
 
-    expect(context.messages).toEqual([{ role: "assistant", content: [] }]);
+    expect(context.messages).toBe(messages);
   });
 
   it("leaves ordinary sessions' messages unchanged", async () => {

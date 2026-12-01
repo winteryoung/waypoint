@@ -1,7 +1,7 @@
 /**
- * Outbound context budget: drop historical reasoning from assistant messages,
- * truncate oversized `read` / `shell` results at fixed limits, and replace
- * repeated tool results with a pointer to their first occurrence.
+ * Outbound context budget: truncate oversized `read` / `shell` results at fixed
+ * limits and replace repeated tool results with a pointer to their first
+ * occurrence. Historical assistant reasoning is sent as stored, untouched.
  *
  * The transform is pure and deterministic: the same message list always yields
  * the same output, nothing reads the clock or external state, and the dedupe
@@ -25,9 +25,6 @@ const READ_LINE_PATTERN = /^(\d+): /;
 const MARKER_PREFIX = "[waypoint]";
 /** Pointer text is prefixed so a second pass does not dedupe the pointers themselves. */
 const DUPLICATE_PREFIX = `${MARKER_PREFIX} duplicate`;
-
-/** A sentinel removed from the rebuilt content list. */
-const REMOVED = Symbol("waypoint-removed-part");
 
 /** The text a tool result exposes to the model; undefined when the shape is unknown or empty. */
 function payloadOf(result: unknown): string | undefined {
@@ -131,11 +128,7 @@ function duplicatePointer(id: string, firstID: string): string {
   return `${DUPLICATE_PREFIX}${here}: identical to an earlier tool result${first}; omitted to save context. Re-run the tool if you need it again.`;
 }
 
-function transformPart(
-  part: unknown,
-  role: unknown,
-  firstSeen: Map<string, string>,
-): unknown {
+function transformPart(part: unknown, firstSeen: Map<string, string>): unknown {
   if (typeof part !== "object" || part === null) return part;
   const record = part as {
     type?: unknown;
@@ -144,7 +137,6 @@ function transformPart(
     result?: unknown;
   };
 
-  if (record.type === "reasoning" && role === "assistant") return REMOVED;
   if (record.type !== "tool-result") return part;
 
   const payload = payloadOf(record.result);
@@ -184,17 +176,13 @@ function transformMessage(
   firstSeen: Map<string, string>,
 ): unknown {
   if (typeof message !== "object" || message === null) return message;
-  const record = message as { role?: unknown; content?: unknown };
+  const record = message as { content?: unknown };
   if (!Array.isArray(record.content)) return message;
 
   const content: unknown[] = [];
   let changed = false;
   for (const part of record.content) {
-    const next = transformPart(part, record.role, firstSeen);
-    if (next === REMOVED) {
-      changed = true;
-      continue;
-    }
+    const next = transformPart(part, firstSeen);
     if (next !== part) changed = true;
     content.push(next);
   }
