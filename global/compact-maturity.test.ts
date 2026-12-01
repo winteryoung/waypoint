@@ -18,6 +18,25 @@ const PRICES: PaybackPrices = { input: 0.15, cacheRead: 0.003 };
 
 const priceOf = () => PRICES;
 
+/** WCAG relative luminance of an `#rrggbb` color. */
+function luminance(hex: string): number {
+  const channel = (value: number) => {
+    const c = value / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  const n = parseInt(hex.slice(1), 16);
+  return (
+    0.2126 * channel((n >> 16) & 255) +
+    0.7152 * channel((n >> 8) & 255) +
+    0.0722 * channel(n & 255)
+  );
+}
+
+function contrastRatio(a: string, b: string): number {
+  const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (high + 0.05) / (low + 0.05);
+}
+
 function assistant(promptInput: number, cacheRead: number, model = MODEL): PaybackMessage {
   return { type: "assistant", model, tokens: { input: promptInput, cache: { read: cacheRead } } };
 }
@@ -144,8 +163,13 @@ describe("badge copy", () => {
     expect(PAYBACK_BADGE_TEXT).toBe("CPB");
   });
 
-  it("frames the badge in a fixed dark color", () => {
-    expect(PAYBACK_BORDER_COLOR).toBe("#000000");
+  it("frames the badge in a fixed dark green", () => {
+    expect(PAYBACK_BORDER_COLOR).toBe("#15803d");
+  });
+
+  it("keeps the frame visible on the black footer background", () => {
+    // The frame's own cells show the footer color, so it must not blend into black.
+    expect(contrastRatio(PAYBACK_BORDER_COLOR, "#000000")).toBeGreaterThanOrEqual(3);
   });
 });
 

@@ -18,8 +18,13 @@ export const HANDOFF_SUMMARY_MARKER = "Triggering command: /";
 /** The footer badge's text. */
 export const PAYBACK_BADGE_TEXT = "CPB";
 
-/** The vertical lines framing the badge once the compaction has paid for itself. */
-export const PAYBACK_BORDER_COLOR = "#000000";
+/**
+ * The vertical lines framing the badge once the compaction has paid for itself.
+ * Dark green rather than black: the footer background is black, so the frame
+ * must stay clearly darker than the green badge yet readable against the
+ * background (contrast 4.2:1 on black, 2.2:1 against the fully green badge).
+ */
+export const PAYBACK_BORDER_COLOR = "#15803d";
 
 export type PaybackModel = {
   readonly providerID: string;
