@@ -21,7 +21,7 @@
   },
   "exports": {
     ".": "./global/index.ts",
-    "./tui": "./global/tui.tsx"
+    "./tui": "./global/cpb/tui.tsx"
   },
   "main": "./global/index.ts",
   "types": "./global/index.ts",

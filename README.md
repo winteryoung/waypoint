@@ -46,12 +46,6 @@ Plan and memory headings, the plan's `> Workflow status` line, code, comments, c
 
 Only `plan-start` accepts a task argument. Every other command uses the session's active task, and non-empty text is an error pointing back at `/plan-start`.
 
-## Compaction payback (CPB)
-
-After a waypoint compaction — `/fast-compact` or a handoff that compacts (`/plan-start` reset, `/plan-review`, `/code-review --fast`, and an automatic fast review) — the prompt footer shows a `CPB` badge. Its background runs from gray to green as the turns saved by the smaller prompt repay the cost of rebuilding the cache; fully green means the compaction has paid for itself, and the badge is then framed by a dark green vertical line on each side so a repaying compaction is visible at a glance. The badge stays one row tall.
-
-The badge covers the most recent waypoint compaction only: a new compaction starts a new payback. It appears only in the main session, only after a waypoint compaction, and only while the model's prices are known. Model-written summaries (automatic compaction and a manual `/compact`) are not counted.
-
 ## Workflow states
 
 | Status | How it starts | Next step |

@@ -4,6 +4,7 @@ import {
   PAYBACK_BADGE_TEXT,
   PAYBACK_BORDER_COLOR,
   computePayback,
+  isCpbEnabled,
   isPaybackComplete,
   paybackColor,
 } from "./compact-maturity.ts";
@@ -170,6 +171,25 @@ describe("badge copy", () => {
   it("keeps the frame visible on the black footer background", () => {
     // The frame's own cells show the footer color, so it must not blend into black.
     expect(contrastRatio(PAYBACK_BORDER_COLOR, "#000000")).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("isCpbEnabled", () => {
+  it("is on only for an explicit `cpb: true`", () => {
+    expect(isCpbEnabled({ cpb: true })).toBe(true);
+  });
+
+  it("stays off when the key is missing", () => {
+    expect(isCpbEnabled(undefined)).toBe(false);
+    expect(isCpbEnabled({})).toBe(false);
+    expect(isCpbEnabled({ language: "Chinese" })).toBe(false);
+  });
+
+  it("stays off for any value that is not the boolean true", () => {
+    expect(isCpbEnabled({ cpb: false })).toBe(false);
+    expect(isCpbEnabled({ cpb: "true" })).toBe(false);
+    expect(isCpbEnabled({ cpb: 1 })).toBe(false);
+    expect(isCpbEnabled({ cpb: null })).toBe(false);
   });
 });
 

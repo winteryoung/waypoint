@@ -5,6 +5,7 @@ import {
   PAYBACK_BADGE_TEXT,
   PAYBACK_BORDER_COLOR,
   computePayback,
+  isCpbEnabled,
   isPaybackComplete,
   paybackColor,
 } from "./compact-maturity.ts";
@@ -85,10 +86,15 @@ function pricesFor(
  * background runs from gray to green as the smaller prompt repays the cost of
  * rebuilding the cache. It shows only in the main session, only after a waypoint
  * compaction, and only while the model's prices are known.
+ *
+ * The badge is off by default: without `options.cpb: true` this plugin registers
+ * nothing, so the footer keeps no slot and no payback is computed.
  */
 export default Plugin.define({
   id: "opencode-waypoint",
   setup(context) {
+    if (!isCpbEnabled(context.options)) return;
+
     const data = context.data as unknown as TuiData;
     // The catalog is loaded asynchronously; the render reads it reactively and hides while it is empty.
     void data.location.model.sync().catch(() => {});

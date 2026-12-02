@@ -150,3 +150,15 @@ export function paybackColor(progress: number): string {
 export function isPaybackComplete(progress: number | undefined): boolean {
   return progress === 1;
 }
+
+/**
+ * Whether the plugin options enable the badge. It is off by default: only an
+ * explicit `cpb: true` turns it on, and every other value (including `"true"`)
+ * leaves it off. The structural type keeps the module free of a host import and
+ * accepts the options record the TUI context hands over.
+ */
+export function isCpbEnabled(
+  options: Readonly<Record<string, unknown>> | undefined,
+): boolean {
+  return options?.cpb === true;
+}

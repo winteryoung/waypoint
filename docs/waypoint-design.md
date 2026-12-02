@@ -27,3 +27,7 @@ The same plan and memory pair can carry consecutive rounds of one task. `/plan-s
 `waypoint_message` is the channel by which an agent hands structured small results to a plugin handler, or forwards them to the parent session.
 
 `global/prompts/message-tool-description.md` is the tool description, and `global/message-tool-schema.json` is the input schema; plugin `setup` reads both, fills the placeholders, and registers them.
+
+## Compaction payback (CPB)
+
+The TUI prompt-footer badge is off by default. It is enabled only through the plugin entry's options in the OpenCode configuration, `plugins[]` → `{ "package": "opencode-waypoint", "options": { "cpb": true } }`. Only the boolean `true` enables it: a missing `cpb` key, or any value that is not the boolean `true` (including the string `"true"`), leaves it off, and the TUI entry then registers no `prompt.footer` slot and computes no payback. There is no command-line switch for it.
