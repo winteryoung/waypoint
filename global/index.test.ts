@@ -1138,6 +1138,7 @@ describe("startTask", () => {
       active?: unknown;
       getThrows?: boolean;
       syntheticThrows?: boolean;
+      messages?: unknown[];
     } = {},
   ) {
     const commands: RegisteredCommand[] = [];
@@ -1165,6 +1166,7 @@ describe("startTask", () => {
       session: {
         hook: async () => {},
         get: async () => ({ location: { directory: root } }),
+        context: async () => options.messages ?? [{ type: "user" }],
         synthetic: async (input: StartSynthetic) => {
           if (options.syntheticThrows) throw new Error("synthetic boom");
           order.push("synthetic");
@@ -1281,6 +1283,22 @@ describe("startTask", () => {
     expect(harness.compacted).toEqual([
       { sessionID: "ses_test", delivery: "queue" },
     ]);
+    expect(harness.synthetic[0].delivery).toBe("queue");
+  });
+
+  it("skips compaction in a session with no messages when resetting", async () => {
+    initRepo();
+    writeTask(CLOSE_STATUS);
+    commitAll();
+    const harness = await makeStartContext({ messages: [] });
+
+    await harness.execute("");
+
+    expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(templatePlan());
+    expect(harness.compacted).toEqual([]);
+    expect(harness.stored.map(([key]) => key)).toEqual(["active/ses_test"]);
+    expect(harness.order).toEqual(["set", "synthetic"]);
+    expect(harness.synthetic).toHaveLength(1);
     expect(harness.synthetic[0].delivery).toBe("queue");
   });
 
@@ -1462,6 +1480,19 @@ describe("sediment prompt", () => {
 
 describe("codeTask", () => {
   let root: string;
+  let headCommit: string;
+
+  function git(...args: string[]): string {
+    return execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  }
+
+  function initRepo(): void {
+    git("init", "-q");
+    git("config", "user.name", "Waypoint Test");
+    git("config", "user.email", "waypoint@example.com");
+    git("commit", "--allow-empty", "-q", "-m", "init");
+    headCommit = git("rev-parse", "HEAD").trim();
+  }
 
   function planText(status: string): string {
     return [
@@ -1469,6 +1500,7 @@ describe("codeTask", () => {
       "",
       `> Memory: \`docs/memory/${TASK}.md\``,
       `> Workflow status: ${status}`,
+      `> Review baseline: ${headCommit}`,
       "",
       "## Goal",
       "",
@@ -1546,6 +1578,7 @@ describe("codeTask", () => {
     fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
     fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
     fs.writeFileSync(path.join(root, MEMORY), "# Memory\n");
+    initRepo();
   });
 
   afterEach(() => {
@@ -1598,7 +1631,7 @@ describe("codeTask", () => {
   });
 
   it("keeps running while coding without touching the file bytes", async () => {
-    const content = `\uFEFF# Plan: ${TASK}\r\n\r\n> Workflow status: Implementing\r\n\r\n## Goal\r\n\r\nWorks.\r\n`;
+    const content = `\uFEFF# Plan: ${TASK}\r\n\r\n> Workflow status: Implementing\r\n> Review baseline: ${headCommit}\r\n\r\n## Goal\r\n\r\nWorks.\r\n`;
     fs.writeFileSync(path.join(root, PLAN), content);
     const { ctx, input, synthetic } = makeContext();
 
@@ -1608,8 +1641,77 @@ describe("codeTask", () => {
     expect(synthetic).toHaveLength(1);
   });
 
+  it("keeps a baseline that resolves to a commit and only advances the status", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("Plan approved"));
+    const { ctx, input } = makeContext();
+
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
+      planText("Implementing"),
+    );
+  });
+
+  it("rewrites an unresolvable baseline to HEAD before advancing", async () => {
+    const content = planText("Plan approved").replace(
+      headCommit,
+      "unavailable",
+    );
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input, synthetic } = makeContext();
+
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
+      planText("Implementing"),
+    );
+    expect(synthetic).toHaveLength(1);
+  });
+
+  it("adds the baseline line when it is absent", async () => {
+    const content = [
+      `# Plan: ${TASK}`,
+      "",
+      `> Memory: \`docs/memory/${TASK}.md\``,
+      "> Workflow status: Plan approved",
+      "",
+      "## Goal",
+      "",
+      "Get the coding handoff working.",
+      "",
+    ].join("\n");
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input } = makeContext();
+
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+
+    const expected = content.replace(
+      "> Workflow status: Plan approved",
+      `> Workflow status: Implementing\n> Review baseline: ${headCommit}`,
+    );
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(expected);
+  });
+
+  it("stops with the git commands when the repository has no HEAD", async () => {
+    fs.rmSync(path.join(root, ".git"), { recursive: true, force: true });
+    const content = planText("Plan approved").replace(
+      headCommit,
+      "unavailable",
+    );
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input, synthetic, stored } = makeContext();
+
+    await expect(codeTask(ctx, input)).rejects.toThrow(
+      /`git init`.*`git add -A`.*`git commit -m "initial commit"`/s,
+    );
+
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
+    expect(synthetic).toEqual([]);
+    expect(stored).toEqual([]);
+  });
+
   it("stops before writing or handing off when the status is too early", async () => {
-    const content = planText("Discussing");
+    const content = planText("Discussing").replace(headCommit, "unavailable");
     fs.writeFileSync(path.join(root, PLAN), content);
     const { ctx, input, synthetic } = makeContext();
 
@@ -1649,7 +1751,7 @@ describe("codeTask", () => {
   });
 
   it("rewrites only the status value in a BOM + CRLF plan", async () => {
-    const content = `\uFEFF# Plan: ${TASK}\r\n\r\n> Workflow status: Plan approved\r\n\r\n## Goal\r\n\r\nWorks.\r\n`;
+    const content = `\uFEFF# Plan: ${TASK}\r\n\r\n> Workflow status: Plan approved\r\n> Review baseline: ${headCommit}\r\n\r\n## Goal\r\n\r\nWorks.\r\n`;
     fs.writeFileSync(path.join(root, PLAN), content);
     const { ctx, input } = makeContext();
 
@@ -1879,6 +1981,7 @@ function describeReviewCommand(config: {
       const ctx = {
         session: {
           get: async () => ({ location: { directory: root } }),
+          context: async () => [{ type: "user" }],
           compact: async (input: { sessionID: string; delivery?: unknown }) => {
             order.push("compact");
             compacted.push(input);
@@ -2255,6 +2358,7 @@ describe("waypoint_message", () => {
           if (session === undefined) throw new Error("session not found");
           return session;
         },
+        context: async () => [{ type: "user" }],
         synthetic: async (input: MessageSynthetic) => {
           if (options.syntheticFails) throw new Error("synthetic boom");
           order.push("synthetic");
@@ -2869,6 +2973,7 @@ describe("fastCompactTask", () => {
       prompt?: string;
       parentID?: string;
       compactThrows?: boolean;
+      messages?: unknown[];
     } = {},
   ) {
     const compacted: Array<{ sessionID: string; delivery?: unknown }> = [];
@@ -2890,6 +2995,7 @@ describe("fastCompactTask", () => {
     const ctx = {
       session: {
         get: async () => session,
+        context: async () => options.messages ?? [{ type: "user" }],
         compact: async (input: { sessionID: string; delivery?: unknown }) => {
           order.push("compact");
           if (options.compactThrows === true) throw new Error("compact boom");
@@ -2965,6 +3071,17 @@ describe("fastCompactTask", () => {
     }
     expect(order).toEqual(["set", "compact", "remove"]);
     expect(removed).toEqual(["compaction/ses_test"]);
+  });
+
+  it("skips compaction when the session has no messages", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing", "Real goal."));
+    const { ctx, input, order, stored, compacted } = makeContext({ messages: [] });
+
+    await expect(fastCompactTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(order).toEqual([]);
+    expect(stored).toEqual([]);
+    expect(compacted).toEqual([]);
   });
 
   it("rejects a task argument and points to /plan-start", async () => {

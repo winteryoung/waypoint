@@ -116,6 +116,21 @@ describe("plan conventions", () => {
       "Implementation mechanism, call path and reuse belong to this section",
     );
   });
+
+  it("describes Requirements results from the user's side and names only visible surfaces", () => {
+    const body = sectionBody(
+      read("prompts/plan-start-conventions.md"),
+      "## Section responsibilities",
+    );
+    const requirements = body
+      .split(/\r?\n/)
+      .find((line) => line.includes("`## Requirements`"));
+
+    expect(requirements).toBeDefined();
+    expect(requirements).toContain("from the user's side");
+    expect(requirements).toContain("who, under which condition, sees what change");
+    expect(requirements).toContain("commands, statuses and files the user can observe may be named");
+  });
 });
 
 describe("discussion phase conventions", () => {
@@ -202,6 +217,12 @@ describe("write gate conventions", () => {
     expect(text).toContain("only this task's plan and memory");
     expect(text).toContain("`write`, `edit` or `patch`");
     expect(text).toContain("that call alone fails and the session continues");
+  });
+
+  it("scopes the gate to the session workspace", () => {
+    const text = body();
+    expect(text).toContain("inside the session's workspace");
+    expect(text).toContain("paths outside the workspace are not gated");
   });
 
   it("counts every artifact as implementation, including documentation", () => {

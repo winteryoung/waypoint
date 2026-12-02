@@ -162,21 +162,51 @@ export async function clearCompactionMarker(
 }
 
 /**
+ * Whether the session already holds at least one message; undefined when that
+ * cannot be read. An empty session has nothing to compact, and asking the host
+ * to compact it only records a `compaction.unavailable` failure.
+ */
+async function sessionHasMessages(
+  ctx: Plugin.Context,
+  sessionID: string,
+): Promise<boolean | undefined> {
+  try {
+    const messages = await ctx.session.context({ sessionID });
+    if (!Array.isArray(messages)) return undefined;
+    return messages.length > 0;
+  } catch (error) {
+    console.error(
+      `[${PLUGIN_ID}] failed to read the session's messages; queueing compaction anyway (session ${sessionID}):`,
+      error,
+    );
+    return undefined;
+  }
+}
+
+/** How a handoff compaction ended: queued, skipped because the session is empty, or failed. */
+export type CompactionOutcome = "queued" | "empty" | "failed";
+
+/**
  * Compact the main session history before a handoff. Both compaction and handoff
  * are fixed to `queue`, and the caller guarantees compaction is queued first.
+ *
+ * A session with no messages yet is skipped before anything is written or
+ * queued: there is nothing to compact, and the host would only fail the request.
  *
  * No failure blocks the handoff: if the marker cannot be written, fall back to the
  * default summary; if `compact` is not queued, clear the marker and keep handing
  * off, so a leftover marker does not give the next manual compaction a fixed summary.
- * Returns whether compaction was queued, so `/fast-compact`, which has nothing to
- * hand off, can report the failure instead of silently doing nothing.
+ * Returns the outcome, so `/fast-compact`, which has nothing to hand off, can
+ * report a real failure instead of silently doing nothing.
  */
 export async function compactBeforeHandoff(
   ctx: Plugin.Context,
   sessionID: string,
   task: string,
   command: string,
-): Promise<boolean> {
+): Promise<CompactionOutcome> {
+  if ((await sessionHasMessages(ctx, sessionID)) === false) return "empty";
+
   try {
     await ctx.storage.set(compactionKey(sessionID), {
       task,
@@ -198,9 +228,9 @@ export async function compactBeforeHandoff(
       error,
     );
     await clearCompactionMarker(ctx, sessionID);
-    return false;
+    return "failed";
   }
-  return true;
+  return "queued";
 }
 
 export async function resolveProjectRoot(

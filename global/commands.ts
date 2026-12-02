@@ -21,6 +21,7 @@ import {
   errorMessage,
   handleCommandFailure,
 } from "./errors.ts";
+import { readHeadCommit, resolveCommit } from "./git.ts";
 import type { Target } from "./paths.ts";
 import {
   fillPrompt,
@@ -36,6 +37,7 @@ import {
   clearCompactionMarker,
   compactBeforeHandoff,
   entryKind,
+  resolveProjectRoot,
   storageKey,
 } from "./session.ts";
 import type { CommandInput, WaypointCommand } from "./session.ts";
@@ -47,7 +49,10 @@ import {
   decideCodeReview,
   decidePlanReview,
   decideSediment,
+  insertBaselineAfterStatus,
+  locateBaseline,
   locateStatus,
+  replaceBaseline,
   replaceStatus,
 } from "./status.ts";
 import type { CodeDecision } from "./status.ts";
@@ -324,6 +329,66 @@ export async function planReviewTask(
 // current session.
 // ---------------------------------------------------------------------------
 
+/** The `/code` stop text when the repository has no commit to write back as the review baseline. */
+function missingBaselineMessage(projectRoot: string): string {
+  return [
+    `The plan's \`> Review baseline:\` is missing or not a commit git can resolve, and the repository has no \`HEAD\` to write back (git root: \`${projectRoot}\`).`,
+    "Stopped without writing any files, without changing the status, and without sending the handoff.",
+    `Run these commands in \`${projectRoot}\`, then run \`/code\` again:`,
+    "- `git init` (skip it when the directory is already inside a git repository)",
+    "- `git add -A`",
+    '- `git commit -m "initial commit"`',
+    "On the next run `/code` writes the new `HEAD` back into the plan's `> Review baseline:` line.",
+  ].join("\n");
+}
+
+/**
+ * Before `/code` changes the status, make the plan's `> Review baseline:` name a
+ * commit: keep a resolvable value, rewrite a missing or unresolvable one to `HEAD`,
+ * and stop with the git commands when the repository has no `HEAD` at all. Runs
+ * only when the coding gate would otherwise continue, so a plan that stops earlier
+ * is never touched.
+ */
+async function ensureReviewBaseline(
+  ctx: Plugin.Context,
+  sessionID: string,
+  target: Target,
+): Promise<void> {
+  const plan = await readPlanOrStop(target.planAbsolute);
+  const status = locateStatus(plan);
+  if (status === undefined || status.status.length === 0) return;
+  if (decideCode(status.status).action !== "continue") return;
+
+  const projectRoot = await resolveProjectRoot(ctx, sessionID);
+  const location = locateBaseline(plan);
+  if (location !== undefined && location.baseline.length > 0) {
+    if ((await resolveCommit(projectRoot, location.baseline)) !== undefined) {
+      return;
+    }
+  }
+
+  const head = await readHeadCommit(projectRoot);
+  if (head === undefined) {
+    throw new StopError(missingBaselineMessage(projectRoot));
+  }
+
+  const next =
+    location === undefined
+      ? insertBaselineAfterStatus(plan, status, head)
+      : replaceBaseline(plan, location, head);
+
+  try {
+    await writeFile(target.planAbsolute, next, "utf8");
+  } catch (error) {
+    throw new StopError(
+      `Failed to write the plan's review baseline: \`${target.planAbsolute}\` (${describeFsError(
+        error,
+        "writing the file",
+      )}). Stopped without changing the status or sending the handoff.`,
+    );
+  }
+}
+
 export async function codeTask(
   ctx: Plugin.Context,
   input: CommandInput,
@@ -340,6 +405,8 @@ export async function codeTask(
 
   // An auto fast review marker left by the previous `/code` must not affect this one, fast or not.
   await clearAutoFastMarker(ctx, input.sessionID);
+
+  await ensureReviewBaseline(ctx, input.sessionID, target);
 
   if (parsed.autoFastReview) {
     try {
@@ -516,13 +583,13 @@ export async function fastCompactTask(
     );
   }
 
-  const queued = await compactBeforeHandoff(
+  const outcome = await compactBeforeHandoff(
     ctx,
     input.sessionID,
     target.task,
     FAST_COMPACT_COMMAND,
   );
-  if (!queued) {
+  if (outcome === "failed") {
     throw new StopError(
       `\`/${FAST_COMPACT_COMMAND}\` could not queue a compaction for this session. Stopped; the session is unchanged. Rerun \`/${FAST_COMPACT_COMMAND}\` to try again.`,
     );

@@ -104,6 +104,75 @@ export function replaceStatus(
   return content.slice(0, location.start) + value + content.slice(location.end);
 }
 
+/** The `> Review baseline` line may start with a BOM; only the first match counts. */
+const BASELINE_LINE_PATTERN = /^(\uFEFF)?>\s*Review baseline\s*([：:])\s*/;
+
+export type BaselineLocation = {
+  /** Baseline value with surrounding whitespace trimmed; an empty value yields an empty string. */
+  baseline: string;
+  /** Inclusive start offset of the value in the full content. */
+  start: number;
+  /** Exclusive end offset of the value in the full content. */
+  end: number;
+};
+
+/** Locate the first `> Review baseline` line in the full content; undefined when missing. */
+export function locateBaseline(content: string): BaselineLocation | undefined {
+  let offset = 0;
+
+  while (offset <= content.length) {
+    const newline = content.indexOf("\n", offset);
+    const lineEnd = newline === -1 ? content.length : newline;
+    const line = content.slice(offset, lineEnd);
+    const match = BASELINE_LINE_PATTERN.exec(line);
+
+    if (match) {
+      const valueStart = offset + match[0].length;
+      const baseline = line.slice(match[0].length).replace(/\s+$/, "");
+      return {
+        baseline,
+        start: valueStart,
+        end: valueStart + baseline.length,
+      };
+    }
+
+    if (newline === -1) break;
+    offset = newline + 1;
+  }
+
+  return undefined;
+}
+
+/** Replace only the located baseline value; every other byte is preserved. */
+export function replaceBaseline(
+  content: string,
+  location: BaselineLocation,
+  value: string,
+): string {
+  return content.slice(0, location.start) + value + content.slice(location.end);
+}
+
+/**
+ * Insert a `> Review baseline:` line directly after the located status line, using
+ * that line's own terminator, for a plan that has no baseline line yet.
+ */
+export function insertBaselineAfterStatus(
+  content: string,
+  status: StatusLocation,
+  value: string,
+): string {
+  const newline = content.indexOf("\n", status.end);
+  const line = `> Review baseline: ${value}`;
+
+  if (newline === -1) {
+    return `${content}\n${line}`;
+  }
+
+  const eol = content[newline - 1] === "\r" ? "\r\n" : "\n";
+  const at = newline + 1;
+  return content.slice(0, at) + line + eol + content.slice(at);
+}
+
 /**
  * Plan review gate: `Discussing` continues and asks to write `Plan review`;
  * `Plan review` continues without rewriting; `Plan approved` re-opens review and

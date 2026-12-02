@@ -140,6 +140,59 @@ describe("write gate status matrix", () => {
   });
 });
 
+describe("write gate workspace boundary", () => {
+  it("allows writes outside the session workspace", async () => {
+    const hook = await makeHook();
+
+    await expect(
+      hook(
+        event("write", {
+          filePath: path.join(os.tmpdir(), `waypoint-outside-${path.basename(root)}.md`),
+        }),
+      ),
+    ).resolves.toBeUndefined();
+    await expect(
+      hook(event("edit", { filePath: path.join("..", "outside.md") })),
+    ).resolves.toBeUndefined();
+  });
+
+  it("allows a patch that touches only paths outside the workspace", async () => {
+    const hook = await makeHook();
+    const outside = path.join(os.tmpdir(), `waypoint-outside-${path.basename(root)}.md`);
+    const patch = [
+      "*** Begin Patch",
+      `*** Update File: ${outside}`,
+      "@@",
+      "-old",
+      "+new",
+      "*** End Patch",
+    ].join("\n");
+
+    await expect(
+      hook(event("patch", { patchText: patch })),
+    ).resolves.toBeUndefined();
+  });
+
+  it("still rejects an inside path when other patch paths are outside", async () => {
+    const hook = await makeHook();
+    const outside = path.join(os.tmpdir(), `waypoint-outside-${path.basename(root)}.md`);
+    const patch = [
+      "*** Begin Patch",
+      `*** Update File: ${outside}`,
+      "@@",
+      "-old",
+      "+new",
+      "*** Add File: docs/guide.md",
+      "+hello",
+      "*** End Patch",
+    ].join("\n");
+
+    await expect(
+      hook(event("patch", { patchText: patch })),
+    ).rejects.toThrow(/docs[/\\]guide.md/);
+  });
+});
+
 describe("write gate path exemption", () => {
   it("allows writing the task's plan and memory", async () => {
     const hook = await makeHook();

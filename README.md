@@ -16,6 +16,7 @@ Run OpenCode inside a project directory:
 
 ```sh
 cd /path/to/your-project
+git init
 opencode
 ```
 

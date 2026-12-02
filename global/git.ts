@@ -70,14 +70,26 @@ export async function git(root: string, args: string[]): Promise<GitRun> {
 }
 
 /**
+ * The commit a revision resolves to; undefined when git cannot resolve it (no
+ * repository, an unknown object, or a revision that is not a commit). Callers
+ * decide the fallback.
+ */
+export async function resolveCommit(
+  root: string,
+  revision: string,
+): Promise<string | undefined> {
+  const result = await git(root, ["rev-parse", "--verify", `${revision}^{commit}`]);
+  if (result.code !== 0) return undefined;
+  const commit = result.stdout.trim();
+  return commit.length > 0 ? commit : undefined;
+}
+
+/**
  * The commit `HEAD` points at; undefined when git cannot resolve it (no
  * repository, or a repository without a commit yet). Callers decide the fallback.
  */
 export async function readHeadCommit(root: string): Promise<string | undefined> {
-  const result = await git(root, ["rev-parse", "HEAD"]);
-  if (result.code !== 0) return undefined;
-  const commit = result.stdout.trim();
-  return commit.length > 0 ? commit : undefined;
+  return resolveCommit(root, "HEAD");
 }
 
 export function normalizePath(value: string): string {

@@ -1,8 +1,10 @@
 /**
  * Write gate before implementation: while the workflow is still discussing or
  * reviewing the plan, the main session may write only the active task's plan and
- * memory. Every other `write` / `edit` / `patch` call is rejected for that call
- * alone, so a documentation task cannot slip past `/code` either.
+ * memory inside its workspace. Every other `write` / `edit` / `patch` call that
+ * targets a path inside the workspace is rejected for that call alone, so a
+ * documentation task cannot slip past `/code` either; paths outside the workspace
+ * are not gated.
  *
  * Only the session that owns an activation marker is gated; a subagent has no
  * marker and keeps its write access. Every read failure (marker, session root,
@@ -12,7 +14,7 @@
 import type { Plugin } from "@opencode/plugin";
 import path from "node:path";
 import { PLUGIN_ID } from "./errors.ts";
-import { equalsPath, isAbsolutePath } from "./paths.ts";
+import { equalsPath, isAbsolutePath, isInside } from "./paths.ts";
 import { readExisting, resolveProjectRoot, storageKey } from "./session.ts";
 import {
   PLAN_APPROVED_STATUS,
@@ -133,7 +135,7 @@ function blockedMessage(
 ): string {
   const listed = blocked.map((absolute) => formatPath(projectRoot, absolute));
   return [
-    `The workflow status is \`${status}\`; before implementation only this task's plan and memory may be written.`,
+    `The workflow status is \`${status}\`; before implementation only this task's plan and memory may be written inside this workspace.`,
     `Blocked path${blocked.length === 1 ? "" : "s"}: ${listed.join(", ")}.`,
     "Any file creation or modification counts as implementation, including documentation, README, configuration, prompts, scripts and data.",
     "To start implementation, finish the plan flow and run `/code`.",
@@ -197,8 +199,11 @@ export async function registerWriteGate(ctx: Plugin.Context): Promise<void> {
     const absolutePaths = rawPaths.map((raw) =>
       resolveTargetPath(projectRoot, raw),
     );
+    // Only workspace paths are gated; a write outside the workspace belongs to
+    // another project or to the user's own notes and is not this task's business.
     const blocked = absolutePaths.filter(
       (absolute) =>
+        isInside(absolute, projectRoot) &&
         !equalsPath(absolute, target.planAbsolute) &&
         !equalsPath(absolute, target.memoryAbsolute),
     );
