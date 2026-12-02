@@ -18,9 +18,16 @@
 - `## External contracts`: optional section; delete it entirely when no external shape is touched; write each shape once; surface ∈ API / page / data / external resource / tool·CLI / configuration, compatibility ∈ compatible / added / breaking; a breaking change states its migration or rollback path.
 - `## Follow-ups`: outside this plan, to be discussed after execution; one per line, not promised and not in scope; when there are none, write `- None`.
 
+## Write gate before implementation
+
+- While the status is `Discussing`, `Plan review` or `Plan approved`, you may create or change only this task's plan and memory. The host rejects a `write`, `edit` or `patch` call that targets any other path; that call alone fails and the session continues. Shell commands are not gated.
+- Any file creation or modification counts as implementation, whatever the artifact: code, documentation, README, configuration, prompts, scripts and data are all gated the same way. A request to write a file is not a start instruction; implementation starts only from `/code`.
+- After a rejection, report the current status and the `/code` command to the user, and do not try another way to write the same path.
+- A subagent session has no activation marker of its own and is not gated; its writes pass through as before.
+
 ## Discussion phase
 
-- Phase write permission: while `Discussing`, you may write only the plan and memory; change no code. Default: do not `git add`, `git commit`, or `git push`. When the human asks you to commit, do it for that request only — it does not become your default afterwards — and stage only the paths the request covers; if those are unclear, ask first.
+- Phase write permission: the write gate before implementation defines what may be written and when. Default: do not `git add`, `git commit`, or `git push`. When the human asks you to commit, do it for that request only — it does not become your default afterwards — and stage only the paths the request covers; if those are unclear, ask first.
 - Status line ownership: `> Workflow status` is written only by commands and `waypoint_message` reports; the model must not edit it by hand.
 - Start decision: words like "implement", "do", or "change" in the user's message are not a start instruction; whether to start depends only on commands, not inferred from context.
 - Keep updating every plan section throughout the discussion: a section that still holds template placeholders is unfinished work, not a signal to wrap up.

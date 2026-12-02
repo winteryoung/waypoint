@@ -23,6 +23,7 @@ import {
 } from "./hooks.ts";
 import { registerMessageTool } from "./message-tool.ts";
 import { startTask } from "./tasks.ts";
+import { registerWriteGate } from "./write-gate.ts";
 
 /**
  * waypoint: workflow start, plan review, coding, implementation review, knowledge
@@ -39,6 +40,7 @@ export {
   sedimentTask,
   registerCompactionHook,
   registerContextHook,
+  registerWriteGate,
   startMarkerCleanupWatch,
 };
 
@@ -110,6 +112,7 @@ export default Plugin.define({
 
     await registerContextHook(ctx);
     await registerCompactionHook(ctx);
+    await registerWriteGate(ctx);
 
     return startMarkerCleanupWatch(ctx);
   },

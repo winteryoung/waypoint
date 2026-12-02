@@ -6,7 +6,7 @@ Waypoint is an OpenCode plugin that turns a task into a gated workflow: discuss,
 
 A prompt tells the model what to do next; a workflow knows **where the task is** and refuses to skip steps. The state is one line in the plan (`> Workflow status: ...`), checked before every command and advanced only after the matching step reports a conclusion, so a new session, another agent, or a human all see the same state.
 
-Use it when a change benefits from a written plan and an independent review before code is written. Skip it for one-line fixes, throwaway experiments, or hosts other than OpenCode; it keeps one active task per session.
+Use it when a change benefits from a written plan and an independent review before implementation: code and documentation alike. Skip it for one-line fixes, throwaway experiments, or hosts other than OpenCode; it keeps one active task per session.
 
 ## Install
 

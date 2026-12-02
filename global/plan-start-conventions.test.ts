@@ -126,15 +126,18 @@ describe("discussion phase conventions", () => {
     );
   }
 
-  it("applies only to Discussing and does not cover reviewing states", () => {
-    expect(body()).toContain("`Discussing`");
-    expect(body()).not.toContain("Plan review");
+  it("points write permission at the write gate instead of restating it", () => {
+    const text = body();
+    expect(text).toContain(
+      "the write gate before implementation defines what may be written and when",
+    );
+    expect(text).not.toContain("may write only the plan and memory");
+    expect(text).not.toContain("change no code");
+    expect(text).not.toContain("Plan review");
   });
 
-  it("may write only the plan and memory, change no code, and commits only when asked", () => {
+  it("commits only when asked", () => {
     const text = body();
-    expect(text).toContain("may write only the plan and memory");
-    expect(text).toContain("change no code");
     expect(text).toContain(
       "Default: do not `git add`, `git commit`, or `git push`",
     );
@@ -181,6 +184,46 @@ describe("discussion phase conventions", () => {
     expect(text).not.toContain("only report and stop");
     expect(text).not.toContain(
       "when the requirements discussion is done",
+    );
+  });
+});
+
+describe("write gate conventions", () => {
+  function body(): string {
+    return sectionBody(
+      read("prompts/plan-start-conventions.md"),
+      "## Write gate before implementation",
+    );
+  }
+
+  it("applies to the three statuses before implementation and exempts plan and memory", () => {
+    const text = body();
+    expect(text).toContain("`Discussing`, `Plan review` or `Plan approved`");
+    expect(text).toContain("only this task's plan and memory");
+    expect(text).toContain("`write`, `edit` or `patch`");
+    expect(text).toContain("that call alone fails and the session continues");
+  });
+
+  it("counts every artifact as implementation, including documentation", () => {
+    const text = body();
+    expect(text).toContain("Any file creation or modification counts as implementation");
+    expect(text).toContain(
+      "code, documentation, README, configuration, prompts, scripts and data",
+    );
+    expect(text).toContain("A request to write a file is not a start instruction");
+    expect(text).toContain("implementation starts only from `/code`");
+  });
+
+  it("tells the model to report the status and /code instead of retrying", () => {
+    const text = body();
+    expect(text).toContain("report the current status and the `/code` command");
+    expect(text).toContain("do not try another way to write the same path");
+  });
+
+  it("does not gate subagent sessions", () => {
+    const text = body();
+    expect(text).toContain(
+      "A subagent session has no activation marker of its own and is not gated",
     );
   });
 });

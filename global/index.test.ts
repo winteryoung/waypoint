@@ -668,9 +668,15 @@ type RegisteredTool = {
   ) => Promise<{ content?: string }>;
 };
 
+type RegisteredToolHook = {
+  name: string;
+  callback: unknown;
+};
+
 function makeSetupContext(
   commands: RegisteredCommand[],
   tools: RegisteredTool[] = [],
+  toolHooks: RegisteredToolHook[] = [],
 ): Parameters<typeof plugin.setup>[0] {
   return {
     command: {
@@ -687,6 +693,9 @@ function makeSetupContext(
         edit: (editor: { add: (definition: RegisteredTool) => void }) => void,
       ) => {
         edit({ add: (definition) => tools.push(definition) });
+      },
+      hook: async (name: string, callback: unknown) => {
+        toolHooks.push({ name, callback });
       },
     },
     session: { hook: async () => {} },
@@ -730,6 +739,16 @@ describe("plugin setup", () => {
       type: "object",
       required: ["topic"],
     });
+  });
+
+  it("registers the write gate as a tool.execute.before hook", async () => {
+    const commands: RegisteredCommand[] = [];
+    const toolHooks: RegisteredToolHook[] = [];
+    const ctx = makeSetupContext(commands, [], toolHooks);
+
+    await plugin.setup(ctx);
+
+    expect(toolHooks.map((hook) => hook.name)).toEqual(["execute.before"]);
   });
 
   it("uses each review prompt's first line as its command summary", async () => {
@@ -1142,7 +1161,7 @@ describe("startTask", () => {
           edit({ add: (definition) => commands.push(definition) });
         },
       },
-      tool: { transform: async () => {} },
+      tool: { transform: async () => {}, hook: async () => {} },
       session: {
         hook: async () => {},
         get: async () => ({ location: { directory: root } }),
@@ -2225,6 +2244,7 @@ describe("waypoint_message", () => {
         ) => {
           edit({ add: (definition) => tools.push(definition) });
         },
+        hook: async () => {},
       },
       session: {
         get: async ({ sessionID }: { sessionID: string }) => {
