@@ -66,7 +66,8 @@ export function extractSection(text: string, heading: string): string | undefine
 /**
  * The compaction summary is assembled by the plugin and sends no model request:
  * the template is `prompts/handoff-summary.md`, and the only material is the task,
- * status, paths and the plan's raw "Goal" text, so it is deterministic and testable.
+ * status, paths and the plan's raw "Goal" text (plus the configured language
+ * instruction appended after rendering), so it is deterministic and testable.
  * Anything outside plan/memory is lost, so the summary always points at the files.
  */
 function renderHandoffSummary(
@@ -112,7 +113,7 @@ async function buildHandoffSummary(
 
   const template = await readPrompt("handoff-summary.md", "template");
 
-  return renderHandoffSummary(template, {
+  const summary = renderHandoffSummary(template, {
     task: target.task,
     command: marker.command,
     status: locateStatus(planText)?.status,
@@ -120,6 +121,24 @@ async function buildHandoffSummary(
     memoryAbsolute: target.memoryAbsolute,
     planText,
   });
+
+  // The summary is the closest content to the model after compaction, so a configured
+  // language travels with it; the instruction itself is read and rendered unmodified,
+  // keeping it identical to the one injected by the `context` hook. A failed read is
+  // logged and skipped so compaction always completes.
+  const language = resolveLanguage(ctx.options);
+  if (language === DEFAULT_LANGUAGE) return summary;
+
+  try {
+    const languageTemplate = await readPrompt("interaction-language.md", "prompt");
+    return `${summary}\n\n${renderLanguageInstruction(languageTemplate, language)}`;
+  } catch (error) {
+    console.error(
+      `[${PLUGIN_ID}] cannot read the interaction language instruction for the compaction summary, leaving it out:`,
+      error,
+    );
+    return summary;
+  }
 }
 
 /**

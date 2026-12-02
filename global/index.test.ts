@@ -46,7 +46,8 @@ import {
   PLAN_REVIEWING_STATUS,
   SEDIMENT_STATUS,
 } from "./status.ts";
-import { fillSkeleton } from "./plugin-files.ts";
+import { fillSkeleton, readPrompt } from "./plugin-files.ts";
+import { renderLanguageInstruction } from "./language.ts";
 import { MISSING_BASELINE } from "./tasks.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -417,15 +418,17 @@ describe("registerCompactionHook", () => {
   }
 
   async function makeHook(
-    options: {
+    config: {
       marker?: unknown;
       active?: unknown;
       markerReadFails?: boolean;
+      options?: unknown;
     } = {},
   ) {
     let hook: CompactionHook | undefined;
     const removed: string[] = [];
     const ctx = {
+      options: config.options ?? {},
       session: {
         hook: async (name: string, callback: CompactionHook) => {
           if (name === "compaction") hook = callback;
@@ -435,12 +438,12 @@ describe("registerCompactionHook", () => {
       storage: {
         get: async (key: string) => {
           if (key.startsWith("active/")) {
-            return Object.hasOwn(options, "active")
-              ? options.active
+            return Object.hasOwn(config, "active")
+              ? config.active
               : activeMarker();
           }
-          if (options.markerReadFails) throw new Error("storage down");
-          return options.marker;
+          if (config.markerReadFails) throw new Error("storage down");
+          return config.marker;
         },
         remove: async (key: string) => {
           removed.push(key);
@@ -481,6 +484,66 @@ describe("registerCompactionHook", () => {
     expect(summary).toContain("Saves repeated reads after the handoff.");
     expect(summary).not.toContain("Keep the subagent?");
     expect(summary).not.toContain("Not in the summary.");
+    expect(summary).not.toContain("node handoff");
+    expect(summary).not.toContain("# Interaction language:");
+    expect(removed).toEqual(["compaction/ses_test"]);
+  });
+
+  it("appends the same interaction language instruction the context hook injects", async () => {
+    const { hook } = await makeHook({
+      marker: { task: TASK, command: "code", createdAt: Date.now() },
+      options: { language: "Japanese" },
+    });
+    const event: CompactionEvent = { sessionID: "ses_test" };
+
+    await hook(event);
+
+    const instruction = renderLanguageInstruction(
+      await readPrompt("interaction-language.md", "prompt"),
+      "Japanese",
+    );
+    const summary = event.result?.summary ?? "";
+    expect(summary).toContain("Saves repeated reads after the handoff.");
+    expect(summary).toContain(instruction);
+  });
+
+  it("adds no interaction language instruction for the default language", async () => {
+    const { hook } = await makeHook({
+      marker: { task: TASK, command: "code", createdAt: Date.now() },
+      options: { language: "English" },
+    });
+    const event: CompactionEvent = { sessionID: "ses_test" };
+
+    await hook(event);
+
+    const summary = event.result?.summary ?? "";
+    expect(summary).toContain("Saves repeated reads after the handoff.");
+    expect(summary).not.toContain("# Interaction language:");
+  });
+
+  it("keeps the summary when the language prompt cannot be read", async () => {
+    const { hook, removed } = await makeHook({
+      marker: { task: TASK, command: "code", createdAt: Date.now() },
+      options: { language: "Japanese" },
+    });
+    const event: CompactionEvent = { sessionID: "ses_test" };
+
+    readFileHook.beforeRead = (file) => {
+      if (path.basename(file) === "interaction-language.md") {
+        throw new Error("language prompt boom");
+      }
+    };
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(hook(event)).resolves.toBeUndefined();
+    } finally {
+      readFileHook.beforeRead = undefined;
+      logged.mockRestore();
+    }
+
+    const summary = event.result?.summary ?? "";
+    expect(summary).toContain("Saves repeated reads after the handoff.");
+    expect(summary).not.toContain("# Interaction language:");
     expect(removed).toEqual(["compaction/ses_test"]);
   });
 
