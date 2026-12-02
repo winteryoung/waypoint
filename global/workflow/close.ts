@@ -15,7 +15,7 @@ import {
   normalizePath,
   readStatus,
   repoPath,
-} from "./git.ts";
+} from "../lib/git.ts";
 
 export type CloseResult =
   | { ok: true; message: string }

@@ -31,6 +31,8 @@
   "files": [
     "global",
     "!global/**/*.test.ts",
+    "!global/testing",
+    "!global/testing/**",
     "bin",
     "!bin/**/*.test.mjs"
   ],

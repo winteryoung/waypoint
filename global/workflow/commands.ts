@@ -20,17 +20,17 @@ import {
   describeFsError,
   errorMessage,
   handleCommandFailure,
-} from "./errors.ts";
-import { readHeadCommit, resolveCommit } from "./git.ts";
-import type { Target } from "./paths.ts";
+} from "../lib/errors.ts";
+import { readHeadCommit, resolveCommit } from "../lib/git.ts";
+import type { Target } from "../lib/paths.ts";
 import {
   fillPrompt,
-  pluginDirectory,
   readPluginFile,
   readPrompt,
   summarizePrompt,
-} from "./plugin-files.ts";
-import { extractSection, isPlaceholderGoal } from "./hooks.ts";
+} from "../lib/plugin-files.ts";
+import { pluginDirectory } from "../plugin-root.ts";
+import { extractSection, isPlaceholderGoal } from "../host/hooks.ts";
 import {
   autoFastKey,
   clearAutoFastMarker,
@@ -39,8 +39,8 @@ import {
   entryKind,
   resolveProjectRoot,
   storageKey,
-} from "./session.ts";
-import type { CommandInput, WaypointCommand } from "./session.ts";
+} from "../host/session.ts";
+import type { CommandInput, WaypointCommand } from "../host/session.ts";
 import { readPlanOrStop, resolveTaskContext } from "./tasks.ts";
 import {
   SEDIMENT_STATUS,

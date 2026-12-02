@@ -7,7 +7,7 @@
  * values fall back to English. There is no locale or environment detection.
  */
 
-import { fillPrompt } from "./plugin-files.ts";
+import { fillPrompt } from "../lib/plugin-files.ts";
 
 export const DEFAULT_LANGUAGE = "English";
 

@@ -1,17 +1,17 @@
 /**
- * Plugin directory: conventions, prompts and templates ship with the plugin and
- * are read from the plugin directory at runtime.
+ * Plugin files: conventions, prompts and templates ship with the plugin and are
+ * read from the asset root at runtime.
  *
  * Model-visible prompts and tool descriptions all live under `prompts/` and are
  * prefixed by `readPrompt`; `templates/` skeletons and `message-tool-schema.json`
  * still go through the unprefixed `readPluginFile`, so their error messages keep
- * the short file name.
+ * the short file name. The root itself is fixed in `plugin-root.ts`.
  */
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { StopError, describeFsError, errorMessage } from "./errors.ts";
+import { StopError, describeFsError } from "./errors.ts";
+import { pluginDirectory } from "../plugin-root.ts";
 
 /** Fill a document skeleton: exact placeholder substitutions; every other template byte is preserved. */
 export function fillSkeleton(
@@ -49,16 +49,6 @@ export function summarizePrompt(template: string): string {
   const summary = line.replace(/^#+\s*/, "").trim();
   if (summary.length === 0) return "Workflow command";
   return summary.length > 80 ? summary.slice(0, 80) : summary;
-}
-
-export function pluginDirectory(suffix = ""): string {
-  try {
-    return path.dirname(fileURLToPath(import.meta.url));
-  } catch (error) {
-    throw new StopError(
-      `Cannot resolve the plugin directory from import.meta.url: ${errorMessage(error)}. ${suffix}`,
-    );
-  }
 }
 
 export type PluginFileKind = "template" | "conventions" | "prompt";

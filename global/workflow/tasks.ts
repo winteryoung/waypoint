@@ -9,25 +9,25 @@
 import type { Plugin } from "@opencode/plugin";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { StopError, describeFsError, errorMessage, isErrno } from "./errors.ts";
-import { checkCommittedPaths, readHeadCommit } from "./git.ts";
+import { StopError, describeFsError, errorMessage, isErrno } from "../lib/errors.ts";
+import { checkCommittedPaths, readHeadCommit } from "../lib/git.ts";
 import {
   TASK_ID_PATTERN,
   equalsPath,
   isAbsolutePath,
   isInside,
   parseTarget,
-} from "./paths.ts";
-import type { Target } from "./paths.ts";
+} from "../lib/paths.ts";
+import type { Target } from "../lib/paths.ts";
 import {
   fillPrompt,
   fillSkeleton,
-  pluginDirectory,
   readConventions,
   readPluginFile,
   readPrompt,
   summarizePrompt,
-} from "./plugin-files.ts";
+} from "../lib/plugin-files.ts";
+import { pluginDirectory } from "../plugin-root.ts";
 import {
   compactBeforeHandoff,
   clearCompactionMarker,
@@ -35,8 +35,8 @@ import {
   readExisting,
   resolveProjectRoot,
   storageKey,
-} from "./session.ts";
-import type { CommandInput } from "./session.ts";
+} from "../host/session.ts";
+import type { CommandInput } from "../host/session.ts";
 import {
   CLOSE_STATUS,
   PLAN_DISCUSSION_STATUS,

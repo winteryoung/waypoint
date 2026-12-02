@@ -15,15 +15,15 @@ import {
   codeReviewHandoff,
   rewriteStatusAfterReread,
   runTransitionCommand,
-} from "./commands.ts";
-import { StopError, errorMessage } from "./errors.ts";
-import type { Target } from "./paths.ts";
+} from "../workflow/commands.ts";
+import { StopError, errorMessage } from "../lib/errors.ts";
+import type { Target } from "../lib/paths.ts";
 import {
   fillPrompt,
-  pluginDirectory,
   readPluginFile,
   readPrompt,
-} from "./plugin-files.ts";
+} from "../lib/plugin-files.ts";
+import { pluginDirectory } from "../plugin-root.ts";
 import {
   MESSAGE_TOOL_NAME,
   clearAutoFastMarker,
@@ -32,14 +32,14 @@ import {
   resolveProjectRoot,
   storageKey,
 } from "./session.ts";
-import { readPlanOrStop, targetFromMarker } from "./tasks.ts";
+import { readPlanOrStop, targetFromMarker } from "../workflow/tasks.ts";
 import {
   IMPLEMENTATION_REVIEWING_STATUS,
   PLAN_APPROVED_STATUS,
   PLAN_REVIEWING_STATUS,
   SEDIMENT_STATUS,
   locateStatus,
-} from "./status.ts";
+} from "../workflow/status.ts";
 
 const AUTO_REVIEW_TOPIC = "auto-review.result";
 const PLAN_REVIEW_RESULT_TOPIC = "plan-review.result";

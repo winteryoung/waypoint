@@ -7,11 +7,11 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 /** Core modules that must stay independent of the host package. */
 const CORE_MODULES = [
-  "status.ts",
-  "close.ts",
-  "paths.ts",
-  "plugin-files.ts",
-  "errors.ts",
+  "workflow/status.ts",
+  "workflow/close.ts",
+  "lib/paths.ts",
+  "lib/plugin-files.ts",
+  "lib/errors.ts",
 ];
 
 const HOST_PACKAGE = "@opencode/plugin";

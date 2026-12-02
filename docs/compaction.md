@@ -8,7 +8,7 @@ Every API call re-sends the whole transcript, so the prompt at turn `i` is every
 
 Compaction runs before every phase handoff except three: `/code`, which continues in the session that just ran the plan review; the full implementation review, which keeps the session that holds the implementation context; and `/plan-sediment`, whose handoff is the round's last one, so nothing downstream inherits its smaller context. That leaves the `/plan-start` reset, `/plan-review` and `/code-review --fast`; `/plan-close` has no handoff. Order: one-shot marker (two minutes), queue the compaction, send the handoff. A failure never blocks the handoff; if another compaction takes the marker window, the default summarizer is used.
 
-The summary is assembled from `global/prompts/handoff-summary.md` — task, status, command, plan/memory paths, plan `## Goal` verbatim — and, when a non-default interaction language is configured, the same rendered language instruction the `context` hook injects. No model call, constant size. Plan and memory are the only state that crosses a handoff, so the old transcript is redundant and anything unwritten there is lost by design. Compaction resets the prefix cache, so tokens fall more than money.
+The summary is assembled from `global/prompts/handoff-summary.md` — task, status, command, plan/memory paths, plan `## Goal` verbatim. No model call, constant size. Plan and memory are the only state that crosses a handoff, so the old transcript is redundant and anything unwritten there is lost by design. Compaction resets the prefix cache, so tokens fall more than money.
 
 ## 2. Measurement
 

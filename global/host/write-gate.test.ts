@@ -10,7 +10,7 @@ import {
   PLAN_DISCUSSION_STATUS,
   PLAN_REVIEWING_STATUS,
   SEDIMENT_STATUS,
-} from "./status.ts";
+} from "../workflow/status.ts";
 import { registerWriteGate, writeTargetPaths } from "./write-gate.ts";
 
 type WriteGateEvent = {

@@ -13,16 +13,16 @@
 
 import type { Plugin } from "@opencode/plugin";
 import path from "node:path";
-import { PLUGIN_ID } from "./errors.ts";
-import { equalsPath, isAbsolutePath, isInside } from "./paths.ts";
+import { PLUGIN_ID } from "../lib/errors.ts";
+import { equalsPath, isAbsolutePath, isInside } from "../lib/paths.ts";
 import { readExisting, resolveProjectRoot, storageKey } from "./session.ts";
 import {
   PLAN_APPROVED_STATUS,
   PLAN_DISCUSSION_STATUS,
   PLAN_REVIEWING_STATUS,
   locateStatus,
-} from "./status.ts";
-import { targetFromMarker } from "./tasks.ts";
+} from "../workflow/status.ts";
+import { targetFromMarker } from "../workflow/tasks.ts";
 
 /** Statuses in which the write gate applies: everything before `/code` writes `Implementing`. */
 export const GATED_STATUSES: readonly string[] = [
