@@ -1,19 +1,34 @@
 # Working memory: workspace
 
-## Research 2026-12-02
+## Current README shape
 
-- CPB 的全部代码只有两处：`global/compact-maturity.ts`（纯计算与常量）与 `global/tui.tsx`（TUI 入口，注册 `prompt.footer` slot）。
-- `global/tui.tsx:89-140`：`Plugin.define` 的 `setup` 无条件 `context.ui.slot({ append: "prompt.footer", render })`，关闭开关只需在 `setup` 里提前返回。
-- `global/tui.tsx:92` 已把 `context.data` 转成 `TuiData`；`context.options` 在 `@opencode/plugin/dist/tui/context.d.ts` 的 `Context` 上是 `Readonly<Record<string, any>>`，与服务器侧 `ctx.options` 同源（`global/hooks.ts:192` 读 `ctx.options` 做 language），因此 `options.cpb` 两侧都可读。
-- `package.json`：`exports["./tui"] = "./global/tui.tsx"`，`files` 含 `global`，子目录会随包发布；`scripts/install.mjs` 逐文件镜像 `global/`，会同步删除旧位置的残留文件。
-- `bin/waypoint.mjs` 已有 `language` 子命令：查找 plugins entry（支持字符串与 `{ package, options }` 形式）、用 jsonc-parser 的 `modify/applyEdits` 写 `options.language`、原子写回；新增 `cpb` 子命令可复用 `findWaypoint` 与写回逻辑。
-- 测试现状：`global/compact-maturity.test.ts` 从 `./compact-maturity.ts` 导入；没有针对 `tui.tsx` 的测试；`global/readme-tables.test.ts` 只校验 README 命令表与状态表，不涉及 CPB 小节；`bin/waypoint.test.mjs` 是 language 子命令的测试。
-- README 的 CPB 文档是 `README.md:49-53`（`## Compaction payback (CPB)`），当前描述为默认可用。
-- 服务端插件 `global/index.ts` 不引用 CPB 模块；CPB 不参与 hooks/context-budget。
-- 现有配置入口先例：`~/.config/opencode/opencode.jsonc` 的 `plugins` 数组，entry 可为 `"opencode-waypoint"` 或 `{ "package": ..., "options": { "language": ... } }`。
+- `README.md` 共 109 行，当前小节顺序：标题 + 一段介绍、`## Why a workflow instead of prompts`、`## Install`、`## Interaction language`、`## Commands`（7 行表格，含每个命令的参数说明）、`## Workflow states`（7 行状态表）、`## From zero to a closed task`、`## Reusing a plan and memory across rounds`、`## Model compatibility`、`## Limitations`、`## License`。
+- 「从零到关闭」一节（`README.md:63-83`）已经按顺序走了一遍 `/plan-start` → 讨论 → `/plan-review` → `/code` / `/code-review` → `/plan-sediment` → `/plan-close`，并提到 `--fast`、`--auto-fast-review`，末尾给出用 grep 查看状态的命令。
+- `docs/waypoint-design.md:7-15` 已有一张与 README「Workflow states」几乎等价的状态表，所以删掉 README 的状态表不会丢信息。
+- README 的「Commands」表里有些细节在设计文档里没有：`/plan-review` 从 `Plan approved` 重新打开评审、`/plan-sediment --conservative`、`/fast-compact`、`/plan-close` 对 git 跟踪文件的 `git rm` 行为、以及「只有 `plan-start` 接受任务参数」这条。按本轮决策这些细节直接随表删除。
 
-## Decisions
+## Test constraint
 
-- 2026-12-02：不做命令行子命令，用户不需要知道；开关只通过插件 entry 的 `options.cpb: true` 开启，文档写进 `docs/waypoint-design.md`。
-- 2026-12-02：`compact-maturity*.ts` 与 `tui.tsx` 全部移入 `global/cpb/`，不留旧路径转导出；`package.json` 的 `./tui` 改指新入口。
-- 2026-12-02：README 的 CPB 小节整段删除，不在 README 里保留开关说明。
+- `global/readme-tables.test.ts:99-113` 通过 `section(content, "## Commands")` 和 `section(content, "## Workflow states")` 断言 README 的第一列等于 `COMMAND_SEQUENCE`（7 个命令，含 `fast-compact`）与 `STATUS_SEQUENCE`（7 个状态）。删掉这两张表会让这两个用例失败，因此实现时必须同时修改该测试。
+- 同一文件的 `describe("README install command")`（`readme-tables.test.ts:76-97`）只依赖安装命令，保留。
+
+## Repo facts
+
+- `package.json:7-10` 记录仓库地址 `git+https://github.com/winteryoung/waypoint.git`；README 里用的网页链接应为 `https://github.com/winteryoung/waypoint`。
+- 包名 `opencode-waypoint`（`package.json:2`），版本 1.2.0。
+
+## Decisions resolved this round
+
+- 尾部保留「交互语言 + 跨轮复用 + 限制」三节，全部排在主线之后。
+- 删掉的参考型细节直接删除，不迁入设计文档、不在 README 留极简清单。
+- 「交互语言」后置，不打断上手节奏。
+- README 顶部保留 GitHub 链接用于 npm 引流；「模型兼容」并入限制的一句话。
+- `/fast-compact` 不进主线，只在尾部用一句话提到。
+
+## Implementation evidence
+
+- `README.md` 重写后 58 行（原 109 行）；小节顺序为 Install → From zero to a closed task → Interaction language → Reusing a plan and memory across rounds → Limitations → License，无 `## Commands` / `## Workflow states` 表。
+- `global/readme-tables.test.ts` 只保留安装命令的两个用例；表格相关 import、常量与 `section` / `firstColumn` 辅助函数已删除。
+- `npm test`：13 个测试文件、348 个用例全部通过（vitest 3.2.7）。
+- 评审通过后，按人工要求删掉了「To check the state from a shell at any point」的 grep 代码块，改为在 `/plan-start` 后提示在编辑器打开 plan 看 `> Workflow status`；此改动经人工确认直接改、不走流程。`global/readme-tables.test.ts` 复跑 2/2 通过。
+- 随后按人工要求简化 `## Interaction language`：保留一句默认语言、命令、「不带参数打印当前值」、「标题/状态行/代码/提交/文档仍用英文」；删掉「逐字透传、任意非空名称、改全局配置并保留其他设置、machine-read report fields」等细节。
