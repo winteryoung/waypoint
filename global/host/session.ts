@@ -16,7 +16,6 @@ import { TASK_ID_PATTERN, isAbsolutePath } from "../lib/paths.ts";
 export const STORAGE_PREFIX = "active/";
 export const COMPACTION_PREFIX = "compaction/";
 export const AUTO_FAST_PREFIX = "auto-fast/";
-export const CONTEXT_CHECKPOINT_PREFIX = "checkpoint/";
 /** The tool name is used both for registration and for per-session visibility control. */
 export const MESSAGE_TOOL_NAME = "waypoint_message";
 /**
@@ -58,43 +57,6 @@ export function compactionKey(sessionID: string): string {
  */
 export function autoFastKey(sessionID: string): string {
   return `${AUTO_FAST_PREFIX}${sessionID}`;
-}
-
-/**
- * The context checkpoint marker stores which context segment (the latest
- * compaction's id, or `""` when none) has already been reported, so a segment is
- * reported once and a compaction re-arms the next one.
- */
-export function contextCheckpointKey(sessionID: string): string {
-  return `${CONTEXT_CHECKPOINT_PREFIX}${sessionID}`;
-}
-
-export type ContextCheckpointMarker = {
-  segment: string;
-};
-
-export function contextCheckpointMarkerFrom(
-  value: unknown,
-): ContextCheckpointMarker | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const segment = (value as { segment?: unknown }).segment;
-  if (typeof segment !== "string") return undefined;
-  return { segment };
-}
-
-/** Cleanup failures are only logged: a leftover marker is reclaimed on the next session deletion. */
-export async function clearContextCheckpointMarker(
-  ctx: Plugin.Context,
-  sessionID: string,
-): Promise<void> {
-  try {
-    await ctx.storage.remove(contextCheckpointKey(sessionID));
-  } catch (error) {
-    console.error(
-      `[${PLUGIN_ID}] failed to clear the context checkpoint marker (session ${sessionID}):`,
-      error,
-    );
-  }
 }
 
 export type AutoFastMarker = {

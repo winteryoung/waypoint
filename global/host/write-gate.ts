@@ -138,6 +138,7 @@ function blockedMessage(
     `The workflow status is \`${status}\`; before implementation only this task's plan and memory may be written inside this workspace.`,
     `Blocked path${blocked.length === 1 ? "" : "s"}: ${listed.join(", ")}.`,
     "Any file creation or modification counts as implementation, including documentation, README, configuration, prompts, scripts and data.",
+    "Temporary research files may be written outside the workspace, or produced by a shell command.",
     "To start implementation, finish the plan flow and run `/code`.",
     "This call alone was rejected and the session continues; report the current status and `/code` to the user and do not retry this write another way.",
   ].join(" ");

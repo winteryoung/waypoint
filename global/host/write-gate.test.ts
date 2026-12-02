@@ -138,6 +138,17 @@ describe("write gate status matrix", () => {
       /The workflow status is `Plan review`.*run `\/code`/s,
     );
   });
+
+  it("points temporary research at paths outside the workspace or a shell command", async () => {
+    const hook = await makeHook();
+    await writePlan(PLAN_DISCUSSION_STATUS);
+
+    await expect(
+      hook(event("write", { filePath: path.join(root, "notes.md") })),
+    ).rejects.toThrow(
+      /Temporary research files may be written outside the workspace, or produced by a shell command\./,
+    );
+  });
 });
 
 describe("write gate workspace boundary", () => {

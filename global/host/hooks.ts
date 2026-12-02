@@ -8,13 +8,6 @@
 
 import type { Plugin } from "@opencode/plugin";
 import { applyContextBudget } from "./context-budget.ts";
-import {
-  lastCompactionId,
-  promptTokensAfterLastCompaction,
-  renderContextCheckpoint,
-  resolveContextCheckpoint,
-} from "./context-checkpoint.ts";
-import type { CheckpointMessage } from "./context-checkpoint.ts";
 import { PLUGIN_ID, StopError, errorMessage } from "../lib/errors.ts";
 import {
   DEFAULT_LANGUAGE,
@@ -30,11 +23,8 @@ import {
   MESSAGE_TOOL_NAME,
   clearAutoFastMarker,
   clearCompactionMarker,
-  clearContextCheckpointMarker,
   compactionKey,
   compactionMarkerFrom,
-  contextCheckpointKey,
-  contextCheckpointMarkerFrom,
   isFreshMarker,
   readExisting,
   resolveProjectRoot,
@@ -135,67 +125,9 @@ async function buildHandoffSummary(
 }
 
 /**
- * Measure the prompt and decide whether this request gets a checkpoint.
- *
- * The count is the last assistant turn's prompt after the latest compaction; a
- * segment (the latest compaction id) is reported once. `undefined` means no
- * checkpoint: under the threshold, already reported, or unreadable — a read
- * failure is logged and skipped so the request still completes (fail open).
- */
-async function contextCheckpoint(
-  ctx: Plugin.Context,
-  sessionID: string,
-): Promise<{ instruction: string; segment: string } | undefined> {
-  let messages: readonly CheckpointMessage[];
-  try {
-    messages = await ctx.session.context({ sessionID });
-  } catch (error) {
-    console.error(
-      `[${PLUGIN_ID}] cannot read the session messages, skipping the context checkpoint (session ${sessionID}):`,
-      error,
-    );
-    return undefined;
-  }
-
-  const segment = lastCompactionId(messages);
-  let stored: unknown;
-  try {
-    stored = await ctx.storage.get(contextCheckpointKey(sessionID));
-  } catch (error) {
-    console.error(
-      `[${PLUGIN_ID}] cannot read the context checkpoint marker, skipping it (session ${sessionID}):`,
-      error,
-    );
-    return undefined;
-  }
-  if (contextCheckpointMarkerFrom(stored)?.segment === segment) return undefined;
-
-  const used = promptTokensAfterLastCompaction(messages);
-  const threshold = resolveContextCheckpoint(ctx.options);
-  if (used === undefined || used < threshold) return undefined;
-
-  let template: string;
-  try {
-    template = await readPrompt("context-checkpoint.md", "prompt");
-  } catch (error) {
-    console.error(
-      `[${PLUGIN_ID}] cannot read the context checkpoint instruction, skipping it (session ${sessionID}):`,
-      error,
-    );
-    return undefined;
-  }
-
-  return {
-    instruction: renderContextCheckpoint(template, { used, threshold }),
-    segment,
-  };
-}
-
-/**
  * `waypoint_message` is only visible in sessions with an activation marker. This
  * session has one → inject the conventions, plus the interaction language
- * instruction when a non-default language is configured, plus the context
- * checkpoint instruction when the prompt crosses the threshold, keep the tool, and
+ * instruction when a non-default language is configured, keep the tool, and
  * reshape the outbound messages; this session has none but the parent session
  * (only one level is checked) has one → keep the tool and reshape too; neither →
  * remove the tool and leave the messages alone; looking up the parent or reading
@@ -203,8 +135,8 @@ async function contextCheckpoint(
  *
  * A failed read of this session's marker or the conventions throws and stops this
  * request: without the conventions, never let the model run bare. A failed read of
- * the language instruction or the checkpoint measurement is logged and skipped,
- * because the conventions alone still keep the workflow safe.
+ * the language instruction is logged and skipped, because the conventions alone
+ * still keep the workflow safe.
  * The marker is written by `/plan-start`, removed by `/plan-close`, and reclaimed
  * by `session.deleted`; task files are not checked here.
  *
@@ -273,8 +205,6 @@ export async function registerContextHook(
       }
     }
 
-    const checkpoint = await contextCheckpoint(ctx, event.sessionID);
-
     const hasConventions = event.system.some(
       (part) => part.type === "text" && part.text === conventions,
     );
@@ -283,33 +213,13 @@ export async function registerContextHook(
       event.system.some(
         (part) => part.type === "text" && part.text === languageInstruction,
       );
-    const hasCheckpoint =
-      checkpoint === undefined ||
-      event.system.some(
-        (part) => part.type === "text" && part.text === checkpoint.instruction,
-      );
-    if (hasConventions && hasLanguage && hasCheckpoint) return;
+    if (hasConventions && hasLanguage) return;
 
     if (!hasConventions) {
       event.system.push({ type: "text", text: conventions });
     }
     if (languageInstruction !== undefined && !hasLanguage) {
       event.system.push({ type: "text", text: languageInstruction });
-    }
-    if (checkpoint !== undefined) {
-      if (!hasCheckpoint) {
-        event.system.push({ type: "text", text: checkpoint.instruction });
-      }
-      try {
-        await ctx.storage.set(contextCheckpointKey(event.sessionID), {
-          segment: checkpoint.segment,
-        });
-      } catch (error) {
-        console.error(
-          `[${PLUGIN_ID}] cannot write the context checkpoint marker, skipping it (session ${event.sessionID}):`,
-          error,
-        );
-      }
     }
   });
 }
@@ -400,8 +310,8 @@ export async function registerCompactionHook(
 
 /**
  * Activation marker lifetime follows the session: storage has no TTL, so writing
- * without reclaiming would grow with historical sessions. The auto fast review and
- * context checkpoint markers also follow session deletion; the compaction marker
+ * without reclaiming would grow with historical sessions. The auto fast review
+ * marker also follows session deletion; the compaction marker
  * also follows the end of compaction: `ended` / `failed` mean this compaction
  * already has a result, and a leftover marker would only give the next manual
  * compaction a fixed summary.
@@ -433,7 +343,6 @@ export function startMarkerCleanupWatch(ctx: Plugin.Context): () => void {
             );
           }
           await clearAutoFastMarker(ctx, sessionID);
-          await clearContextCheckpointMarker(ctx, sessionID);
         }
         await clearCompactionMarker(ctx, sessionID);
       }

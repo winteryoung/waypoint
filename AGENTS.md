@@ -14,6 +14,10 @@ There are only the following states, written in the plan's `> Workflow status` l
 
 Their order is the node order. Which command triggers each node and what counts as passing is defined in each command, not repeated here.
 
+## Cache prefix
+
+The design must protect the prompt-cache prefix: after `/plan-start`, a session's system prompt must not change. Anything that must reach the model dynamically goes into messages, never into `system`.
+
 ## Command arguments
 
 Only `/plan-start` accepts a task argument; every other command uses the current active task, and non-empty text is an error pointing at `/plan-start`.

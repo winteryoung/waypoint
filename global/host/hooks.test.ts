@@ -58,9 +58,6 @@ describe("registerContextHook", () => {
       markerReadFailsFor?: string[];
       session?: (sessionID: string) => Promise<{ parentID?: string }>;
       options?: unknown;
-      messages?: readonly unknown[];
-      messagesReadFails?: boolean;
-      checkpointReadFails?: boolean;
     } = {},
   ): Promise<{
     hook: ContextHook;
@@ -77,20 +74,10 @@ describe("registerContextHook", () => {
           hook = callback;
         },
         get: options.session ?? (async () => ({})),
-        context: async () => {
-          if (options.messagesReadFails) throw new Error("messages down");
-          return options.messages ?? [];
-        },
       },
       storage: {
         get: async (key: string) => {
           if (options.markerReadFailsFor?.includes(key)) {
-            throw new Error("storage down");
-          }
-          if (
-            options.checkpointReadFails &&
-            key.startsWith("checkpoint/")
-          ) {
             throw new Error("storage down");
           }
           return stored[key] ?? markers[key];
@@ -348,155 +335,6 @@ describe("registerContextHook", () => {
     expect(context.messages).toBe(messages);
   });
 
-  function promptMessage(input: number, cacheRead = 0, id = "message") {
-    return { type: "assistant", id, tokens: { input, cache: { read: cacheRead } } };
-  }
-
-  it("injects the checkpoint when the prompt crosses the threshold", async () => {
-    const { hook, stored } = await makeHook({
-      markers: { "active/ses_test": { task: TASK } },
-      messages: [promptMessage(45_000, 5_000)],
-    });
-    const context = event("ses_test");
-
-    await hook(context);
-
-    expect(context.system).toHaveLength(2);
-    expect(context.system[1].text).toContain("50000 prompt tokens");
-    expect(context.system[1].text).toContain("threshold of 50000");
-    expect(context.system[1].text).toContain("into the active task's memory file");
-    expect(stored["checkpoint/ses_test"]).toEqual({ segment: "" });
-  });
-
-  it("adds no checkpoint below the threshold", async () => {
-    const { hook, stored } = await makeHook({
-      markers: { "active/ses_test": { task: TASK } },
-      messages: [promptMessage(4_000, 1_000)],
-    });
-    const context = event("ses_test");
-
-    await hook(context);
-
-    expect(context.system).toHaveLength(1);
-    expect(stored["checkpoint/ses_test"]).toBeUndefined();
-  });
-
-  it("reports a context segment only once", async () => {
-    const messages = [promptMessage(60_000)];
-    const { hook } = await makeHook({
-      markers: { "active/ses_test": { task: TASK } },
-      messages,
-    });
-
-    const first = event("ses_test");
-    await hook(first);
-    expect(first.system).toHaveLength(2);
-
-    const second = event("ses_test");
-    await hook(second);
-    expect(second.system).toHaveLength(1);
-  });
-
-  it("re-arms after a compaction", async () => {
-    const { hook, stored } = await makeHook({
-      markers: { "active/ses_test": { task: TASK } },
-      messages: [
-        { type: "compaction", id: "cmp_one" },
-        promptMessage(60_000, 0, "after"),
-      ],
-    });
-    const context = event("ses_test");
-
-    await hook(context);
-
-    expect(context.system).toHaveLength(2);
-    expect(stored["checkpoint/ses_test"]).toEqual({ segment: "cmp_one" });
-  });
-
-  it("falls back to the default threshold for an invalid option", async () => {
-    const { hook } = await makeHook({
-      markers: { "active/ses_test": { task: TASK } },
-      options: { contextCheckpoint: 0 },
-      messages: [promptMessage(50_000)],
-    });
-    const context = event("ses_test");
-
-    await hook(context);
-
-    expect(context.system).toHaveLength(2);
-    expect(context.system[1].text).toContain("threshold of 50000");
-  });
-
-  it("never injects a checkpoint into a subagent", async () => {
-    const { hook, stored } = await makeHook({
-      markers: { "active/ses_parent": { task: TASK } },
-      session: async () => ({ parentID: "ses_parent" }),
-      messages: [promptMessage(60_000)],
-    });
-    const context = event("ses_child");
-
-    await hook(context);
-
-    expect(context.system).toHaveLength(0);
-    expect(stored["checkpoint/ses_child"]).toBeUndefined();
-  });
-
-  it("finishes the request when the session messages cannot be read", async () => {
-    const { hook } = await makeHook({
-      markers: { "active/ses_test": { task: TASK } },
-      messagesReadFails: true,
-    });
-    const context = event("ses_test");
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      await expect(hook(context)).resolves.toBeUndefined();
-    } finally {
-      logged.mockRestore();
-    }
-
-    expect(context.system).toHaveLength(1);
-  });
-
-  it("finishes the request when the checkpoint marker cannot be read", async () => {
-    const { hook } = await makeHook({
-      markers: { "active/ses_test": { task: TASK } },
-      messages: [promptMessage(60_000)],
-      checkpointReadFails: true,
-    });
-    const context = event("ses_test");
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      await expect(hook(context)).resolves.toBeUndefined();
-    } finally {
-      logged.mockRestore();
-    }
-
-    expect(context.system).toHaveLength(1);
-  });
-
-  it("finishes the request when the checkpoint instruction cannot be read", async () => {
-    const { hook } = await makeHook({
-      markers: { "active/ses_test": { task: TASK } },
-      messages: [promptMessage(60_000)],
-    });
-    const context = event("ses_test");
-
-    readFileHook.beforeRead = (file) => {
-      if (path.basename(file) === "context-checkpoint.md") {
-        throw new Error("checkpoint prompt boom");
-      }
-    };
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      await expect(hook(context)).resolves.toBeUndefined();
-    } finally {
-      readFileHook.beforeRead = undefined;
-      logged.mockRestore();
-    }
-
-    expect(context.system).toHaveLength(1);
-    expect(context.system[0].text).toContain("# Waypoint plan conventions");
-  });
 });
 
 type CompactionEvent = {
@@ -746,7 +584,6 @@ describe("startMarkerCleanupWatch", () => {
         expect(removed).toEqual([
           "active/ses_test",
           "auto-fast/ses_test",
-          "checkpoint/ses_test",
           "compaction/ses_test",
         ]);
       });
