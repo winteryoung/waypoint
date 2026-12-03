@@ -261,22 +261,48 @@ describe("codeTask", () => {
     expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(expected);
   });
 
-  it("stops with the git commands when the repository has no HEAD", async () => {
+  it("keeps an empty baseline and continues when the repository has no HEAD", async () => {
     fs.rmSync(path.join(root, ".git"), { recursive: true, force: true });
     const content = planText("Plan approved").replace(
       headCommit,
       "unavailable",
     );
     fs.writeFileSync(path.join(root, PLAN), content);
-    const { ctx, input, synthetic, stored } = makeContext();
+    const { ctx, input, synthetic } = makeContext();
 
-    await expect(codeTask(ctx, input)).rejects.toThrow(
-      /`git init`.*`git add -A`.*`git commit -m "initial commit"`/s,
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+
+    const expected = content.replace(
+      "> Workflow status: Plan approved",
+      "> Workflow status: Implementing",
     );
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(expected);
+    expect(synthetic).toHaveLength(1);
+  });
 
-    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
-    expect(synthetic).toEqual([]);
-    expect(stored).toEqual([]);
+  it("inserts an unavailable baseline when the line is missing and there is no HEAD", async () => {
+    fs.rmSync(path.join(root, ".git"), { recursive: true, force: true });
+    const content = [
+      `# Plan: ${TASK}`,
+      "",
+      `> Memory: \`docs/memory/${TASK}.md\``,
+      "> Workflow status: Plan approved",
+      "",
+      "## Goal",
+      "",
+      "Get the coding handoff working.",
+      "",
+    ].join("\n");
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input } = makeContext();
+
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+
+    const expected = content.replace(
+      "> Workflow status: Plan approved",
+      "> Workflow status: Implementing\n> Review baseline: unavailable",
+    );
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(expected);
   });
 
   it("stops before writing or handing off when the status is too early", async () => {

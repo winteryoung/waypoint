@@ -1,6 +1,11 @@
 # Implementation review: status and reporting
 
-The conventions below define implementation review status and reporting; the criteria, report format, and fix flow come from the main prompt and are not repeated here.
+The conventions below define implementation review status, reporting, and the empty-tree baseline; the criteria, report format, and fix flow come from the main prompt and are not repeated here.
+
+## Empty tree
+
+- When the review baseline is unavailable (the line is missing, empty, or not a commit git can resolve, `unavailable` included), the empty tree is the baseline: run `git diff 4b825dc642cb6eb9a060e54bf8d69288fbee4904` instead of `git diff <value>`.
+- Use that id verbatim: it is git's empty tree object id, not a placeholder, and it is a tree rather than a commit, so it is never verified as a commit.
 
 ## Status values
 

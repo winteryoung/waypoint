@@ -401,6 +401,15 @@ describe("plugin setup", () => {
       expect(content).toContain("docs/memory/<task>.md");
       expect(content).not.toContain("git diff HEAD");
     }
+    // Both modes point at one appended empty-tree rule instead of restating the constant; that rule holds the literal and how to use it.
+    for (const content of [codeReview, fastReview]) {
+      expect(content).toContain("empty-tree rule");
+    }
+    const common = read("code-review-common.md");
+    expect(common).toContain(
+      "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    );
+    expect(common).toContain("verbatim");
     // The clean-worktree branch and its inference are gone: one baseline rule for both states.
     expect(codeReview).not.toContain("Worktree is clean");
     expect(fastReview).toContain("not a commit git can resolve");

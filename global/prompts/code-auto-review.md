@@ -13,4 +13,4 @@ After finishing coding and tests, call `waypoint_message` before you finish to r
 
 If the tool call fails, do not hide it by retrying; put the original error text into the final report and let the main agent relay it. `fail` changes no status; `ok` makes the plugin advance to implementation review.
 
-Report only once; do not edit the plan's status line yourself, commit, or start a review.
+Report only once; do not edit the plan's status line yourself or commit.

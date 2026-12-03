@@ -1,17 +1,31 @@
 # Working memory: workspace
 
-## Decisions
+## Research findings
 
-- 放弃上下文检查点功能：整文件删除模块、测试与提示词，删除标记与配置项；不引入 synthetic 或其它替代投递方式，理由是检查点会改变会话中的 system 提示并造成缓存重建。
-- 讨论期写入门禁维持现状，只放行本任务的 plan/memory；只在拒绝消息里补充临时调研文件可写到工作区外或由 shell 生成，不开放工作区内临时目录，也不改拦截集合。
-- 在 `AGENTS.md` 增加常驻规则：本项目设计必须保护缓存前缀，`/plan-start` 之后会话的 system 提示不得变化；动态内容走消息而不是 `system`。这也是删除检查点的设计依据。
-- 检查点不用用户消息替代：临时 user 消息会在下一轮消失、破坏尾部缓存点；存储型 synthetic 虽缓存安全，但会伪造人类发言、idle 钩子覆盖不到中断/失败，最终仍选择删除。
+- baseline 的唯一用途是给审阅划定起点，见 `global/prompts/code-review.md:18-23`（读 baseline、`git rev-parse --verify`、`git diff <value>` + `git status` 未跟踪文件、排除任务文件）。
+- `/code` 侧：`missingBaselineMessage`（`global/workflow/commands.ts:333-343`）与 `ensureReviewBaseline`（`352-390`）；后者在有 `HEAD` 时把 `HEAD` 写回，无 `HEAD` 时抛 `StopError`。
+- 现有断言：`global/workflow/commands.test.ts:264-280`（"stops with the git commands when the repository has no HEAD"，同时断言计划未改写、无 synthetic、无存储写入）需要反向改写。
+- 快速审阅：`global/prompts/code-review-fast.md:14`（范围同完整审阅）与 `:22`（baseline 不可解析时"不结论、升级为完整审阅"）需要改为空基线照常处理。
+- 实测（临时目录 `git init` 后未提交）：`git diff 4b825dc642cb6eb9a060e54bf8d69288fbee4904` 在无提交仓库里可用且不报错；但它**不包含未跟踪文件**，`git add -A` 后才出现在 diff 里。所以空基线的范围仍是"空树 diff + `git status` 未跟踪文件"，与现有规则同形。
+- `git diff` 在没有仓库的目录里无法运行（这正是 O1 要处理的边界）。
+- 实测 `git cat-file -t 4b825dc642cb6eb9a060e54bf8d69288fbee4904` 在无提交的新仓库里就返回 `tree`，`git diff <empty-tree>` 可用；同一个 id 做 `git rev-parse --verify "…^{commit}"` 会报 `expected commit type, but the object dereferences to tree type`。所以 prompt 必须写明原样使用、不做 commit 校验。
+- `global/host/hooks.ts:181-219` 把 `plan-start-conventions.md` 作为 system 文本块注入每次请求，所以改它对全部阶段生效、不受压缩影响，但必须保持静态以符合 cache prefix 约束。
+- `global/workflow/status.ts:239-274`：`decideCodeReview` 在 `Implementing` 正是合法继续点，插件分不出人类还是模型发起，只能在提示层约束。
+- `global/prompts/code-auto-review.md:16` 已有 "do not ... start a review"，与新常驻规则重复，需收回。
+- `docs/waypoint-design.md:23` 现文写着"无 `HEAD` 时 `/code` 停下并打印三条命令；插件从不自己执行"，整句要按新语义重写。
 
-## Research
+## Phase ownership rule
 
-- 检查点涉及：`global/host/context-checkpoint.ts`、`global/host/context-checkpoint.test.ts`、`global/prompts/context-checkpoint.md`；`global/host/session.ts:19,63-98` 的前缀、标记类型、解析与清理；`global/host/hooks.ts:145-192` 的测量、`hooks.ts:276-313` 的注入与标记写入、`hooks.ts:436` 的会话删除清理；`docs/options.md:9,19-23` 的配置项；`global/host/hooks.test.ts:355-499` 的 10 个用例与 `hooks.test.ts:746-751` 的清理断言。全仓库 grep 确认没有其它引用。
-- `global/host/hooks.test.ts` 的 `makeHook` 中 `messages`、`messagesReadFails`、`checkpointReadFails` 与 `session.context` 只被检查点用例使用（`hooks.test.ts:55-107`、`355-499`），删除功能时可一并清理。
-- 写入门禁：`global/host/write-gate.ts:27-32` 的 `GATED_STATUSES` 为 Discussing、Plan review、Plan approved；`blockedMessage`（`write-gate.ts:131-144`）目前未提临时文件；`docs/plan-start-conventions.md:23` 已写明工作区外路径与 shell 不受限；相关测试在 `global/host/write-gate.test.ts:103-138`。
-- 缓存审计（当前仓库）：system 的注入点只有 `global/host/hooks.ts:294-301`。conventions 与 language 每轮文本相同，激活后 system 稳定；唯一会随时段变化的是检查点指令。`global/host/context-budget.ts:7-11,212-225` 的 messages 变换是确定性的，且不重写首次出现，缓存前缀保持稳定。命令与任务通过 `ctx.session.synthetic` 追加存储型消息（`global/workflow/tasks.ts:493,543`、`global/workflow/commands.ts:284,517,610`），不碰 system。压缩按设计重置缓存，不属于违规。宿主侧 instructions（如 `AGENTS.md`）由 host 生成，源码改动不在插件设计范围内。
-- 配置读取没有 schema：插件直接从 `ctx.options` 取键，未知键本来就被忽略，因此删除 `contextCheckpoint` 不需要迁移代码。
-- 缓存调研（放弃该方案）：现状检查点向 `event.system` 追加指令、下一轮移除，同一段内两次重建缓存；OpenCode 默认缓存在第一个/最后一个 system part 与消息尾部打断点（`node_modules/@opencode/ai/dist/cache-policy.js`）。可行替代是 `experimental.idle` + `ctx.session.synthetic`（`@opencode/ai` 将其编译为 user 角色，见 oc-src `packages/core/src/session/runner/to-llm-message.ts:276-277`；内置 goal 插件同法），但最终决定不使用。
+- 一句话放进 `plan-start-conventions.md` 新增的 `## Phase ownership` 小节：`Run a waypoint command only when the human asks; finishing a step never starts the next one.`
+- 不写 `--auto-review` 例外（那时由插件推进，模型并未跑命令）；不写"报告后停下"（`code.md` 已要求）。
+
+## Decision log
+
+- 放弃 `/init-baseline` 方向（先做过参数版、再做过独立命令版）。理由：没有 baseline 就意味着没有提交，基线本就是空的；审阅只需要相对空树的 diff，不需要为了 baseline 去 `git init` / `git commit`。这也保住了"插件从不执行 git 写操作"的原则。
+- 因此 `/code` 的 baseline 检查降级为不阻塞：只补行、只在有 `HEAD` 时写回。
+- 空树常量与用法集中到 `code-review-common.md`（完整与快速审阅都追加该文件），两个主 prompt 只引用"appended empty-tree rule"，不重复常量与"原样使用"的说明。
+- O1 定为 G1：无仓库时完整审阅把工作区里除任务文件外的所有文件视为新增；快速审阅在无 diff 可用时升级为完整审阅（否则"全部新增"会让快速模式失去意义）。
+
+## Open questions
+
+- 无。

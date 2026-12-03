@@ -47,7 +47,7 @@ export const NO_FILES_CREATED = "Stopped without creating any task files.";
 
 /**
  * Written into the plan's `> Review baseline:` line when git cannot resolve a
- * commit at task start; the review prompts treat it as a missing baseline.
+ * commit at task start; the review prompts read it as the empty tree.
  */
 export const MISSING_BASELINE = "unavailable";
 

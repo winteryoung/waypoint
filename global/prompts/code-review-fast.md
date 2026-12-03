@@ -5,13 +5,13 @@
 - plan: `<plan>`
 - memory: `<memory>`
 
-The conventions appended at the end define the conclusion, status, and reporting. This mode starts no subagent and finishes in a single round; the only conclusions are "pass" or "fail". The checklist below is self-contained; its labels only point at the corresponding full criteria and do not reference the full text.
+The conventions appended at the end define the conclusion, status, reporting, and the empty-tree baseline. This mode starts no subagent and finishes in a single round; the only conclusions are "pass" or "fail". The checklist below is self-contained; its labels only point at the corresponding full criteria and do not reference the full text.
 
 ## Reading scope (no fact verification)
 
 Read only:
 
-- the scope fixed by the plan's `> Review baseline:` line: `git diff <value>` plus the untracked new files listed by `git status`, excluding this task's `docs/plan/<task>.md` and `docs/memory/<task>.md`
+- the scope fixed by the plan's `> Review baseline:` line: `git diff <value>` plus the untracked new files listed by `git status`, excluding this task's `docs/plan/<task>.md` and `docs/memory/<task>.md`; when the line is missing, empty, or not a commit git can resolve (`unavailable` included), run the empty-tree diff defined in the appended empty-tree rule instead
 - the plan's `## Requirements`, `## Scope`, and `## External contracts`, and memory
 
 Forbidden:
@@ -19,7 +19,7 @@ Forbidden:
 - Do not read unchanged implementation source, follow call chains, or do a repo-wide search or consistency audit
 - use the repository implementation to disprove the diff's self-description
 
-If the diff is not enough to decide, stop and escalate to full review: report why and ask the human to rerun `/code-review`; do not guess. If the baseline line is missing, empty, or not a commit git can resolve (such as the `unavailable` marker), do not conclude either: report why and ask the human to rerun `/code-review`.
+If the diff is not enough to decide, stop and escalate to full review: report why and ask the human to rerun `/code-review`; do not guess. Escalate the same way when the directory is not inside a git repository at all, because there is no diff to read.
 
 ## Fast review checklist
 

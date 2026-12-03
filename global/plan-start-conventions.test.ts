@@ -203,6 +203,21 @@ describe("discussion phase conventions", () => {
   });
 });
 
+describe("phase ownership conventions", () => {
+  function body(): string {
+    return sectionBody(
+      read("prompts/plan-start-conventions.md"),
+      "## Phase ownership",
+    );
+  }
+
+  it("lets only the human start the next phase", () => {
+    const text = body();
+    expect(text).toContain("Run a waypoint command only when the human asks");
+    expect(text).toContain("finishing a step never starts the next one");
+  });
+});
+
 describe("write gate conventions", () => {
   function body(): string {
     return sectionBody(

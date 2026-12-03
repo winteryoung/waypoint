@@ -20,7 +20,7 @@ Before implementation, the gate covers only paths inside the session workspace: 
 
 ## Review baseline
 
-The plan's `> Review baseline:` line names the commit a review starts from. `/plan-start` writes `HEAD` at creation or reset, and `unavailable` when there is no commit. `/code` checks the line before changing the status: a resolvable commit is kept; a missing or unresolvable line is rewritten to `HEAD` when the repository has one. With no `HEAD`, `/code` stops and prints the `git init`, `git add -A` and `git commit` commands; the plugin never runs them itself.
+The plan's `> Review baseline:` line names the commit a review starts from. `/plan-start` writes `HEAD` at creation or reset, and `unavailable` when there is no commit. `/code` checks the line before changing the status: a resolvable commit is kept; a missing or unresolvable line is rewritten to `HEAD` when the repository has one. With no `HEAD` the baseline is empty: `/code` keeps it and continues, and the review reads the worktree as newly added (an empty-tree diff plus the untracked files), or every file when the directory is not a repository at all. The plugin never runs a git write command itself.
 
 ## Compaction before handoff
 

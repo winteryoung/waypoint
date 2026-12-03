@@ -25,6 +25,10 @@
 - After a rejection, report the current status and the `/code` command to the user, and do not try another way to write the same path.
 - A subagent session has no activation marker of its own and is not gated; its writes pass through as before.
 
+## Phase ownership
+
+- Run a waypoint command only when the human asks; finishing a step never starts the next one.
+
 ## Discussion phase
 
 - Phase write permission: the write gate before implementation defines what may be written and when. Default: do not `git add`, `git commit`, or `git push`. When the human asks you to commit, do it for that request only — it does not become your default afterwards — and stage only the paths the request covers; if those are unclear, ask first.

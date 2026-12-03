@@ -41,7 +41,7 @@ import {
   storageKey,
 } from "../host/session.ts";
 import type { CommandInput, WaypointCommand } from "../host/session.ts";
-import { readPlanOrStop, resolveTaskContext } from "./tasks.ts";
+import { MISSING_BASELINE, readPlanOrStop, resolveTaskContext } from "./tasks.ts";
 import {
   SEDIMENT_STATUS,
   decideClose,
@@ -329,25 +329,13 @@ export async function planReviewTask(
 // current session.
 // ---------------------------------------------------------------------------
 
-/** The `/code` stop text when the repository has no commit to write back as the review baseline. */
-function missingBaselineMessage(projectRoot: string): string {
-  return [
-    `The plan's \`> Review baseline:\` is missing or not a commit git can resolve, and the repository has no \`HEAD\` to write back (git root: \`${projectRoot}\`).`,
-    "Stopped without writing any files, without changing the status, and without sending the handoff.",
-    `Run these commands in \`${projectRoot}\`, then run \`/code\` again:`,
-    "- `git init` (skip it when the directory is already inside a git repository)",
-    "- `git add -A`",
-    '- `git commit -m "initial commit"`',
-    "On the next run `/code` writes the new `HEAD` back into the plan's `> Review baseline:` line.",
-  ].join("\n");
-}
-
 /**
  * Before `/code` changes the status, make the plan's `> Review baseline:` name a
- * commit: keep a resolvable value, rewrite a missing or unresolvable one to `HEAD`,
- * and stop with the git commands when the repository has no `HEAD` at all. Runs
- * only when the coding gate would otherwise continue, so a plan that stops earlier
- * is never touched.
+ * commit when the repository has one: keep a resolvable value, rewrite a missing
+ * or unresolvable one to `HEAD`. A repository without a commit has an empty
+ * baseline, which the review reads as the empty tree, so `/code` keeps it and
+ * continues; only a missing line is filled in then. Runs only when the coding
+ * gate would otherwise continue, so a plan that stops earlier is never touched.
  */
 async function ensureReviewBaseline(
   ctx: Plugin.Context,
@@ -368,14 +356,14 @@ async function ensureReviewBaseline(
   }
 
   const head = await readHeadCommit(projectRoot);
-  if (head === undefined) {
-    throw new StopError(missingBaselineMessage(projectRoot));
+  // An existing line already reads as an empty baseline; only fill in a missing one.
+  let next: string | undefined;
+  if (location === undefined) {
+    next = insertBaselineAfterStatus(plan, status, head ?? MISSING_BASELINE);
+  } else if (head !== undefined) {
+    next = replaceBaseline(plan, location, head);
   }
-
-  const next =
-    location === undefined
-      ? insertBaselineAfterStatus(plan, status, head)
-      : replaceBaseline(plan, location, head);
+  if (next === undefined) return;
 
   try {
     await writeFile(target.planAbsolute, next, "utf8");

@@ -20,7 +20,8 @@ The plan's `> Review baseline:` line fixes this task's starting commit, and it i
 1. Read the baseline from the plan's `> Review baseline:` line and confirm git resolves it to a commit (`git rev-parse --verify "<value>^{commit}"`).
 2. The scope is `git diff <value>` plus the untracked files listed by `git status`; the diff does not include untracked files, so read those one by one.
 3. Exclude this task's own `docs/plan/<task>.md` and `docs/memory/<task>.md` from both the diff and the untracked list.
-4. If the line is missing, empty, or not a commit git can resolve (for example the `unavailable` marker written when `/plan-start` ran outside a git repository): report the candidate baselines you can find, such as the commits that touched the task's plan file, and ask the human; do not pass.
+4. When the line is missing, empty, or not a commit git can resolve (for example the `unavailable` marker written when the task started without a commit), the baseline is the empty tree: run the empty-tree diff defined in the appended empty-tree rule instead of `git diff <value>`, and keep steps 2 and 3.
+5. When the directory is not inside a git repository at all, read every file in the worktree except this task's plan and memory as newly added; there is no diff to take.
 
 ## Reading discipline
 
