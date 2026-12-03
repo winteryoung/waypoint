@@ -140,6 +140,13 @@ describe("install.mjs", () => {
     expect(fs.statSync(path.join(dest(), "index.ts")).mtimeMs).toBe(untouched);
   });
 
+  it("leaves no staging or temporary files behind", () => {
+    expect(install().status).toBe(0);
+
+    expect(fs.readdirSync(path.join(target, "plugins"))).toEqual(["opencode-waypoint"]);
+    expect(listFiles(dest()).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
   it("leaves opencode.json and sibling plugins alone", () => {
     const config = path.join(target, "opencode.json");
     const sibling = path.join(target, "plugins", "other-plugin", "keep.txt");

@@ -3,6 +3,11 @@
 // Installation only: overwrite differing files at the same path and delete files
 // in the target that the source does not have; idempotent.
 //
+// The target directory is mirrored in place, one file at a time, instead of being
+// renamed wholesale: a running OpenCode keeps handles on the plugin directory (and
+// its subdirectories) on Windows, so the directory itself cannot be renamed or
+// deleted while it is loaded. Individual files can still be replaced atomically.
+//
 // Usage:
 //   node scripts/install.mjs                    # installs to ~/.config/opencode/plugins/opencode-waypoint
 //   node scripts/install.mjs --target <dir>     # installs to <dir>/plugins/opencode-waypoint (for tests)
@@ -91,6 +96,62 @@ function sameBytes(a, b) {
 }
 
 /**
+ * Replace a file through a temporary sibling, so the destination is never
+ * observed half-written; renaming a file works even when its directory is held
+ * open by another process.
+ * @param {string} from
+ * @param {string} to
+ */
+function replaceFile(from, to) {
+  const temporary = `${to}.${process.pid}-${crypto.randomUUID()}.tmp`;
+  try {
+    fs.copyFileSync(from, temporary);
+    fs.renameSync(temporary, to);
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
+}
+
+/**
+ * @param {string} dir
+ * @param {string} [base]
+ * @returns {string[]}
+ */
+function listDirectories(dir, base = dir) {
+  const directories = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const full = path.join(dir, entry.name);
+    directories.push(path.relative(base, full));
+    directories.push(...listDirectories(full, base));
+  }
+  return directories;
+}
+
+/**
+ * Remove directories the source does not have, deepest first. A directory still
+ * held open by the host is left in place: it is empty and harmless.
+ * @param {string} dest
+ * @param {Set<string>} keep
+ */
+function pruneDirectories(dest, keep) {
+  const removable = listDirectories(dest)
+    .sort((a, b) => b.split(path.sep).length - a.split(path.sep).length)
+    .filter((rel) => !keep.has(rel));
+
+  for (const rel of removable) {
+    try {
+      fs.rmdirSync(path.join(dest, rel));
+    } catch (err) {
+      const code = /** @type {NodeJS.ErrnoException} */ (err).code;
+      if (code === "ENOTEMPTY" || code === "EEXIST" || code === "ENOENT") continue;
+      if (code === "EPERM" || code === "EACCES" || code === "EBUSY") continue;
+      throw err;
+    }
+  }
+}
+
+/**
  * @param {string} source
  * @param {string} target
  */
@@ -124,10 +185,12 @@ function install(source, target) {
     return;
   }
 
-  // Stage into a temporary directory first, then swap it in wholesale; on failure the target stays as it was, with no half-written plugin directory.
+  // Stage the complete new tree first, so a missing source or a copy error never
+  // touches the target; then mirror the staged files into the target in place.
   const stage = `${dest}.stage-${process.pid}-${crypto.randomUUID()}`;
-  const old = `${dest}.old-${process.pid}-${crypto.randomUUID()}`;
-  let parked = false;
+  const keepDirectories = new Set(
+    sourceFiles.map((rel) => path.dirname(rel)).filter((rel) => rel !== "."),
+  );
 
   try {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -136,24 +199,18 @@ function install(source, target) {
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.copyFileSync(path.join(source, rel), to);
     }
-    if (fs.existsSync(dest)) {
-      fs.renameSync(dest, old);
-      parked = true;
-    }
-    fs.renameSync(stage, dest);
-  } catch (err) {
-    fs.rmSync(stage, { recursive: true, force: true });
-    if (parked) {
-      try {
-        fs.renameSync(old, dest);
-      } catch {
-        // When restoring fails, keep the old directory so the scene can be inspected.
-      }
-    }
-    throw err;
-  }
 
-  if (parked) fs.rmSync(old, { recursive: true, force: true });
+    fs.mkdirSync(dest, { recursive: true });
+    for (const rel of writes) {
+      const to = path.join(dest, rel);
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      replaceFile(path.join(stage, rel), to);
+    }
+    for (const rel of removes) fs.rmSync(path.join(dest, rel), { force: true });
+    pruneDirectories(dest, keepDirectories);
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
+  }
 
   for (const rel of writes) console.log(`  + ${rel.split(path.sep).join("/")}`);
   for (const rel of removes) console.log(`  - ${rel.split(path.sep).join("/")}`);
