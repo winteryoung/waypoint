@@ -15,7 +15,7 @@ import { TASK_ID_PATTERN, isAbsolutePath } from "../lib/paths.ts";
 
 export const STORAGE_PREFIX = "active/";
 export const COMPACTION_PREFIX = "compaction/";
-export const AUTO_FAST_PREFIX = "auto-fast/";
+export const AUTO_REVIEW_PREFIX = "auto-review/";
 /** The tool name is used both for registration and for per-session visibility control. */
 export const MESSAGE_TOOL_NAME = "waypoint_message";
 /**
@@ -51,62 +51,68 @@ export function compactionKey(sessionID: string): string {
 }
 
 /**
- * The auto fast review marker is named after the main session and only lives
- * from "`/code --auto-fast-review` handed off" to "the `ok` of `auto-review.result`
- * arrived"; a failure, the next `/code`, and session deletion all clear it.
+ * The auto review marker is named after the main session and only lives from
+ * "`/code --auto-review` or `/code --auto-fast-review` handed off" to "the
+ * `auto-review.result` report arrived"; a failure, the next `/code`, and session
+ * deletion all clear it. Its `fast` flag picks which review prompt to hand off.
  */
-export function autoFastKey(sessionID: string): string {
-  return `${AUTO_FAST_PREFIX}${sessionID}`;
+export function autoReviewKey(sessionID: string): string {
+  return `${AUTO_REVIEW_PREFIX}${sessionID}`;
 }
 
-export type AutoFastMarker = {
+export type AutoReviewMarker = {
   task: string;
+  fast: boolean;
 };
 
-export function autoFastMarkerFrom(value: unknown): AutoFastMarker | undefined {
+export function autoReviewMarkerFrom(
+  value: unknown,
+): AutoReviewMarker | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const task = (value as { task?: unknown }).task;
+  const { task, fast } = value as { task?: unknown; fast?: unknown };
   if (typeof task !== "string" || !TASK_ID_PATTERN.test(task)) return undefined;
-  return { task };
+  if (typeof fast !== "boolean") return undefined;
+  return { task, fast };
 }
 
 /** Cleanup failures are only logged: a leftover marker is reclaimed at the latest on session deletion. */
-export async function clearAutoFastMarker(
+export async function clearAutoReviewMarker(
   ctx: Plugin.Context,
   sessionID: string,
 ): Promise<void> {
   try {
-    await ctx.storage.remove(autoFastKey(sessionID));
+    await ctx.storage.remove(autoReviewKey(sessionID));
   } catch (error) {
     console.error(
-      `[${PLUGIN_ID}] failed to clear the auto fast review marker (session ${sessionID}):`,
+      `[${PLUGIN_ID}] failed to clear the auto review marker (session ${sessionID}):`,
       error,
     );
   }
 }
 
 /**
- * Read and consume the auto fast review marker, returning whether it points at
- * the current task. It is cleared either way; a read failure is treated as "no
- * marker" so the caller falls back to the full review.
+ * Read and consume the auto review marker, returning it only when it points at
+ * the current task. It is cleared either way. A read failure is treated as "no
+ * marker", so the caller refuses to advance rather than guessing that an
+ * automatic review was requested.
  */
-export async function consumeAutoFastMarker(
+export async function consumeAutoReviewMarker(
   ctx: Plugin.Context,
   sessionID: string,
   task: string,
-): Promise<boolean> {
-  let matched = false;
+): Promise<AutoReviewMarker | undefined> {
+  let matched: AutoReviewMarker | undefined;
   try {
-    const stored = await ctx.storage.get(autoFastKey(sessionID));
-    const marker = autoFastMarkerFrom(stored);
-    matched = marker !== undefined && marker.task === task;
+    const stored = await ctx.storage.get(autoReviewKey(sessionID));
+    const marker = autoReviewMarkerFrom(stored);
+    if (marker !== undefined && marker.task === task) matched = marker;
   } catch (error) {
     console.error(
-      `[${PLUGIN_ID}] failed to read the auto fast review marker, using the full review (session ${sessionID}):`,
+      `[${PLUGIN_ID}] failed to read the auto review marker, refusing to advance (session ${sessionID}):`,
       error,
     );
   } finally {
-    await clearAutoFastMarker(ctx, sessionID);
+    await clearAutoReviewMarker(ctx, sessionID);
   }
   return matched;
 }

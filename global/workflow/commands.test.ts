@@ -177,8 +177,8 @@ describe("codeTask", () => {
     expect(compacted).toEqual([]);
     expect(stored).toEqual([]);
     expect(order).toEqual(["synthetic"]);
-    // A non-fast `/code` first clears any auto fast review marker left by the previous run.
-    expect(removed).toEqual(["auto-fast/ses_test"]);
+    // A new `/code` first clears any auto review marker left by the previous run.
+    expect(removed).toEqual(["auto-review/ses_test"]);
   });
 
   it("hands off without compacting even when compaction would fail", async () => {
@@ -196,7 +196,7 @@ describe("codeTask", () => {
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].delivery).toBe("queue");
     expect(compacted).toEqual([]);
-    expect(removed).toEqual(["auto-fast/ses_test"]);
+    expect(removed).toEqual(["auto-review/ses_test"]);
   });
 
   it("keeps running while coding without touching the file bytes", async () => {
@@ -417,7 +417,21 @@ describe("codeTask", () => {
     expect(synthetic[0].text).toContain("waypoint_message");
   });
 
-  it("writes the auto-fast marker before handoff and implies auto review", async () => {
+  it("writes a non-fast auto review marker before the handoff", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
+    const { ctx, input, synthetic, stored, order } = makeContext(undefined, {
+      prompt: "--auto-review",
+    });
+
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(stored.map(([key]) => key)).toEqual(["auto-review/ses_test"]);
+    expect(stored[0][1]).toEqual({ task: TASK, fast: false });
+    expect(order).toEqual(["set", "synthetic"]);
+    expect(synthetic).toHaveLength(1);
+  });
+
+  it("writes the auto review marker with fast set before handoff and implies auto review", async () => {
     fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
     const { ctx, input, synthetic, stored, order } = makeContext(undefined, {
       prompt: "--auto-fast-review",
@@ -425,9 +439,9 @@ describe("codeTask", () => {
 
     await expect(codeTask(ctx, input)).resolves.toBeUndefined();
 
-    expect(stored.map(([key]) => key)).toEqual(["auto-fast/ses_test"]);
-    expect(stored[0][1]).toEqual({ task: TASK });
-    // Write the fast review marker first, then hand off without compacting.
+    expect(stored.map(([key]) => key)).toEqual(["auto-review/ses_test"]);
+    expect(stored[0][1]).toEqual({ task: TASK, fast: true });
+    // Write the auto review marker first, then hand off without compacting.
     expect(order).toEqual(["set", "synthetic"]);
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].text).toContain("auto-review.result");
@@ -448,7 +462,7 @@ describe("codeTask", () => {
     );
   });
 
-  it("stops before handoff when the auto-fast marker cannot be written", async () => {
+  it("stops before handoff when the auto review marker cannot be written", async () => {
     fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
     const { ctx, input, synthetic } = makeContext(undefined, {
       prompt: "--auto-fast-review",
@@ -457,10 +471,10 @@ describe("codeTask", () => {
       storage: { set: (key: string, value: unknown) => Promise<void> };
     };
     harness.storage.set = async (key: string) => {
-      if (key === "auto-fast/ses_test") throw new Error("storage down");
+      if (key === "auto-review/ses_test") throw new Error("storage down");
     };
 
-    await expect(codeTask(ctx, input)).rejects.toThrow("auto fast review marker");
+    await expect(codeTask(ctx, input)).rejects.toThrow("auto review marker");
 
     expect(synthetic).toEqual([]);
     expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
@@ -468,7 +482,7 @@ describe("codeTask", () => {
     );
   });
 
-  it("clears the auto-fast marker when the coding gate rejects the status", async () => {
+  it("clears the auto review marker when the coding gate rejects the status", async () => {
     const content = planText("Discussing");
     fs.writeFileSync(path.join(root, PLAN), content);
     const { ctx, input, synthetic, removed, stored } = makeContext(undefined, {
@@ -477,8 +491,8 @@ describe("codeTask", () => {
 
     await expect(codeTask(ctx, input)).rejects.toThrow("only");
 
-    expect(stored.map(([key]) => key)).toEqual(["auto-fast/ses_test"]);
-    expect(removed).toEqual(["auto-fast/ses_test", "auto-fast/ses_test"]);
+    expect(stored.map(([key]) => key)).toEqual(["auto-review/ses_test"]);
+    expect(removed).toEqual(["auto-review/ses_test", "auto-review/ses_test"]);
     expect(synthetic).toEqual([]);
     expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
   });

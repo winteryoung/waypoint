@@ -583,7 +583,7 @@ describe("startMarkerCleanupWatch", () => {
       await vi.waitFor(() => {
         expect(removed).toEqual([
           "active/ses_test",
-          "auto-fast/ses_test",
+          "auto-review/ses_test",
           "compaction/ses_test",
         ]);
       });

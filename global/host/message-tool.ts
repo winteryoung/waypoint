@@ -10,6 +10,8 @@
 import type { Plugin } from "@opencode/plugin";
 import path from "node:path";
 import {
+  CODE_AUTO_FAST_REVIEW_FLAG,
+  CODE_AUTO_REVIEW_FLAG,
   CODE_REVIEW_COMMAND,
   PLAN_REVIEW_COMMAND,
   codeReviewHandoff,
@@ -26,8 +28,7 @@ import {
 import { pluginDirectory } from "../plugin-root.ts";
 import {
   MESSAGE_TOOL_NAME,
-  clearAutoFastMarker,
-  consumeAutoFastMarker,
+  consumeAutoReviewMarker,
   forwardToParent,
   resolveProjectRoot,
   storageKey,
@@ -109,10 +110,13 @@ function parseAutoReviewPayload(
 }
 
 /**
- * `auto-review.result`: validate the caller's own activation marker and payload;
- * on `ok`, reuse the existing implementation review gate to advance the status;
- * when a matching auto fast review marker exists, hand off the fast review prompt.
- * `fail` is a valid report that only clears the marker and changes nothing.
+ * `auto-review.result`: validate the caller's own activation marker and payload,
+ * then require the one-shot auto review marker written by `/code --auto-review`
+ * or `/code --auto-fast-review`. A report without that marker is a tool error:
+ * plain `/code` never advances, so a review cannot start unless it was asked for.
+ * With the marker, `ok` reuses the existing implementation review gate to advance
+ * the status (fast picks the prompt), and `fail` only clears the marker and
+ * changes nothing.
  */
 async function handleAutoReviewResult(
   ctx: Plugin.Context,
@@ -122,13 +126,20 @@ async function handleAutoReviewResult(
   const target = await resolveAutoReviewTarget(ctx, callerSessionID);
   const { status } = parseAutoReviewPayload(rawPayload, target.task);
 
-  if (status === "fail") {
-    await clearAutoFastMarker(ctx, callerSessionID);
-    return "Received a fail report; no status changed.";
+  const marker = await consumeAutoReviewMarker(
+    ctx,
+    callerSessionID,
+    target.task,
+  );
+  if (marker === undefined) {
+    throw new Error(
+      `No auto review was requested for \`${target.task}\`; \`${AUTO_REVIEW_TOPIC}\` is only accepted after \`/code ${CODE_AUTO_REVIEW_FLAG}\` or \`/code ${CODE_AUTO_FAST_REVIEW_FLAG}\`. No status was written.`,
+    );
   }
 
-  // Reading consumes it: only a match with the same task goes to fast review; a read failure or mismatch falls back to the full review.
-  const fast = await consumeAutoFastMarker(ctx, callerSessionID, target.task);
+  if (status === "fail") {
+    return "Received a fail report; no status changed.";
+  }
 
   try {
     await runTransitionCommand(
@@ -139,7 +150,7 @@ async function handleAutoReviewResult(
         delivery: "queue",
       },
       {
-        ...codeReviewHandoff(fast),
+        ...codeReviewHandoff(marker.fast),
         target,
       },
     );
@@ -348,7 +359,6 @@ export async function registerMessageTool(
   ctx: Plugin.Context,
 ): Promise<void> {
   const topicValues = {
-    topic: AUTO_REVIEW_TOPIC,
     planReview: PLAN_REVIEW_RESULT_TOPIC,
     codeReview: CODE_REVIEW_RESULT_TOPIC,
     plugin: MESSAGE_TO_PLUGIN,

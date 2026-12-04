@@ -32,8 +32,8 @@ import {
 import { pluginDirectory } from "../plugin-root.ts";
 import { extractSection, isPlaceholderGoal } from "../host/hooks.ts";
 import {
-  autoFastKey,
-  clearAutoFastMarker,
+  autoReviewKey,
+  clearAutoReviewMarker,
   clearCompactionMarker,
   compactBeforeHandoff,
   entryKind,
@@ -391,19 +391,20 @@ export async function codeTask(
   // Pin the target first: the marker and the handoff point at the same task even if the active marker changes in between.
   const { target } = await resolveTaskContext(ctx, input);
 
-  // An auto fast review marker left by the previous `/code` must not affect this one, fast or not.
-  await clearAutoFastMarker(ctx, input.sessionID);
+  // An auto review marker left by the previous `/code` must not affect this one.
+  await clearAutoReviewMarker(ctx, input.sessionID);
 
   await ensureReviewBaseline(ctx, input.sessionID, target);
 
-  if (parsed.autoFastReview) {
+  if (parsed.autoReview || parsed.autoFastReview) {
     try {
-      await ctx.storage.set(autoFastKey(input.sessionID), {
+      await ctx.storage.set(autoReviewKey(input.sessionID), {
         task: target.task,
+        fast: parsed.autoFastReview,
       });
     } catch (error) {
       throw new StopError(
-        `Failed to write the auto fast review marker (session ${input.sessionID}): ${errorMessage(
+        `Failed to write the auto review marker (session ${input.sessionID}): ${errorMessage(
           error,
         )}. Stopped; no coding handoff was sent.`,
       );
@@ -424,8 +425,8 @@ export async function codeTask(
     });
   } catch (error) {
     // The handoff was not established, so the marker must not stay and mislead the next report.
-    if (parsed.autoFastReview) {
-      await clearAutoFastMarker(ctx, input.sessionID);
+    if (parsed.autoReview || parsed.autoFastReview) {
+      await clearAutoReviewMarker(ctx, input.sessionID);
     }
     throw error;
   }

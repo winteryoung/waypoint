@@ -85,10 +85,13 @@ describe("plugin setup", () => {
     await plugin.setup(ctx);
 
     expect(tools.map((tool) => tool.name)).toEqual(["waypoint_message"]);
-    expect(tools[0].description).toContain("auto-review.result");
+    // The auto review completion contract is only injected by `/code --auto-review`,
+    // so the tool description must not advertise that topic to every session.
+    expect(tools[0].description).not.toContain("auto-review.result");
     expect(tools[0].description).toContain("plan-review.result");
     expect(tools[0].description).toContain("code-review.result");
     const schemaText = JSON.stringify(tools[0].input);
+    expect(schemaText).not.toContain("auto-review.result");
     expect(schemaText).toContain("plan-review.result");
     expect(schemaText).toContain("code-review.result");
     expect(tools[0].input).toMatchObject({

@@ -21,7 +21,7 @@ import {
 } from "../lib/plugin-files.ts";
 import {
   MESSAGE_TOOL_NAME,
-  clearAutoFastMarker,
+  clearAutoReviewMarker,
   clearCompactionMarker,
   compactionKey,
   compactionMarkerFrom,
@@ -342,7 +342,7 @@ export function startMarkerCleanupWatch(ctx: Plugin.Context): () => void {
               error,
             );
           }
-          await clearAutoFastMarker(ctx, sessionID);
+          await clearAutoReviewMarker(ctx, sessionID);
         }
         await clearCompactionMarker(ctx, sessionID);
       }

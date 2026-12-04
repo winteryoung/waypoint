@@ -3,10 +3,10 @@
   "properties": {
     "topic": {
       "type": "string",
-      "description": "Handler name; currently registered: `<topic>`, `<planReview>`, `<codeReview>`."
+      "description": "Handler name; currently registered: `<planReview>`, `<codeReview>`."
     },
     "payload": {
-      "description": "Structured data. `<topic>` accepts {status: \"ok\" | \"fail\", task}; `<planReview>` and `<codeReview>` accept {task, conclusion: \"pass\" | \"fail\"}."
+      "description": "Structured data. `<planReview>` and `<codeReview>` accept {task, conclusion: \"pass\" | \"fail\"}."
     },
     "to": {
       "type": "string",

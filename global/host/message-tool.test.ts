@@ -83,8 +83,8 @@ describe("waypoint_message", () => {
       parentID?: string | null;
       callerGetFails?: boolean;
       syntheticFails?: boolean;
-      autoFast?: unknown;
-      autoFastReadFails?: boolean;
+      autoReview?: unknown;
+      autoReviewReadFails?: boolean;
     } = {},
   ) {
     const tools: RegisteredTool[] = [];
@@ -136,9 +136,10 @@ describe("waypoint_message", () => {
       },
       storage: {
         get: async (key: string) => {
-          if (key === "auto-fast/ses_parent") {
-            if (options.autoFastReadFails) throw new Error("storage down");
-            return options.autoFast;
+          if (key === "auto-review/ses_parent") {
+            if (removed.includes(key)) return undefined;
+            if (options.autoReviewReadFails) throw new Error("storage down");
+            return options.autoReview;
           }
           if (key !== "active/ses_parent") return undefined;
           if (options.activeSequence !== undefined) {
@@ -234,7 +235,9 @@ describe("waypoint_message", () => {
   });
 
   it("dispatches when to is explicitly plugin", async () => {
-    const { tool, synthetic } = await makeHarness();
+    const { tool, synthetic } = await makeHarness({
+      autoReview: { task: TASK, fast: false },
+    });
 
     const result = await tool.execute(
       {
@@ -324,7 +327,9 @@ describe("waypoint_message", () => {
   });
 
   it("accepts a fail report without changing the plan", async () => {
-    const { tool, synthetic } = await makeHarness();
+    const { tool, synthetic } = await makeHarness({
+      autoReview: { task: TASK, fast: false },
+    });
 
     const result = await tool.execute(
       {
@@ -339,8 +344,26 @@ describe("waypoint_message", () => {
     expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementing"));
   });
 
+  it("rejects an ok report when the session did not request an auto review", async () => {
+    const { tool, synthetic } = await makeHarness();
+
+    await expect(
+      tool.execute(
+        {
+          topic: "auto-review.result",
+          payload: { status: "ok", task: TASK },
+        },
+        { sessionID: "ses_parent" },
+      ),
+    ).rejects.toThrow("No auto review was requested");
+    expect(synthetic).toEqual([]);
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementing"));
+  });
+
   it("advances to implementation review on ok through the existing gate without compacting", async () => {
-    const { tool, synthetic, compacted, order } = await makeHarness();
+    const { tool, synthetic, compacted, order } = await makeHarness({
+      autoReview: { task: TASK, fast: false },
+    });
 
     const result = await tool.execute(
       {
@@ -362,9 +385,9 @@ describe("waypoint_message", () => {
     expect(synthetic[0].text).toContain("Implementation review");
   });
 
-  it("uses the fast review prompt and compacts when the auto-fast marker matches", async () => {
+  it("uses the fast review prompt and compacts when the auto review marker asks for it", async () => {
     const { tool, synthetic, compacted, order, removed } = await makeHarness({
-      autoFast: { task: TASK },
+      autoReview: { task: TASK, fast: true },
     });
 
     const result = await tool.execute(
@@ -387,56 +410,56 @@ describe("waypoint_message", () => {
     expect(synthetic[0].text).toContain("never edit the status line by hand");
     expect(synthetic[0].text).toContain(SHARED_CONCLUSION_MARKER);
     expect(synthetic[0].text).not.toContain("Start a read-only subagent");
-    expect(removed).toEqual(["auto-fast/ses_parent"]);
+    expect(removed).toEqual(["auto-review/ses_parent"]);
     expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementation review"));
   });
 
-  it("falls back to the full prompt and clears a mismatched auto-fast marker", async () => {
-    const { tool, synthetic, compacted, removed } = await makeHarness({
-      autoFast: { task: "other" },
-    });
-
-    const result = await tool.execute(
-      {
-        topic: "auto-review.result",
-        payload: { status: "ok", task: TASK },
-      },
-      { sessionID: "ses_parent" },
-    );
-
-    expect(result.content).toContain("Implementation review");
-    expect(synthetic[0].text).toContain("Start a read-only subagent");
-    expect(synthetic[0].text).not.toContain("F1 Scope/contract");
-    expect(compacted).toEqual([]);
-    expect(removed).toEqual(["auto-fast/ses_parent"]);
-  });
-
-  it("falls back to the full prompt when the auto-fast marker cannot be read", async () => {
+  it("rejects a marker for another task and clears it", async () => {
     const { tool, synthetic, removed } = await makeHarness({
-      autoFastReadFails: true,
+      autoReview: { task: "other", fast: true },
     });
 
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      await tool.execute(
+    await expect(
+      tool.execute(
         {
           topic: "auto-review.result",
           payload: { status: "ok", task: TASK },
         },
         { sessionID: "ses_parent" },
-      );
+      ),
+    ).rejects.toThrow("No auto review was requested");
+    expect(synthetic).toEqual([]);
+    expect(removed).toEqual(["auto-review/ses_parent"]);
+    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementing"));
+  });
+
+  it("rejects an ok report when the auto review marker cannot be read", async () => {
+    const { tool, synthetic, removed } = await makeHarness({
+      autoReviewReadFails: true,
+    });
+
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(
+        tool.execute(
+          {
+            topic: "auto-review.result",
+            payload: { status: "ok", task: TASK },
+          },
+          { sessionID: "ses_parent" },
+        ),
+      ).rejects.toThrow("No auto review was requested");
     } finally {
       logged.mockRestore();
     }
 
-    expect(synthetic[0].text).toContain("Start a read-only subagent");
-    expect(synthetic[0].text).not.toContain("F1 Scope/contract");
-    expect(removed).toEqual(["auto-fast/ses_parent"]);
+    expect(synthetic).toEqual([]);
+    expect(removed).toEqual(["auto-review/ses_parent"]);
   });
 
-  it("clears the auto-fast marker on a fail report", async () => {
+  it("clears the auto review marker on a fail report", async () => {
     const { tool, synthetic, removed } = await makeHarness({
-      autoFast: { task: TASK },
+      autoReview: { task: TASK, fast: true },
     });
 
     const result = await tool.execute(
@@ -449,12 +472,14 @@ describe("waypoint_message", () => {
 
     expect(result.content).toContain("fail");
     expect(synthetic).toEqual([]);
-    expect(removed).toEqual(["auto-fast/ses_parent"]);
+    expect(removed).toEqual(["auto-review/ses_parent"]);
   });
 
   it("stops on ok when the existing gate rejects the status", async () => {
     fs.writeFileSync(planPath, planText("Plan approved"));
-    const { tool, synthetic } = await makeHarness();
+    const { tool, synthetic } = await makeHarness({
+      autoReview: { task: TASK, fast: false },
+    });
 
     await expect(
       tool.execute(
@@ -469,9 +494,11 @@ describe("waypoint_message", () => {
     expect(synthetic).toEqual([]);
   });
 
-  it("injects again on a repeated ok without deduplicating", async () => {
+  it("accepts a single ok report and rejects a repeat", async () => {
     fs.writeFileSync(planPath, planText("Implementation review"));
-    const { tool, synthetic } = await makeHarness();
+    const { tool, synthetic } = await makeHarness({
+      autoReview: { task: TASK, fast: false },
+    });
 
     await expect(
       tool.execute(
@@ -482,7 +509,17 @@ describe("waypoint_message", () => {
         { sessionID: "ses_parent" },
       ),
     ).resolves.toHaveProperty("content");
-    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementation review"));
+    expect(synthetic).toHaveLength(1);
+
+    await expect(
+      tool.execute(
+        {
+          topic: "auto-review.result",
+          payload: { status: "ok", task: TASK },
+        },
+        { sessionID: "ses_parent" },
+      ),
+    ).rejects.toThrow("No auto review was requested");
     expect(synthetic).toHaveLength(1);
   });
 
@@ -497,6 +534,7 @@ describe("waypoint_message", () => {
     const second = { task: other, plan: otherPlan, memory: otherMemory };
     const { tool, synthetic } = await makeHarness({
       activeSequence: [first, second],
+      autoReview: { task: TASK, fast: false },
     });
 
     const result = await tool.execute(
