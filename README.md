@@ -20,7 +20,7 @@ git init
 opencode
 ```
 
-1. `/plan-start hello-waypoint` creates `docs/plan/hello-waypoint.md` and `docs/memory/hello-waypoint.md`, with status `Discussing`. Open the plan in your editor: its `> Workflow status` line is where the task is.
+1. `/plan-start hello-waypoint` creates `docs/plan/hello-waypoint.md` and `docs/memory/hello-waypoint.md`, with status `Discussing`. Open the plan in your editor: its `> Workflow status` line is where the task is. The task name may use letters and digits from any language, including Chinese, plus `.`, `_`, and `-`.
 2. Discuss the plan with the model until its requirements, approach, and scope are filled in.
 3. `/plan-review` reviews the plan; `--fast` runs a single round without a subagent. The status reads `Plan review` while it runs and `Plan approved` when it passes.
 4. `/code` implements the approved plan and advances the status to `Implementing`. `/code-review` reviews the implementation, with `--fast` for the fast review and `--auto-fast-review` on `/code` to merge the two steps; it advances to `Implementation review`, and a passing review writes `Implementation approved`.

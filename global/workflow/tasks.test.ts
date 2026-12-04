@@ -191,6 +191,27 @@ describe("startTask", () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  it("creates task files for a Chinese task name", async () => {
+    const harness = await makeStartContext({ active: undefined });
+    const task = "修复登录";
+
+    await harness.execute(task);
+
+    const plan = path.join(root, "docs", "plan", `${task}.md`);
+    const memory = path.join(root, "docs", "memory", `${task}.md`);
+    expect(fs.readFileSync(plan, "utf8")).toContain(`# Plan: ${task}`);
+    expect(fs.readFileSync(memory, "utf8")).toContain(
+      `# Working memory: ${task}`,
+    );
+    expect(activeKeyValue(harness.stored)).toMatchObject({
+      task,
+      plan,
+      memory,
+    });
+    expect(harness.synthetic[0].text).toContain(plan);
+    expect(harness.synthetic[0].text).toContain(memory);
+  });
+
   it("passes the delivery through and never compacts", async () => {
     const { execute, synthetic, compacted, stored, delivery } =
       await makeStartContext({ active: undefined });

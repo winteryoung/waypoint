@@ -9,7 +9,8 @@
 
 import path from "node:path";
 
-export const TASK_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
+/** Letters and digits from any script (so Chinese and other non-English task names work), plus `.`, `_`, `-`; marks keep composed characters intact. */
+export const TASK_ID_PATTERN = /^[\p{L}\p{M}\p{N}._-]+$/u;
 export const PLAN_PREFIX = "docs/plan/";
 
 const CASE_INSENSITIVE_PATHS =
@@ -142,7 +143,7 @@ export function parseTarget(projectRoot: string, raw: string): Parsed {
     return {
       ok: false,
       reason:
-        "the task id may contain only letters, digits, `.`, `_`, and `-` (taken from the file name without `.md`)",
+        "the task id may contain only letters and digits from any language (Chinese works), `.`, `_`, and `-` (taken from the file name without `.md`)",
     };
   }
 
