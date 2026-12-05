@@ -10,7 +10,7 @@ import type { Plugin } from "@opencode/plugin";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { StopError, describeFsError, errorMessage, isErrno } from "../lib/errors.ts";
-import { checkCommittedPaths, readHeadCommit } from "../lib/git.ts";
+import { readHeadCommit } from "../lib/git.ts";
 import {
   TASK_ID_PATTERN,
   equalsPath,
@@ -206,8 +206,8 @@ async function ensureDocuments(
 
 /**
  * Reset branch: both files already exist and the plan is `Knowledge captured`.
- * Every check (templates, tracked and committed files) runs before any write, so
- * a failure leaves the previous round untouched.
+ * Templates are validated before any write; the previous round is overwritten
+ * even when git cannot recover it, so the caller does not need a commit first.
  */
 async function resetDocuments(
   projectRoot: string,
@@ -228,12 +228,6 @@ async function resetDocuments(
   const memoryContent = fillSkeleton(templates.memory, {
     task: target.task,
   });
-
-  const blocked = await checkCommittedPaths(projectRoot, [
-    target.planAbsolute,
-    target.memoryAbsolute,
-  ]);
-  if (blocked !== undefined) throw new StopError(blocked);
 
   for (const absolute of [target.planAbsolute, target.memoryAbsolute]) {
     try {

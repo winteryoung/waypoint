@@ -359,7 +359,7 @@ describe("startTask", () => {
     expect(harness.synthetic[0].delivery).toBe(harness.delivery);
   });
 
-  it("refuses to reset when a task file has uncommitted changes", async () => {
+  it("resets even when a task file has uncommitted changes", async () => {
     initRepo();
     writeTask(CLOSE_STATUS);
     commitAll();
@@ -367,41 +367,51 @@ describe("startTask", () => {
     fs.writeFileSync(absolute(PLAN), dirty);
     const harness = await makeStartContext();
 
-    await expect(harness.execute("")).rejects.toThrow(
-      /commit `docs\/plan\/demo\.md` and `docs\/memory\/demo\.md`/,
-    );
+    await harness.execute("");
 
-    expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(dirty);
-    expect(harness.stored).toEqual([]);
-    expect(harness.synthetic).toEqual([]);
-    expect(harness.compacted).toEqual([]);
+    expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(templatePlan());
+    expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe(templateMemory());
+    expect(harness.stored.map(([key]) => key)).toEqual([
+      "active/ses_test",
+      "compaction/ses_test",
+    ]);
+    expect(harness.synthetic).toHaveLength(1);
+    expect(harness.compacted).toHaveLength(1);
   });
 
-  it("refuses to reset when a task file is untracked", async () => {
+  it("resets even when a task file is untracked", async () => {
     initRepo();
     writeTask(CLOSE_STATUS);
     const harness = await makeStartContext();
 
-    await expect(harness.execute("")).rejects.toThrow(/not tracked/);
+    await harness.execute("");
 
     expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(
-      planText(CLOSE_STATUS),
+      templatePlan(MISSING_BASELINE),
     );
-    expect(harness.stored).toEqual([]);
-    expect(harness.synthetic).toEqual([]);
+    expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe(templateMemory());
+    expect(harness.stored.map(([key]) => key)).toEqual([
+      "active/ses_test",
+      "compaction/ses_test",
+    ]);
+    expect(harness.synthetic).toHaveLength(1);
   });
 
-  it("refuses to reset outside a git repository", async () => {
+  it("resets outside a git repository", async () => {
     writeTask(CLOSE_STATUS);
     const harness = await makeStartContext();
 
-    await expect(harness.execute("")).rejects.toThrow(/git repository/);
+    await harness.execute("");
 
     expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(
-      planText(CLOSE_STATUS),
+      templatePlan(MISSING_BASELINE),
     );
-    expect(harness.stored).toEqual([]);
-    expect(harness.synthetic).toEqual([]);
+    expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe(templateMemory());
+    expect(harness.stored.map(([key]) => key)).toEqual([
+      "active/ses_test",
+      "compaction/ses_test",
+    ]);
+    expect(harness.synthetic).toHaveLength(1);
   });
 
   it("reports a clear error when there is no argument and no active task", async () => {

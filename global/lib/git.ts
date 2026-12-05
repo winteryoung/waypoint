@@ -1,7 +1,6 @@
 /**
- * Git plumbing shared by `/plan-close` and the `/plan-start` reset precondition:
- * run git, read the worktree status, normalise paths, and confirm the task root
- * is the repository root.
+ * Git plumbing: worktree status, path normalization, repository-root checks for
+ * `/plan-close`, and commit lookups for `/plan-start` and `/code`.
  *
  * Read-only against the worktree; callers decide what a failure means.
  */
@@ -120,32 +119,14 @@ export function repoPath(root: string, absolute: string): string | undefined {
   return relative.split(path.sep).join("/");
 }
 
-/** Wording around a failed repository-root check; `/plan-close` and `/plan-start` say what they did not touch. */
-type ToplevelContext = {
-  command: string;
-  /** Consequence sentence without trailing punctuation. */
-  consequence: string;
-  /** Text between the consequence and the "run ... from the repository root" instruction. */
-  runJoin: string;
-};
-
-const CLOSE_TOPLEVEL: ToplevelContext = {
-  command: "`/plan-close`",
-  consequence: "Stopped without deleting any files",
-  runJoin: "; run",
-};
-
 /** Confirm that the repository root of `git -C <root>` is the task root; return a failure message or undefined. */
-export async function checkToplevel(
-  root: string,
-  context: ToplevelContext = CLOSE_TOPLEVEL,
-): Promise<string | undefined> {
+export async function checkToplevel(root: string): Promise<string | undefined> {
   const result = await git(root, ["rev-parse", "--show-toplevel"]);
   if (result.code !== 0) {
     return [
       `Cannot confirm the repository root: \`${result.command}\``,
       result.stderr.trim(),
-      `Run ${context.command} inside a git repository. ${context.consequence}.`,
+      "Run `/plan-close` inside a git repository. Stopped without deleting any files.",
     ]
       .filter((line) => line.length > 0)
       .join("\n");
@@ -157,7 +138,7 @@ export async function checkToplevel(
     resolveRealPath(root),
   ]);
   if (normalizePath(realTop) !== normalizePath(realRoot)) {
-    return `The git repository root is \`${top}\`, which differs from the task root \`${root}\`. ${context.consequence}${context.runJoin} ${context.command} from the repository root.`;
+    return `The git repository root is \`${top}\`, which differs from the task root \`${root}\`. Stopped without deleting any files; run \`/plan-close\` from the repository root.`;
   }
 
   return undefined;
@@ -203,89 +184,3 @@ export async function readStatus(root: string): Promise<StatusRead> {
   return { ok: true, raw: result.stdout, entries };
 }
 
-/**
- * Reset precondition: every path must be tracked and committed, so overwriting
- * them can be recovered from git. Only these paths are checked; the rest of the
- * worktree may stay dirty.
- *
- * Returns undefined when the reset is safe, otherwise a human-readable message
- * saying to commit the files first and that nothing was overwritten.
- */
-export async function checkCommittedPaths(
-  root: string,
-  absolutePaths: string[],
-): Promise<string | undefined> {
-  const context: ToplevelContext = {
-    command: "`/plan-start`",
-    consequence: "Stopped without overwriting any files",
-    runJoin: ". Run",
-  };
-
-  const topError = await checkToplevel(root, context);
-  if (topError !== undefined) return topError;
-
-  const relativePaths: string[] = [];
-  for (const absolute of absolutePaths) {
-    const relative = repoPath(root, absolute);
-    if (relative === undefined) {
-      return `The task file is outside the repository: \`${absolute}\`. Stopped without overwriting any files.`;
-    }
-    relativePaths.push(relative);
-  }
-
-  const listed = await git(root, ["ls-files", "-z"]);
-  if (listed.code !== 0) {
-    return [
-      `Failed to check whether the task files are tracked: \`${listed.command}\``,
-      listed.stderr.trim(),
-      "Stopped without overwriting any files.",
-    ]
-      .filter((line) => line.length > 0)
-      .join("\n");
-  }
-
-  const tracked = new Set(
-    listed.stdout
-      .split("\0")
-      .filter((item) => item.length > 0)
-      .map(normalizePath),
-  );
-
-  const commitHint = `Run \`git add\` and commit ${relativePaths
-    .map((item) => `\`${item}\``)
-    .join(" and ")} first, then run \`/plan-start\` again. Stopped without overwriting any files.`;
-
-  for (const relative of relativePaths) {
-    if (!tracked.has(normalizePath(relative))) {
-      return [
-        `Task file is not tracked: \`${relative}\`.`,
-        "Resetting would overwrite it, and an untracked file cannot be recovered from git.",
-        commitHint,
-      ].join("\n");
-    }
-  }
-
-  const status = await readStatus(root);
-  if (!status.ok) {
-    return status.message.replace(
-      "Stopped without deleting any files.",
-      "Stopped without overwriting any files.",
-    );
-  }
-
-  const wanted = new Set(relativePaths.map(normalizePath));
-  const dirty = status.entries.filter((entry) =>
-    wanted.has(normalizePath(entry.path)),
-  );
-  if (dirty.length > 0) {
-    return [
-      "The task files have uncommitted changes, so the reset would overwrite them:",
-      "",
-      ...dirty.map((entry) => `${entry.code} ${entry.path}`),
-      "",
-      commitHint,
-    ].join("\n");
-  }
-
-  return undefined;
-}

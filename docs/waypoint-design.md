@@ -28,7 +28,7 @@ Compact (`queue`) before handing off, then hand off; the summary is assembled by
 
 ## Cross-round reuse
 
-The same plan and memory pair can carry consecutive rounds of one task. `/plan-start` resets a `Knowledge captured` task to the template instead of loading it; the reset requires both files to be tracked and committed, and the plugin never commits on the user's behalf. There is no rollback command, delta table or snapshot: history stays in git and in the captured knowledge, every round still walks the seven states in order, and recovery is restoring both files from git.
+The same plan and memory pair can carry consecutive rounds of one task. `/plan-start` resets a `Knowledge captured` task to the template instead of loading it; the plugin never commits on the user's behalf, and the reset does not require the old files to be tracked or committed. There is no rollback command, delta table or snapshot: when the previous round was committed and its files had no later edits, recovery is restoring both files from git; otherwise the reset overwrites them unrecoverably. Every round still walks the seven states in order.
 
 ## Tool declaration files
 
