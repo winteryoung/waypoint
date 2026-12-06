@@ -41,6 +41,8 @@ Run the command without a language to print the current value. Headings, the sta
 
 The same plan and memory pair can carry consecutive rounds of one task: once a round is closed, starting the same task again begins a fresh round on those files, while a round in progress loads the existing plan as is. Every round still walks the states in order. To compact the session mid-task, `/fast-compact` produces the same fixed handoff summary without a model call and leaves the status unchanged.
 
+`/plan-start --force <task>` abandons a round at any status: it overwrites the task's plan and memory with a fresh template and starts again at `Discussing`. It only rewrites those two files and never rolls back code or runs git. The old contents are not backed up: they can be restored from git only when the files were committed and had no later edits, and are otherwise unrecoverable. `--force` may come before or after the task name; with no task name it uses the active task.
+
 ## Limitations
 
 - OpenCode only; there is no adapter layer for other hosts.

@@ -52,7 +52,7 @@ export default Plugin.define({
         makeCommand(
           ctx,
           START_COMMAND,
-          "Load the plan conventions, prepare the task's plan and memory, then have the current session read and report their status; with no argument it uses the active task, and a `Knowledge captured` task is reset to a new round",
+          "Load the plan conventions, prepare the task's plan and memory, then have the current session read and report their status; with no argument it uses the active task, a `Knowledge captured` task is reset to a new round, and `--force` resets a task in any status",
           startTask,
         ),
       );

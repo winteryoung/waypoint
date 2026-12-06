@@ -45,6 +45,9 @@ import {
 
 export const NO_FILES_CREATED = "Stopped without creating any task files.";
 
+/** `/plan-start --force` resets a task in any status to a fresh round. */
+export const FORCE_START_FLAG = "--force";
+
 /**
  * Written into the plan's `> Review baseline:` line when git cannot resolve a
  * commit at task start; the review prompts read it as the empty tree.
@@ -205,7 +208,8 @@ async function ensureDocuments(
 }
 
 /**
- * Reset branch: both files already exist and the plan is `Knowledge captured`.
+ * Reset branch: `--force`, or an existing plan at `Knowledge captured`. Both
+ * files are overwritten with fresh templates; the target plan may be missing.
  * Templates are validated before any write; the previous round is overwritten
  * even when git cannot recover it, so the caller does not need a commit first.
  */
@@ -400,6 +404,44 @@ async function resolveStartName(
   );
 }
 
+type StartArguments =
+  | { ok: true; force: boolean; task: string }
+  | { ok: false; reason: string };
+
+/**
+ * `/plan-start` takes at most one task name or plan path plus a standalone
+ * `--force`; repeats of `--force` count once, and any other switch or extra
+ * text fails before a task file is touched. A task named `--force` is still
+ * reachable through its plan path, because only whole `--` tokens are switches.
+ */
+function parseStartArguments(raw: string): StartArguments {
+  const tokens = raw.match(/\S+/g) ?? [];
+  let force = false;
+  let task = "";
+
+  for (const token of tokens) {
+    if (token === FORCE_START_FLAG) {
+      force = true;
+      continue;
+    }
+    if (token.startsWith("--")) {
+      return {
+        ok: false,
+        reason: `Unknown argument \`${token}\`; \`/plan-start\` only supports \`${FORCE_START_FLAG}\`. Stopped without writing any files.`,
+      };
+    }
+    if (task.length > 0) {
+      return {
+        ok: false,
+        reason: `\`/plan-start\` accepts one task name or plan path; received extra text \`${token}\` after \`${task}\`. Stopped without writing any files.`,
+      };
+    }
+    task = token;
+  }
+
+  return { ok: true, force, task };
+}
+
 /** Parse the task name into a target; an invalid argument stops with the plan candidates. */
 async function parseStartTarget(
   projectRoot: string,
@@ -501,12 +543,13 @@ async function handOffNewRound(
 /**
  * `/plan-start`: prepare the task files and hand off.
  *
- * Only runs in the current session: resolve the project root and task argument
- * (falling back to the active task when no argument is given), validate the
- * templates and prompts, then either load an existing round read-only, create
- * missing files, or reset a `Knowledge captured` task to a fresh round. A reset
- * compacts the session before the handoff; every other path keeps the caller's
- * delivery and never compacts.
+ * Only runs in the current session: resolve the project root and arguments
+ * (an optional `--force` plus one task name or plan path, falling back to the
+ * active task when no task is given), validate the templates and prompts, then
+ * either load an existing round read-only, create missing files, or reset to a
+ * fresh round when `--force` is set or the task is `Knowledge captured`. A
+ * reset compacts the session before the handoff; every other path keeps the
+ * caller's delivery and never compacts.
  */
 export async function startTask(
   ctx: Plugin.Context,
@@ -514,16 +557,21 @@ export async function startTask(
 ): Promise<void> {
   const { sessionID } = input;
   const projectRoot = await resolveProjectRoot(ctx, sessionID);
+  const parsed = parseStartArguments(input.prompt.text);
+  if (!parsed.ok) {
+    const candidates = await describePlanCandidates(projectRoot);
+    throw new StopError([parsed.reason, "", candidates].join("\n"));
+  }
   const raw = await resolveStartName(
     ctx,
     projectRoot,
     sessionID,
-    input.prompt.text,
+    parsed.task,
   );
   const target = await parseStartTarget(projectRoot, raw);
   const { handoffTemplate, templates } = await readStartInputs();
 
-  const reset = await isCapturedRound(target);
+  const reset = parsed.force || (await isCapturedRound(target));
   if (reset) {
     await resetDocuments(projectRoot, target, templates);
   } else {
