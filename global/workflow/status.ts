@@ -290,11 +290,23 @@ export function decideCodeReview(status: string | undefined): CodeDecision {
 /**
  * Coding gate: `Plan approved` continues and asks to write `Implementing`;
  * `Implementing` continues without rewriting; a reviewing status points back to
- * `Implementing`; `Knowledge captured` points to closing.
+ * `Implementing`; `Knowledge captured` points to closing. `skipPlanReview` (the
+ * `--skip-plan-review` switch) also lets `Discussing` and `Plan review` start
+ * coding and asks to write `Implementing`.
  */
-export function decideCode(status: string | undefined): CodeDecision {
+export function decideCode(
+  status: string | undefined,
+  skipPlanReview = false,
+): CodeDecision {
   if (status === undefined) return missingLine();
   if (status.length === 0) return emptyStatus();
+
+  if (
+    skipPlanReview &&
+    (status === PLAN_DISCUSSION_STATUS || status === PLAN_REVIEWING_STATUS)
+  ) {
+    return { action: "continue", next: CODING_STATUS };
+  }
 
   if (status === PLAN_APPROVED_STATUS) {
     return { action: "continue", next: CODING_STATUS };

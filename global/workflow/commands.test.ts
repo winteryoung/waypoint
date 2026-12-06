@@ -516,6 +516,70 @@ describe("codeTask", () => {
     await expect(codeTask(ctx, input)).rejects.toThrow("Does not accept a task argument");
     expect(synthetic).toEqual([]);
   });
+
+  it("starts coding from Discussing with --skip-plan-review", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("Discussing"));
+    const { ctx, input, synthetic } = makeContext(undefined, {
+      prompt: "--skip-plan-review",
+    });
+
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
+      planText("Implementing"),
+    );
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].text).toContain(TASK);
+  });
+
+  it("starts coding from Plan review with --skip-plan-review", async () => {
+    const content = planText("Plan review");
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input, synthetic } = makeContext(undefined, {
+      prompt: "--skip-plan-review",
+    });
+
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
+      content.replace("> Workflow status: Plan review", "> Workflow status: Implementing"),
+    );
+    expect(synthetic).toHaveLength(1);
+  });
+
+  it("combines --skip-plan-review with --auto-fast-review and counts repeats once", async () => {
+    const content = planText("Discussing");
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input, synthetic, stored } = makeContext(undefined, {
+      prompt: "--auto-fast-review --skip-plan-review --skip-plan-review",
+    });
+
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(stored.map(([key]) => key)).toEqual(["auto-review/ses_test"]);
+    expect(stored[0][1]).toEqual({ task: TASK, fast: true });
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].text).toContain("auto-review.result");
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
+      content.replace(
+        "> Workflow status: Discussing",
+        "> Workflow status: Implementing",
+      ),
+    );
+  });
+
+  it("keeps stopping later statuses with --skip-plan-review", async () => {
+    const content = planText("Implementation review");
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input, synthetic } = makeContext(undefined, {
+      prompt: "--skip-plan-review",
+    });
+
+    await expect(codeTask(ctx, input)).rejects.toThrow("the coding phase is over");
+
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
+    expect(synthetic).toEqual([]);
+  });
 });
 
 type GateRun = typeof planReviewTask;
@@ -1368,6 +1432,107 @@ describe("closeTask", () => {
     await expect(closeTask(ctx, input)).rejects.toThrow("only");
 
     expect(removed).toEqual([]);
+    expect(fs.existsSync(path.join(root, PLAN))).toBe(true);
+  });
+
+  it("closes a task at any status with --force and counts repeated switches once", async () => {
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
+    fs.writeFileSync(path.join(root, MEMORY), "# Memory\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "init");
+    const { ctx, input, removed, synthetic } = makeContext({
+      prompt: "--force --force",
+    });
+
+    await expect(closeTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(fs.existsSync(path.join(root, PLAN))).toBe(false);
+    expect(fs.existsSync(path.join(root, MEMORY))).toBe(false);
+    expect(removed).toEqual(["active/ses_test"]);
+    expect(synthetic[0].text).toContain("Deleted");
+    expect(git("status", "--porcelain")).toBe("");
+  });
+
+  it("closes a task whose status line is missing with --force", async () => {
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
+    const content = [
+      `# Plan: ${TASK}`,
+      "",
+      `> Memory: \`docs/memory/${TASK}.md\``,
+      "",
+      "## Open decisions",
+      "",
+      "- None",
+      "",
+      "## Follow-ups",
+      "",
+      "- None",
+      "",
+    ].join("\n");
+    fs.writeFileSync(path.join(root, PLAN), content);
+    fs.writeFileSync(path.join(root, MEMORY), "# Memory\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "init");
+    const { ctx, input, removed } = makeContext({ prompt: "--force" });
+
+    await expect(closeTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(fs.existsSync(path.join(root, PLAN))).toBe(false);
+    expect(removed).toEqual(["active/ses_test"]);
+    expect(git("status", "--porcelain")).toBe("");
+  });
+
+  it("still refuses --force when a section is not cleared", async () => {
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, PLAN),
+      planText("Implementing").replace(
+        "## Open decisions\n\n- None",
+        "## Open decisions\n\n- Decide later",
+      ),
+    );
+    fs.writeFileSync(path.join(root, MEMORY), "# Memory\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "init");
+    const { ctx, input, removed } = makeContext({ prompt: "--force" });
+
+    await expect(closeTask(ctx, input)).rejects.toThrow("not cleared");
+
+    expect(fs.existsSync(path.join(root, PLAN))).toBe(true);
+    expect(removed).toEqual([]);
+  });
+
+  it("still refuses --force when the worktree is dirty", async () => {
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
+    fs.writeFileSync(path.join(root, MEMORY), "# Memory\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "init");
+    fs.writeFileSync(path.join(root, "untracked.txt"), "dirty\n");
+    const { ctx, input, removed } = makeContext({ prompt: "--force" });
+
+    await expect(closeTask(ctx, input)).rejects.toThrow("not clean");
+
+    expect(fs.existsSync(path.join(root, PLAN))).toBe(true);
+    expect(removed).toEqual([]);
+  });
+
+  it("rejects an unknown switch before deleting anything", async () => {
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
+    fs.writeFileSync(path.join(root, MEMORY), "# Memory\n");
+    const { ctx, input, removed, synthetic } = makeContext({ prompt: "--strict" });
+
+    await expect(closeTask(ctx, input)).rejects.toThrow("Unknown argument");
+
+    expect(removed).toEqual([]);
+    expect(synthetic).toEqual([]);
     expect(fs.existsSync(path.join(root, PLAN))).toBe(true);
   });
 

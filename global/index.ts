@@ -69,7 +69,7 @@ export default Plugin.define({
         makeCommand(
           ctx,
           CODE_COMMAND,
-          "Check for plan approval or coding, then hand coding and testing to the current session; the former advances the status to coding",
+          "Check for plan approval or coding, then hand coding and testing to the current session; the former advances the status to coding; `--skip-plan-review` also starts coding from `Discussing` or `Plan review`",
           codeTask,
         ),
       );
@@ -94,7 +94,7 @@ export default Plugin.define({
         makeCommand(
           ctx,
           CLOSE_COMMAND,
-          "Check that knowledge was captured, then have code delete plan and memory and commit, without handing off to the model",
+          "Check that knowledge was captured, then have code delete plan and memory and commit, without handing off to the model; `--force` skips the status check",
           closeTask,
         ),
       );

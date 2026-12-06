@@ -167,6 +167,25 @@ describe("decideCode", () => {
     expect(decision.action).toBe("stop");
     if (decision.action === "stop") expect(decision.reason).toContain("empty");
   });
+
+  it.each([PLAN_DISCUSSION_STATUS, PLAN_REVIEWING_STATUS])(
+    "starts coding from %s when plan review is skipped",
+    (status) => {
+      expect(decideCode(status, true)).toEqual({
+        action: "continue",
+        next: CODING_STATUS,
+      });
+    },
+  );
+
+  it("keeps stopping statuses past coding when plan review is skipped", () => {
+    const decision = decideCode("Done", true);
+    expect(decision.action).toBe("stop");
+  });
+
+  it("keeps stopping a missing line when plan review is skipped", () => {
+    expect(decideCode(undefined, true).action).toBe("stop");
+  });
 });
 
 describe("decidePlanReview", () => {
