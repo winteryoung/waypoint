@@ -34,6 +34,7 @@ The plan's `> Review baseline:` line fixes this task's starting commit, and it i
 
 - The fields of the review record (round, conclusion, blockers, files touched by this round's fixes, reviewed scope) and the writing responsibility are defined in `plan-review.md` only and are not repeated here.
 - On a rerun, the main agent injects those five items into the subagent prompt; the subagent reviews only the previous round's blockers and the files touched by this round's fixes, and treats other changes and criteria as already reviewed.
+- A round that starts after `Implementation approved` (the human made a small change directly) is a new round, not a rerun: do not carry the previous record's blockers or reviewed scope forward, start from the full scope in "Getting the change scope", and write the new record with its reviewed scope rebuilt from this round.
 - The first round has no review record, so take the full scope from the baseline (see "Getting the change scope"). There is no commit boundary between rounds, so do not promise a "precise new diff": the baseline is the previous round's blockers and the list of reviewed files.
 
 ## Implementation review criteria

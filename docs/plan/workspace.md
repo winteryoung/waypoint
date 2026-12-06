@@ -3,11 +3,11 @@
 > Memory: `docs/memory/workspace.md`
 
 > Workflow status: Knowledge captured
-> Review baseline: a4ebe6130ff8ce701b7afe3bcc0de7ce7f96348f
+> Review baseline: e10ffbf5ffca40142f30781c3ceeeddbc6a5c8d9
 
 ## Goal
 
-让 `/plan-close` 接受 `--force` 跳过状态检查，让 `/code` 接受 `--skip-plan-review` 跳过 plan review 状态门。
+让机器评审通过后的「小改」不必先回 `/code`：人类直接让模型改动，改完用 `/code-review` 重开实施评审，状态由命令写回。
 
 ## Open decisions
 
@@ -15,29 +15,18 @@
 
 ## Requirements
 
-`/plan-close`
-
-- 人运行 `/plan-close --force` 时，即使 plan 状态不是 `Knowledge captured`（包括状态行缺失或为空），任务文件仍被删除并提交。
-- 带 `--force` 时章节清空检查仍生效：`## Open decisions` / `## Follow-ups` 不是 `- None` 时拒绝删除。
-- 工作区不干净时，带不带 `--force` 都拒绝删除并列出改动。
-- 不带 `--force` 时行为不变：状态门仍要求 `Knowledge captured`。
-- `/plan-close` 不接受任务参数：非开关文本仍报错并指向 `/plan-start`；未知开关报错并说明只支持 `--force`。
-- `--force` 重复出现只计一次。
-- 关闭成功后仍清除本会话激活标记，与现在一致。
-
-`/code`
-
-- 人运行 `/code --skip-plan-review` 且状态为 `Discussing` 或 `Plan review` 时，不被状态门拒绝，状态写为 `Implementing` 并交接编码。
-- 该开关可与 `--auto-review` / `--auto-fast-review` 任意组合，组合后两者的效果都生效（自动评审标记写入、自动评审提示追加）。
-- 不带该开关时行为不变：只有 `Plan approved` 或 `Implementing` 能进入编码。
-- `--auto-review` 与 `--auto-fast-review` 仍互斥；未知开关、任务参数仍报错。
-- 重复出现只计一次，三个开关以任意先后顺序书写均可。
+- 状态为 `Implementation approved` 时，人直接要求模型改代码或测试，模型直接改，不要求先运行 `/code`。
+- 改完后运行 `/code-review`，命令把 `> Workflow status` 写回 `Implementation review` 并交接评审；评审 `pass` 后插件写回 `Implementation approved`。
+- 重开评审覆盖 `> Review baseline` 以来的全量 diff 和未跟踪文件，包含刚改的文件；评审记录从新的一轮开始，不沿用上一轮的已读范围。
+- 状态为 `Implementation approved` 时运行 `/code` 不再提示「把状态手工改回 `Implementing`」，而是说明小改直接改后用 `/code-review` 重开。
+- `global/prompts/plan-start-conventions.md` 里两处「实现只从 `/code` 开始」的规则（写入门禁段、讨论阶段的启动判定）都只约束批准前；`docs/waypoint-design.md` 的状态表与命令说明包含这条重开入口。
+- `Knowledge captured` 之后的变更仍按新一轮（`/plan-start` 自动重置），本次不新增入口。
 
 ## Approach
 
-`/plan-close` 用单开关解析识别 `--force`，带 `--force` 时不调用 `decideClose` 状态门；`deleteTaskFiles` 内的章节清空、工作区干净与跟踪状态检查原样保留，已关闭 / 半关闭恢复分支与标记清理不变。
-
-`/code` 的参数解析增加 `--skip-plan-review`；`decideCode` 增加一个 skip 选项：`Discussing` 与 `Plan review` 直接返回 `next: Implementing`，其余状态判定与文案不变；`ensureReviewBaseline` 用同一判定决定是否运行。命令描述与 README 同步。
+- 状态闸门：`decideCodeReview` 在 `Implementation approved` 下继续并写回 `Implementation review`；`decideCode` 在该状态下仍停，只换文案；其余分支不变。
+- 评审范围：重开视为新的一轮，评审记录中「已读范围」清空，按 baseline 全量重审；`--fast` 本来就是单轮全量，不改。
+- 常驻规则与文档：`global/prompts/plan-start-conventions.md` 的写入门禁段与讨论阶段启动判定同批限定为批准前；状态表、命令描述与 README 同步这条重开入口。
 
 ## Scope
 
@@ -45,27 +34,32 @@
 
 | # | Item |
 |---|---|
-| 1 | `/plan-close` 不接受任务名或 plan 路径参数 |
-| 2 | 不改变 `deleteTaskFiles` 的章节清空与 git 检查 |
-| 3 | 不改变自动评审标记的写入、清理与其失败分支，只扩参数解析 |
-| 4 | 不改变 `/plan-start` 与其他命令的参数解析 |
+| 1 | 中改：从 `Implementation approved` 重开 `/plan-review` |
+| 2 | `Knowledge captured` 之后的返工入口 |
+| 3 | 改动后未重审时的状态自动降级（已定为不降级） |
+| 4 | 写入门禁的覆盖范围 |
+| 5 | `/code` 在 `Implementation approved` 下直接续做 |
 
 **Touch points**
 
 | Path | What to do |
 |---|---|
-| `global/workflow/commands.ts` | `/plan-close` 参数解析；`/code` 参数解析与状态门调用 |
-| `global/workflow/status.ts` | `decideCode` 增加 skip 选项与对应文案 |
-| `global/index.ts` | 两个命令描述补充新开关 |
-| `global/workflow/commands.test.ts` | 覆盖两处新开关及其组合、拒绝分支 |
-| `README.md` | 步骤 4、6 补充新用法 |
+| `global/workflow/status.ts` | `decideCodeReview` 增加 approved → `Implementation review` 的重开；`decideCode` 换掉「改回 `Implementing`」文案 |
+| `global/workflow/status.test.ts` | 状态矩阵与文案断言 |
+| `global/workflow/commands.test.ts` | `/code-review` 重开交接与 `/code` 文案 |
+| `global/prompts/code-review.md` | 重开按新的一轮、全量范围评审；记录已读范围清空 |
+| `global/prompts/plan-start-conventions.md` | 写入门禁段与讨论阶段的启动判定都限定为批准前 |
+| `global/plan-start-conventions.test.ts` | 启动判定与写入门禁段的作用域断言 |
+| `global/index.ts` | `/code` 命令描述补重开入口 |
+| `docs/waypoint-design.md` | 状态表补重开入口 |
+| `README.md` | 命令说明补重开路径 |
 
 ## External contracts
 
 | ID | Surface | Before | After | Consumers | Compatibility |
 |---|---|---|---|---|---|
-| C1 | Command `/plan-close` | accepts no switch; only `Knowledge captured` can close | adds `--force`, which skips the status gate | users, plugin | added |
-| C2 | Command `/code` | accepts `--auto-review` / `--auto-fast-review`; only `Plan approved` or `Implementing` can start coding | adds `--skip-plan-review`, which also starts coding from `Discussing` and `Plan review` and writes `Implementing` | users, plugin | added |
+| C1 | tool·CLI `/code-review` | `Implementation approved` 下停止并指向 `/plan-sediment` | 写回 `Implementation review` 并交接评审 | 人类、agent 会话 | added：原先只能停的路径现在可用；已通过时的 `pass` 幂等不变 |
+| C2 | tool·CLI `/code` | `Implementation approved` 下提示「把状态改回 `Implementing`」 | 提示直接改后用 `/code-review` 重开 | 人类、agent 会话 | 仅文案变化，行为不变 |
 
 ## Follow-ups
 

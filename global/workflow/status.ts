@@ -231,10 +231,11 @@ export function decidePlanReview(status: string | undefined): CodeDecision {
 
 /**
  * Implementation review gate: `Implementing` continues and asks to write
- * `Implementation review`; `Implementation review` continues without rewriting.
- * Statuses past review stop and point the way: `Implementation approved` to
- * knowledge capture, `Knowledge captured` to closing; `Discussing` / `Plan review`
- * point to `/plan-review`, and `Plan approved` points to `/code`.
+ * `Implementation review`; `Implementation review` continues without rewriting;
+ * `Implementation approved` re-opens review (a small change was made directly)
+ * and asks to write `Implementation review` again. `Knowledge captured` points
+ * to closing; `Discussing` / `Plan review` point to `/plan-review`, and
+ * `Plan approved` points to `/code`.
  */
 export function decideCodeReview(status: string | undefined): CodeDecision {
   if (status === undefined) return missingLine();
@@ -247,10 +248,7 @@ export function decideCodeReview(status: string | undefined): CodeDecision {
   if (status === IMPLEMENTATION_REVIEWING_STATUS) return { action: "continue" };
 
   if (status === SEDIMENT_STATUS) {
-    return {
-      action: "stop",
-      reason: `The status is \`${SEDIMENT_STATUS}\`; implementation review already passed. Run \`/plan-sediment\` to capture knowledge. Stopped without writing any files.`,
-    };
+    return { action: "continue", next: IMPLEMENTATION_REVIEWING_STATUS };
   }
 
   if (status === CLOSE_STATUS) {
@@ -290,9 +288,10 @@ export function decideCodeReview(status: string | undefined): CodeDecision {
 /**
  * Coding gate: `Plan approved` continues and asks to write `Implementing`;
  * `Implementing` continues without rewriting; a reviewing status points back to
- * `Implementing`; `Knowledge captured` points to closing. `skipPlanReview` (the
- * `--skip-plan-review` switch) also lets `Discussing` and `Plan review` start
- * coding and asks to write `Implementing`.
+ * `Implementing`; `Implementation approved` asks for a direct small change and a
+ * `/code-review` rerun instead; `Knowledge captured` points to closing.
+ * `skipPlanReview` (the `--skip-plan-review` switch) also lets `Discussing` and
+ * `Plan review` start coding and asks to write `Implementing`.
  */
 export function decideCode(
   status: string | undefined,
@@ -321,13 +320,17 @@ export function decideCode(
     };
   }
 
-  if (
-    status === IMPLEMENTATION_REVIEWING_STATUS ||
-    status === SEDIMENT_STATUS
-  ) {
+  if (status === IMPLEMENTATION_REVIEWING_STATUS) {
     return {
       action: "stop",
       reason: `The status is \`${status}\`; the coding phase is over. To keep coding, set the status back to \`${CODING_STATUS}\`; otherwise continue the review flow. Stopped without writing any files.`,
+    };
+  }
+
+  if (status === SEDIMENT_STATUS) {
+    return {
+      action: "stop",
+      reason: `The status is \`${SEDIMENT_STATUS}\`; implementation review already passed. For a small change, edit the files directly and run \`/code-review\` to reopen implementation review; otherwise run \`/plan-sediment\` to capture knowledge. Stopped without writing any files.`,
     };
   }
 

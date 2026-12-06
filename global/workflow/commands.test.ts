@@ -327,6 +327,17 @@ describe("codeTask", () => {
     expect(synthetic).toEqual([]);
   });
 
+  it("stops after implementation approval and points at a direct small change plus /code-review", async () => {
+    const content = planText("Implementation approved");
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input, synthetic } = makeContext();
+
+    await expect(codeTask(ctx, input)).rejects.toThrow("small change");
+
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
+    expect(synthetic).toEqual([]);
+  });
+
   it("stops when the plan is missing", async () => {
     const { ctx, input, synthetic } = makeContext();
 
@@ -736,7 +747,7 @@ function describeReviewCommand(config: {
 
     const reentryFrom = config.reentryFrom;
     if (reentryFrom !== undefined) {
-      it("re-opens review from an approved plan and writes the reviewing status", async () => {
+      it("re-opens review from the approved state and writes the reviewing status", async () => {
         fs.writeFileSync(planPath, planText(reentryFrom));
         const { ctx, input, synthetic, order } = makeContext();
 
@@ -745,7 +756,9 @@ function describeReviewCommand(config: {
         expect(fs.readFileSync(planPath, "utf8")).toBe(
           planText(config.reviewing),
         );
-        expect(order).toEqual(["compact", "synthetic"]);
+        expect(order).toEqual(
+          config.fullCompacts ? ["compact", "synthetic"] : ["synthetic"],
+        );
         expect(synthetic).toHaveLength(1);
         expect(synthetic[0].description).toBe(config.summary);
         expect(synthetic[0].text).toContain(config.topic);
@@ -759,6 +772,7 @@ function describeReviewCommand(config: {
         expect(fs.readFileSync(planPath, "utf8")).toBe(
           planText(config.reviewing),
         );
+        expect(fast.compacted).toHaveLength(1);
         expect(fast.synthetic).toHaveLength(1);
         expect(fast.synthetic[0].description).toBe(config.fastSummary);
       });
@@ -945,6 +959,7 @@ describeReviewCommand({
   promptReviewing: IMPLEMENTATION_REVIEWING_STATUS,
   promptPassed: SEDIMENT_STATUS,
   fullCompacts: false,
+  reentryFrom: SEDIMENT_STATUS,
 });
 
 

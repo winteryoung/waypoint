@@ -11,7 +11,7 @@
 | Plan approved | Written by a `pass` in `plan-review.result` | `/code`, or `/plan-review` to re-open review and write `Plan review` back |
 | Implementing | `/code` starts it; `/code --auto-review` or `/code --auto-fast-review` enters implementation review automatically after the coding session reports `ok`, the latter entering fast review; without either flag the report is refused and the status stays `Implementing` | `/code-review` |
 | Implementation review | `/code-review` or `/code-review --fast` starts it, or the plugin advances it after an automatic review receives an `ok` report | After passing, the plugin writes it back from `code-review.result`, or rerun |
-| Implementation approved | Written by a `pass` in `code-review.result` | `/plan-sediment` |
+| Implementation approved | Written by a `pass` in `code-review.result` | `/plan-sediment`; or make a small change directly and run `/code-review` to re-open implementation review |
 | Knowledge captured | Written by the prompt at the end of knowledge capture | `/plan-close` |
 
 ## Write gate boundary

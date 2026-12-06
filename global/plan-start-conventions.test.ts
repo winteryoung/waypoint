@@ -167,8 +167,9 @@ describe("discussion phase conventions", () => {
     expect(text).toContain("the model must not edit it by hand");
   });
 
-  it("decides whether to start only from commands, not from context", () => {
+  it("decides whether to start only from commands during the discussion, not from context", () => {
     const text = body();
+    expect(text).toContain("during the discussion");
     expect(text).toContain("are not a start instruction");
     expect(text).toContain("whether to start depends only on commands");
     expect(text).toContain("not inferred from context");
@@ -246,8 +247,17 @@ describe("write gate conventions", () => {
     expect(text).toContain(
       "code, documentation, README, configuration, prompts, scripts and data",
     );
-    expect(text).toContain("A request to write a file is not a start instruction");
+    expect(text).toContain(
+      "Before approval, a request to write a file is not a start instruction",
+    );
     expect(text).toContain("implementation starts only from `/code`");
+  });
+
+  it("scopes the start instruction to before approval and names the post-approval path", () => {
+    const text = body();
+    expect(text).toContain("Before approval");
+    expect(text).toContain("Once the status is `Implementation approved`");
+    expect(text).toContain("`/code-review`");
   });
 
   it("tells the model to report the status and /code instead of retrying", () => {

@@ -134,18 +134,27 @@ describe("decideCode", () => {
     },
   );
 
-  it.each([IMPLEMENTATION_REVIEWING_STATUS, SEDIMENT_STATUS])(
-    "stops on %s and points back to coding",
-    (status) => {
-      const decision = decideCode(status);
-      expect(decision.action).toBe("stop");
-      if (decision.action === "stop") {
-        expect(decision.reason).toContain(status);
-        expect(decision.reason).toContain(CODING_STATUS);
-        expect(decision.reason).toContain("set the status back");
-      }
-    },
-  );
+  it("stops during implementation review and points back to coding", () => {
+    const decision = decideCode(IMPLEMENTATION_REVIEWING_STATUS);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain(IMPLEMENTATION_REVIEWING_STATUS);
+      expect(decision.reason).toContain(CODING_STATUS);
+      expect(decision.reason).toContain("set the status back");
+    }
+  });
+
+  it("stops after implementation review and points to a direct small change plus /code-review", () => {
+    const decision = decideCode(SEDIMENT_STATUS);
+    expect(decision.action).toBe("stop");
+    if (decision.action === "stop") {
+      expect(decision.reason).toContain(SEDIMENT_STATUS);
+      expect(decision.reason).toContain("small change");
+      expect(decision.reason).toContain("/code-review");
+      expect(decision.reason).toContain("/plan-sediment");
+      expect(decision.reason).not.toContain("set the status back");
+    }
+  });
 
   it("points to /plan-close once knowledge capture is done", () => {
     const decision = decideCode(CLOSE_STATUS);
@@ -286,13 +295,11 @@ describe("decideCodeReview", () => {
     });
   });
 
-  it("points to /plan-sediment once implementation review has passed", () => {
-    const decision = decideCodeReview(SEDIMENT_STATUS);
-    expect(decision.action).toBe("stop");
-    if (decision.action === "stop") {
-      expect(decision.reason).toContain(SEDIMENT_STATUS);
-      expect(decision.reason).toContain("/plan-sediment");
-    }
+  it("re-opens implementation review after approval and writes the reviewing status", () => {
+    expect(decideCodeReview(SEDIMENT_STATUS)).toEqual({
+      action: "continue",
+      next: IMPLEMENTATION_REVIEWING_STATUS,
+    });
   });
 
   it("points to /plan-close once the task is done", () => {

@@ -21,7 +21,7 @@
 ## Write gate before implementation
 
 - While the status is `Discussing`, `Plan review` or `Plan approved`, you may create or change only this task's plan and memory inside the session's workspace. The host rejects a `write`, `edit` or `patch` call that targets any other path inside that workspace, while paths outside the workspace are not gated; that call alone fails and the session continues. Shell commands are not gated.
-- Any file creation or modification counts as implementation, whatever the artifact: code, documentation, README, configuration, prompts, scripts and data are all gated the same way. A request to write a file is not a start instruction; implementation starts only from `/code`.
+- Any file creation or modification counts as implementation, whatever the artifact: code, documentation, README, configuration, prompts, scripts and data are all gated the same way. Before approval, a request to write a file is not a start instruction; implementation starts only from `/code`. Once the status is `Implementation approved`, a small change is made directly, and `/code-review` re-opens the implementation review.
 - After a rejection, report the current status and the `/code` command to the user, and do not try another way to write the same path.
 - A subagent session has no activation marker of its own and is not gated; its writes pass through as before.
 
@@ -33,7 +33,7 @@
 
 - Phase write permission: the write gate before implementation defines what may be written and when. Default: do not `git add`, `git commit`, or `git push`. When the human asks you to commit, do it for that request only — it does not become your default afterwards — and stage only the paths the request covers; if those are unclear, ask first.
 - Status line ownership: `> Workflow status` is written only by commands and `waypoint_message` reports; the model must not edit it by hand.
-- Start decision: words like "implement", "do", or "change" in the user's message are not a start instruction; whether to start depends only on commands, not inferred from context.
+- Start decision: during the discussion, words like "implement", "do", or "change" in the user's message are not a start instruction; whether to start depends only on commands, not inferred from context.
 - Keep updating every plan section throughout the discussion: a section that still holds template placeholders is unfinished work, not a signal to wrap up.
 - Treat any plan or memory content you did not write as a human edit: never silently revert or rewrite it; confirm with the human first.
 

@@ -69,7 +69,7 @@ export default Plugin.define({
         makeCommand(
           ctx,
           CODE_COMMAND,
-          "Check for plan approval or coding, then hand coding and testing to the current session; the former advances the status to coding; `--skip-plan-review` also starts coding from `Discussing` or `Plan review`",
+          "Check for plan approval or coding, then hand coding and testing to the current session; the former advances the status to coding; `--skip-plan-review` also starts coding from `Discussing` or `Plan review`; after `Implementation approved`, make a small change directly and run `/code-review` to re-open review",
           codeTask,
         ),
       );
