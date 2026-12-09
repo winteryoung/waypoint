@@ -75,6 +75,10 @@ describe("codeTask", () => {
       "",
       "Get the coding handoff working.",
       "",
+      "## Open decisions",
+      "",
+      "- None",
+      "",
     ].join("\n");
   }
 
@@ -240,7 +244,7 @@ describe("codeTask", () => {
   });
 
   it("keeps running while coding without touching the file bytes", async () => {
-    const content = `\uFEFF# Plan: ${TASK}\r\n\r\n> Workflow status: Implementing\r\n> Review baseline: ${headCommit}\r\n\r\n## Goal\r\n\r\nWorks.\r\n`;
+    const content = `\uFEFF# Plan: ${TASK}\r\n\r\n> Workflow status: Implementing\r\n> Review baseline: ${headCommit}\r\n\r\n## Open decisions\r\n\r\n- None\r\n\r\n## Goal\r\n\r\nWorks.\r\n`;
     fs.writeFileSync(path.join(root, PLAN), content);
     const { ctx, input, synthetic, compacted } = makeContext();
 
@@ -290,6 +294,10 @@ describe("codeTask", () => {
       "",
       "Get the coding handoff working.",
       "",
+      "## Open decisions",
+      "",
+      "- None",
+      "",
     ].join("\n");
     fs.writeFileSync(path.join(root, PLAN), content);
     const { ctx, input } = makeContext();
@@ -334,6 +342,10 @@ describe("codeTask", () => {
       "",
       "Get the coding handoff working.",
       "",
+      "## Open decisions",
+      "",
+      "- None",
+      "",
     ].join("\n");
     fs.writeFileSync(path.join(root, PLAN), content);
     const { ctx, input } = makeContext();
@@ -345,6 +357,80 @@ describe("codeTask", () => {
       "> Workflow status: Implementing\n> Review baseline: unavailable",
     );
     expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(expected);
+  });
+
+  it("stops before writing or handing off when Open decisions is not cleared", async () => {
+    const content = planText("Plan approved").replace(
+      "## Open decisions\n\n- None",
+      "## Open decisions\n\n- Decide later",
+    );
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input, synthetic } = makeContext();
+
+    await expect(codeTask(ctx, input)).rejects.toThrow("Open decisions");
+
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
+    expect(synthetic).toEqual([]);
+  });
+
+  it("also stops with --skip-plan-review when Open decisions is not cleared", async () => {
+    const content = planText("Discussing").replace(
+      "## Open decisions\n\n- None",
+      "## Open decisions\n\n- Decide later",
+    );
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input, synthetic } = makeContext(undefined, {
+      prompt: "--skip-plan-review",
+    });
+
+    await expect(codeTask(ctx, input)).rejects.toThrow("Open decisions");
+
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
+    expect(synthetic).toEqual([]);
+  });
+
+  it("treats a missing Open decisions section as not cleared", async () => {
+    const content = planText("Plan approved").replace(
+      "\n## Open decisions\n\n- None\n",
+      "",
+    );
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input, synthetic } = makeContext();
+
+    await expect(codeTask(ctx, input)).rejects.toThrow("Open decisions");
+
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
+    expect(synthetic).toEqual([]);
+  });
+
+  it("accepts comments and blank lines inside a cleared Open decisions section", async () => {
+    const content = planText("Plan approved").replace(
+      "- None",
+      "<!-- resolved -->\n\n- None",
+    );
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input, synthetic } = makeContext();
+
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(synthetic).toHaveLength(1);
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(
+      content.replace("Plan approved", "Implementing"),
+    );
+  });
+
+  it("reports only the status gate when the gate stops even if Open decisions is not cleared", async () => {
+    const content = planText("Implementation review").replace(
+      "## Open decisions\n\n- None",
+      "## Open decisions\n\n- Decide later",
+    );
+    fs.writeFileSync(path.join(root, PLAN), content);
+    const { ctx, input, synthetic } = makeContext();
+
+    await expect(codeTask(ctx, input)).rejects.toThrow("the coding phase is over");
+
+    expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
+    expect(synthetic).toEqual([]);
   });
 
   it("stops before writing or handing off when the status is too early", async () => {
@@ -399,7 +485,7 @@ describe("codeTask", () => {
   });
 
   it("rewrites only the status value in a BOM + CRLF plan", async () => {
-    const content = `\uFEFF# Plan: ${TASK}\r\n\r\n> Workflow status: Plan approved\r\n> Review baseline: ${headCommit}\r\n\r\n## Goal\r\n\r\nWorks.\r\n`;
+    const content = `\uFEFF# Plan: ${TASK}\r\n\r\n> Workflow status: Plan approved\r\n> Review baseline: ${headCommit}\r\n\r\n## Open decisions\r\n\r\n- None\r\n\r\n## Goal\r\n\r\nWorks.\r\n`;
     fs.writeFileSync(path.join(root, PLAN), content);
     const { ctx, input } = makeContext();
 

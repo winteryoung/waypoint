@@ -56,7 +56,8 @@ import {
   replaceBaseline,
   replaceStatus,
 } from "./status.ts";
-import type { CodeDecision } from "./status.ts";
+import type { CodeDecision, StatusLocation } from "./status.ts";
+import { isClearedSection, sectionBody } from "./plan-sections.ts";
 
 export const START_COMMAND = "plan-start";
 export const PLAN_REVIEW_COMMAND = "plan-review";
@@ -366,21 +367,41 @@ export async function planReviewTask(
 // ---------------------------------------------------------------------------
 
 /**
+ * `/code` starts coding only after the plan's `## Open decisions` is cleared; a
+ * plan that the status gate stops reports only that gate, so the gate is checked
+ * first and the section is skipped then.
+ */
+function assertOpenDecisionsCleared(
+  plan: string,
+  status: StatusLocation | undefined,
+  skipPlanReview: boolean,
+): void {
+  if (status === undefined || status.status.length === 0) return;
+  if (decideCode(status.status, skipPlanReview).action !== "continue") return;
+  if (isClearedSection(sectionBody(plan, "## Open decisions"))) return;
+
+  throw new StopError(
+    "The plan's `## Open decisions` is not cleared: after removing comments and blank lines, it must be exactly `- None`. Resolve the open decisions and set that section to `- None`, then run `/code` again. Stopped without changing the plan or sending the coding handoff.",
+  );
+}
+
+/**
  * Before `/code` changes the status, make the plan's `> Review baseline:` name a
  * commit when the repository has one: keep a resolvable value, rewrite a missing
  * or unresolvable one to `HEAD`. A repository without a commit has an empty
  * baseline, which the review reads as the empty tree, so `/code` keeps it and
  * continues; only a missing line is filled in then. Runs only when the coding
  * gate would otherwise continue, so a plan that stops earlier is never touched.
+ * `plan` / `status` are the read `/code` already made for its entry checks.
  */
 async function ensureReviewBaseline(
   ctx: Plugin.Context,
   sessionID: string,
   target: Target,
+  plan: string,
+  status: StatusLocation | undefined,
   skipPlanReview: boolean,
 ): Promise<void> {
-  const plan = await readPlanOrStop(target.planAbsolute);
-  const status = locateStatus(plan);
   if (status === undefined || status.status.length === 0) return;
   if (decideCode(status.status, skipPlanReview).action !== "continue") return;
 
@@ -431,10 +452,16 @@ export async function codeTask(
   // An auto review marker left by the previous `/code` must not affect this one.
   await clearAutoReviewMarker(ctx, input.sessionID);
 
+  const plan = await readPlanOrStop(target.planAbsolute);
+  const status = locateStatus(plan);
+  assertOpenDecisionsCleared(plan, status, parsed.skipPlanReview);
+
   await ensureReviewBaseline(
     ctx,
     input.sessionID,
     target,
+    plan,
+    status,
     parsed.skipPlanReview,
   );
 

@@ -90,6 +90,23 @@ describe("sectionsCleared", () => {
       sectionsCleared("## Open decisions\n\n- None\n\n## Scope\n"),
     ).toBe(false);
   });
+
+  it("ends a section at a level-three heading, as before", () => {
+    const plan = [
+      "## Open decisions",
+      "",
+      "- None",
+      "",
+      "### Notes",
+      "",
+      "- not part of the section",
+      "",
+      "## Follow-ups",
+      "",
+      "- None",
+    ].join("\n");
+    expect(sectionsCleared(plan)).toBe(true);
+  });
 });
 
 describe("deleteTaskFiles", () => {
