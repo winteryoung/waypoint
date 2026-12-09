@@ -113,6 +113,7 @@ describe("codeTask", () => {
     const ctx = {
       session: {
         get: async () => ({ location: { directory: root } }),
+        context: async () => [{ type: "user" }],
         compact: async (input: { sessionID: string; delivery?: unknown }) => {
           order.push("compact");
           compacted.push(input);
@@ -173,7 +174,7 @@ describe("codeTask", () => {
     expect(synthetic[0].text).toContain(absolute(MEMORY));
     expect(synthetic[0].text).not.toContain("waypoint_message");
     expect(synthetic[0].text).not.toContain("subagent");
-    // `/code` implements in the current session, so it neither compacts nor writes a compaction marker.
+    // `Plan approved` already compacted before the review handoff, so `/code` keeps the session.
     expect(compacted).toEqual([]);
     expect(stored).toEqual([]);
     expect(order).toEqual(["synthetic"]);
@@ -199,15 +200,56 @@ describe("codeTask", () => {
     expect(removed).toEqual(["auto-review/ses_test"]);
   });
 
+  it("still hands off from Discussing when compaction fails", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("Discussing"));
+    const { ctx, input, synthetic, compacted, removed } = makeContext(
+      undefined,
+      { prompt: "--skip-plan-review" },
+    );
+    const harness = ctx as unknown as {
+      session: { compact: () => Promise<void> };
+    };
+    harness.session.compact = async () => {
+      throw new Error("compact boom");
+    };
+
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].delivery).toBe("queue");
+    expect(compacted).toEqual([]);
+    // A failed compaction must not leave the marker behind for the next compaction.
+    expect(removed).toContain("compaction/ses_test");
+  });
+
+  it("still hands off from Discussing when the session has no messages", async () => {
+    fs.writeFileSync(path.join(root, PLAN), planText("Discussing"));
+    const { ctx, input, synthetic, compacted } = makeContext(undefined, {
+      prompt: "--skip-plan-review",
+    });
+    const harness = ctx as unknown as {
+      session: { context: () => Promise<unknown[]> };
+    };
+    harness.session.context = async () => [];
+
+    await expect(codeTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].delivery).toBe("queue");
+    expect(compacted).toEqual([]);
+  });
+
   it("keeps running while coding without touching the file bytes", async () => {
     const content = `\uFEFF# Plan: ${TASK}\r\n\r\n> Workflow status: Implementing\r\n> Review baseline: ${headCommit}\r\n\r\n## Goal\r\n\r\nWorks.\r\n`;
     fs.writeFileSync(path.join(root, PLAN), content);
-    const { ctx, input, synthetic } = makeContext();
+    const { ctx, input, synthetic, compacted } = makeContext();
 
     await expect(codeTask(ctx, input)).resolves.toBeUndefined();
 
     expect(fs.readFileSync(path.join(root, PLAN), "utf8")).toBe(content);
     expect(synthetic).toHaveLength(1);
+    // Rerunning in `Implementing` continues the same implementation session.
+    expect(compacted).toEqual([]);
   });
 
   it("keeps a baseline that resolves to a commit and only advances the status", async () => {
@@ -528,11 +570,12 @@ describe("codeTask", () => {
     expect(synthetic).toEqual([]);
   });
 
-  it("starts coding from Discussing with --skip-plan-review", async () => {
+  it("starts coding from Discussing with --skip-plan-review and compacts once", async () => {
     fs.writeFileSync(path.join(root, PLAN), planText("Discussing"));
-    const { ctx, input, synthetic } = makeContext(undefined, {
-      prompt: "--skip-plan-review",
-    });
+    const { ctx, input, synthetic, compacted, order, stored } = makeContext(
+      undefined,
+      { prompt: "--skip-plan-review" },
+    );
 
     await expect(codeTask(ctx, input)).resolves.toBeUndefined();
 
@@ -541,12 +584,16 @@ describe("codeTask", () => {
     );
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].text).toContain(TASK);
+    // Discussing is the one entry with no compaction yet: the marker is written, then compaction queues before the handoff.
+    expect(stored.map(([key]) => key)).toEqual(["compaction/ses_test"]);
+    expect(compacted).toEqual([{ sessionID: "ses_test", delivery: "queue" }]);
+    expect(order).toEqual(["set", "compact", "synthetic"]);
   });
 
   it("starts coding from Plan review with --skip-plan-review", async () => {
     const content = planText("Plan review");
     fs.writeFileSync(path.join(root, PLAN), content);
-    const { ctx, input, synthetic } = makeContext(undefined, {
+    const { ctx, input, synthetic, compacted } = makeContext(undefined, {
       prompt: "--skip-plan-review",
     });
 
@@ -556,6 +603,8 @@ describe("codeTask", () => {
       content.replace("> Workflow status: Plan review", "> Workflow status: Implementing"),
     );
     expect(synthetic).toHaveLength(1);
+    // The plan review handoff already compacted this session.
+    expect(compacted).toEqual([]);
   });
 
   it("combines --skip-plan-review with --auto-fast-review and counts repeats once", async () => {
@@ -567,7 +616,10 @@ describe("codeTask", () => {
 
     await expect(codeTask(ctx, input)).resolves.toBeUndefined();
 
-    expect(stored.map(([key]) => key)).toEqual(["auto-review/ses_test"]);
+    expect(stored.map(([key]) => key)).toEqual([
+      "auto-review/ses_test",
+      "compaction/ses_test",
+    ]);
     expect(stored[0][1]).toEqual({ task: TASK, fast: true });
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].text).toContain("auto-review.result");

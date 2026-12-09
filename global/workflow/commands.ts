@@ -43,6 +43,7 @@ import {
 import type { CommandInput, WaypointCommand } from "../host/session.ts";
 import { MISSING_BASELINE, readPlanOrStop, resolveTaskContext } from "./tasks.ts";
 import {
+  PLAN_DISCUSSION_STATUS,
   SEDIMENT_STATUS,
   decideClose,
   decideCode,
@@ -221,8 +222,11 @@ type TransitionCommand = {
   target?: Target;
   /** Gate decision; when it returns `next`, this routine advances the status. */
   decide: (status: string | undefined) => CodeDecision;
-  /** Compact before the handoff; defaults to true. `/code` and the full implementation review opt out. */
-  compact?: boolean;
+  /**
+   * Compact before the handoff, judged from the status read before the gate;
+   * defaults to always compacting.
+   */
+  compact?: (status: string | undefined) => boolean;
 };
 
 /**
@@ -304,10 +308,10 @@ export async function runTransitionCommand(
     advancedStatus = decision.next;
   }
 
-  const compact = step.compact ?? true;
   // Compact before the handoff, so the summary can carry the status just written.
-  // `/code` and the full implementation review opt out: their handoff stays in the
-  // session that already has the context the next step needs.
+  // Judged from the status read before the gate, so the whole transition uses one
+  // status value; commands that keep the session's context opt out here.
+  const compact = (step.compact ?? (() => true))(originalStatus);
   if (compact) {
     await compactBeforeHandoff(ctx, input.sessionID, target.task, step.command);
   }
@@ -459,7 +463,9 @@ export async function codeTask(
           : undefined,
       target,
       decide: (status) => decideCode(status, parsed.skipPlanReview),
-      compact: false,
+      // Only the entry that never compacted before, Discussing, compacts here; every other
+      // entry already ran or continued an implementation session and keeps its context.
+      compact: (status) => status === PLAN_DISCUSSION_STATUS,
     });
   } catch (error) {
     // The handoff was not established, so the marker must not stay and mislead the next report.
@@ -486,7 +492,7 @@ export function codeReviewHandoff(fast: boolean): TransitionCommand {
     promptFile: fast ? "code-review-fast.md" : "code-review.md",
     appendPromptFiles: ["review-conclusion-common.md", "code-review-common.md"],
     decide: decideCodeReview,
-    compact: fast,
+    compact: () => fast,
   };
 }
 
