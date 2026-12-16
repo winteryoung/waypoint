@@ -1,0 +1,284 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  deleteTaskFilesForce,
+  finishClosedTask,
+  finishClosedTaskForce,
+  recoverPartialClose,
+  recoverPartialCloseForce,
+} from "./close.ts";
+
+const TASK = "demo";
+const PLAN = `docs/plan/${TASK}.md`;
+const MEMORY = `docs/memory/${TASK}.md`;
+
+let root: string;
+
+function git(...args: string[]): string {
+  return execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
+}
+
+function planText(
+  pending = "- None",
+  backlog = "- None",
+  status = "Knowledge captured",
+): string {
+  return [
+    `# Plan: ${TASK}`,
+    "",
+    `> Memory: \`docs/memory/${TASK}.md\``,
+    `> Workflow status: ${status}`,
+    "",
+    "## Open decisions",
+    "",
+    pending,
+    "",
+    "## Follow-ups",
+    "",
+    backlog,
+    "",
+  ].join("\n");
+}
+
+function writeTask(plan = planText(), memory = "# Memory\n"): void {
+  fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+  fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
+  fs.writeFileSync(path.join(root, PLAN), plan);
+  fs.writeFileSync(path.join(root, MEMORY), memory);
+}
+
+function commitAll(message = "init"): void {
+  git("add", "-A");
+  git("commit", "-q", "-m", message);
+}
+
+function planAbsolute(): string {
+  return path.join(root, PLAN);
+}
+
+function memoryAbsolute(): string {
+  return path.join(root, MEMORY);
+}
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "waypoint-close-"));
+  git("init", "-q");
+  git("config", "user.name", "Waypoint Test");
+  git("config", "user.email", "waypoint@example.com");
+});
+
+afterEach(() => {
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe("recoverPartialClose", () => {
+  it("completes a staged plan deletion and removes memory", async () => {
+    writeTask();
+    commitAll();
+    git("rm", "-q", PLAN);
+
+    const result = await recoverPartialClose(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(fs.existsSync(memoryAbsolute())).toBe(false);
+    expect(git("status", "--porcelain")).toBe("");
+    expect(git("log", "-1", "--format=%s").trim()).toBe(
+      "chore(docs): close demo task",
+    );
+  });
+
+  it("stops when the plan is missing but not staged for deletion", async () => {
+    writeTask();
+    commitAll();
+    fs.rmSync(planAbsolute());
+
+    const result = await recoverPartialClose(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.message).toContain("Plan not found");
+    expect(fs.existsSync(memoryAbsolute())).toBe(true);
+  });
+
+  it("stops when unrelated changes exist", async () => {
+    writeTask();
+    commitAll();
+    git("rm", "-q", PLAN);
+    fs.writeFileSync(path.join(root, "unrelated.txt"), "x");
+
+    const result = await recoverPartialClose(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.message).toContain("worktree is not clean");
+      expect(result.message).toContain("unrelated.txt");
+    }
+    expect(fs.existsSync(memoryAbsolute())).toBe(true);
+  });
+});
+
+describe("finishClosedTask", () => {
+  it("reports an already closed task without committing", async () => {
+    writeTask();
+    commitAll();
+    git("rm", "-q", PLAN, MEMORY);
+    git("commit", "-q", "-m", "close by hand");
+    const head = git("rev-parse", "HEAD");
+
+    const result = await finishClosedTask(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.message).toContain("Task already closed");
+    expect(git("rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("commits staged deletes", async () => {
+    writeTask();
+    commitAll();
+    git("rm", "-q", PLAN, MEMORY);
+    const head = git("rev-parse", "HEAD");
+
+    const result = await finishClosedTask(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(git("rev-parse", "HEAD")).not.toBe(head);
+    expect(git("status", "--porcelain")).toBe("");
+    expect(git("log", "-1", "--format=%s").trim()).toBe(
+      "chore(docs): close demo task",
+    );
+  });
+
+  it("stops when another staged change exists", async () => {
+    writeTask();
+    commitAll();
+    git("rm", "-q", PLAN, MEMORY);
+    fs.writeFileSync(path.join(root, "other.txt"), "x");
+    git("add", "other.txt");
+
+    const result = await finishClosedTask(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.message).toContain("worktree is not clean");
+      expect(result.message).toContain("other.txt");
+    }
+  });
+
+  it("stops when the task files were deleted without staging", async () => {
+    writeTask();
+    commitAll();
+    fs.rmSync(planAbsolute());
+    fs.rmSync(memoryAbsolute());
+
+    const result = await finishClosedTask(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.message).toContain("worktree is not clean");
+  });
+});
+
+describe("--force close helpers", () => {
+  it("deletes task files in a dirty worktree without a commit", async () => {
+    writeTask();
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.writeFileSync(path.join(root, "docs", "plan", "other.md"), "draft\n");
+
+    const result = await deleteTaskFilesForce(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+      planText(),
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.message).toContain("Deleted");
+      expect(result.message).toContain("No commit was made");
+    }
+    expect(fs.existsSync(planAbsolute())).toBe(false);
+    expect(fs.existsSync(memoryAbsolute())).toBe(false);
+    expect(fs.readFileSync(path.join(root, "docs", "plan", "other.md"), "utf8")).toBe(
+      "draft\n",
+    );
+  });
+
+  it("deletes untracked and ignored task files directly", async () => {
+    writeTask();
+    fs.writeFileSync(path.join(root, ".gitignore"), `${PLAN}\n`);
+    git("add", ".gitignore");
+    git("commit", "-q", "-m", "ignore plan");
+
+    const result = await deleteTaskFilesForce(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+      planText(),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(fs.existsSync(planAbsolute())).toBe(false);
+    expect(fs.existsSync(memoryAbsolute())).toBe(false);
+  });
+
+  it("still refuses when a section is not cleared", async () => {
+    writeTask(planText("- None", "- later"), "# Memory\n");
+    const result = await deleteTaskFilesForce(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+      planText("- None", "- later"),
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.message).toContain("not cleared");
+    expect(fs.existsSync(planAbsolute())).toBe(true);
+  });
+
+  it("reports repeated and partial closes without git", async () => {
+    writeTask();
+    fs.writeFileSync(path.join(root, "unrelated.txt"), "x");
+
+    const partial = await recoverPartialCloseForce(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+    );
+    expect(partial.ok).toBe(true);
+    expect(fs.existsSync(memoryAbsolute())).toBe(false);
+    expect(fs.existsSync(path.join(root, "unrelated.txt"))).toBe(true);
+
+    const repeated = finishClosedTaskForce(planAbsolute(), memoryAbsolute());
+    expect(repeated.ok).toBe(true);
+    if (repeated.ok) expect(repeated.message).toContain("Task already closed");
+  });
+});
