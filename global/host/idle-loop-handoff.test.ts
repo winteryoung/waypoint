@@ -333,7 +333,7 @@ describe("idle plan check loop", () => {
     expect(third.synthetic).toHaveLength(1);
   });
 
-  it("continues an already-started fix chain across a command handoff", async () => {
+  it("enforces the one-round fix cap across a command handoff", async () => {
     await writePlan(makePlan({ goal: "<one-sentence goal>" }));
     const harness = await makeHarness({ active: marker() });
 
@@ -355,8 +355,8 @@ describe("idle plan check loop", () => {
     });
 
     await harness.idle();
-    expect(harness.synthetic).toHaveLength(2);
-    expect((harness.state() as { chain?: { rounds: number } }).chain?.rounds).toBe(2);
+    expect(harness.synthetic).toHaveLength(1);
+    expect((harness.state() as { chain?: unknown }).chain).toBeUndefined();
   });
 
   it("ignores prompt events caused while a command is executing", async () => {

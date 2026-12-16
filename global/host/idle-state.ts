@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { PLUGIN_ID } from "../lib/errors.ts";
 
 export const IDLE_STORAGE_PREFIX = "idle/";
-export const MAX_AUTO_FIX_ROUNDS = 2;
+export const MAX_AUTO_FIX_ROUNDS = 1;
 export const IDLE_FIX_DESCRIPTION = "Waypoint plan contract check";
 export const IDLE_DISCUSS_DESCRIPTION = "Waypoint discussion plan check";
 /** Marks the judge request so the generate hook can isolate it from the session transcript. */

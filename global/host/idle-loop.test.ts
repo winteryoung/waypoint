@@ -291,7 +291,7 @@ describe("idle plan check loop", () => {
     });
   });
 
-  it("stops when the plan is unchanged and caps consecutive auto fixes at two", async () => {
+  it("stops when the plan is unchanged and caps consecutive auto fixes at one", async () => {
     await writePlan(makePlan({ goal: "<one-sentence goal>" }));
     const harness = await makeHarness({ active: marker() });
     await harness.prompt();
@@ -303,25 +303,19 @@ describe("idle plan check loop", () => {
     expect(harness.synthetic).toHaveLength(1);
     expect((harness.state() as { chain?: unknown }).chain).toBeUndefined();
 
-    // A new user turn checks a changed-but-still-invalid plan: second round.
+    // A new user turn starts a fresh one-round chain on a changed plan.
     await writePlan(makePlan({ goal: "New goal.", approach: "<approach>" }));
     await harness.prompt();
     await harness.idle();
     expect(harness.synthetic).toHaveLength(2);
-    expect((harness.state() as { chain?: { rounds: number } }).chain?.rounds).toBe(1);
-
-    // Changing to another invalid plan consumes the second round.
-    await writePlan(makePlan({ goal: "New goal.", followUps: "- none" }));
-    await harness.idle();
-    expect(harness.synthetic).toHaveLength(3);
     expect((harness.state() as { chain?: { rounds: number } }).chain?.rounds).toBe(
       MAX_AUTO_FIX_ROUNDS,
     );
 
-    // Another change after the cap stops without a third injection.
-    await writePlan(makePlan({ goal: "Final goal.", followUps: "- None\n- later" }));
+    // Another automatic turn on a changed-but-invalid plan hits the cap.
+    await writePlan(makePlan({ goal: "New goal.", followUps: "- none" }));
     await harness.idle();
-    expect(harness.synthetic).toHaveLength(3);
+    expect(harness.synthetic).toHaveLength(2);
     expect((harness.state() as { chain?: unknown }).chain).toBeUndefined();
   });
 });

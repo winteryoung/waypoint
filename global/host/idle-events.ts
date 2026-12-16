@@ -1,6 +1,7 @@
 /**
  * Host event and hook wiring for the idle plan check: prompt classification,
- * semantic judge isolation and the session.idle / session.deleted watch.
+ * semantic judge isolation, the experimental.idle hook and the session.deleted
+ * watch.
  */
 
 import type { Plugin } from "@opencode/plugin";
@@ -116,14 +117,43 @@ async function handlePromptEvent(
   await recordUserTurn(ctx, sessionID, state, marker.active);
 }
 
+async function runIdleCheck(ctx: Plugin.Context, sessionID: string): Promise<void> {
+  try {
+    await handleSessionIdle(ctx, sessionID);
+  } catch (error) {
+    console.error(
+      `[${PLUGIN_ID}] idle plan check failed (session ${sessionID}):`,
+      error,
+    );
+  }
+}
+
+async function clearIdleState(ctx: Plugin.Context, sessionID: string): Promise<void> {
+  try {
+    await ctx.storage.remove(idleKey(sessionID));
+  } catch (error) {
+    console.error(
+      `[${PLUGIN_ID}] failed to clear the idle plan-check state (session ${sessionID}):`,
+      error,
+    );
+  }
+}
+
 /**
  * The `prompt` hook marks real user turns and clears command suppression; the
- * `generate` hook isolates the semantic judge request from the session context
- * because `session.generate` otherwise reads the current session transcript.
+ * `experimental.idle` hook runs the plan check before the session goes idle so
+ * an injected follow-up runs in the same execution; the `generate` hook
+ * isolates the semantic judge request from the session context because
+ * `session.generate` otherwise reads the current session transcript.
  */
 export async function registerIdleLoop(ctx: Plugin.Context): Promise<void> {
   await ctx.session.hook("prompt", async (event) => {
     await handlePromptEvent(ctx, event.sessionID, event.prompt.text);
+  });
+
+  await ctx.session.hook("experimental.idle", async (event) => {
+    if (typeof event.sessionID !== "string") return;
+    await runIdleCheck(ctx, event.sessionID);
   });
 
   await ctx.session.hook("generate", async (event) => {
@@ -136,45 +166,23 @@ export async function registerIdleLoop(ctx: Plugin.Context): Promise<void> {
   });
 }
 
-/** Subscribe to `session.idle` and `session.deleted`; returns a cleanup function. */
+/** Subscribe to `session.deleted`; returns a cleanup function. */
 export function startIdleLoopWatch(ctx: Plugin.Context): () => void {
   const watch = new AbortController();
   void (async () => {
     try {
       for await (const event of ctx.event.subscribe({
-        types: ["session.idle", "session.deleted"],
+        types: ["session.deleted"],
         signal: watch.signal,
       })) {
         const sessionID = event.data.sessionID;
         if (typeof sessionID !== "string") continue;
-
-        if (event.type === "session.deleted") {
-          try {
-            await ctx.storage.remove(idleKey(sessionID));
-          } catch (error) {
-            console.error(
-              `[${PLUGIN_ID}] failed to clear the idle plan-check state (session ${sessionID}):`,
-              error,
-            );
-          }
-          continue;
-        }
-
-        if (event.type === "session.idle") {
-          try {
-            await handleSessionIdle(ctx, sessionID);
-          } catch (error) {
-            console.error(
-              `[${PLUGIN_ID}] idle plan check failed (session ${sessionID}):`,
-              error,
-            );
-          }
-        }
+        await clearIdleState(ctx, sessionID);
       }
     } catch (error) {
       if (watch.signal.aborted) return;
       console.error(
-        `[${PLUGIN_ID}] failed to subscribe to session idle events; automatic plan checks are disabled:`,
+        `[${PLUGIN_ID}] failed to subscribe to session deletion events; idle state will not be cleared on session deletion:`,
         error,
       );
     }

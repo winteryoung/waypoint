@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   PLAN_JUDGE_MARKER,
-  handleSessionIdle,
   idleKey,
   registerIdleLoop,
   startIdleLoopWatch,
@@ -44,6 +43,13 @@ type GenerateEvent = {
 };
 
 type GenerateHook = (event: GenerateEvent) => Promise<void> | void;
+
+type IdleEvent = {
+  sessionID: string;
+  background: ReadonlyArray<{ sessionID: string }>;
+};
+
+type IdleHook = (event: IdleEvent) => Promise<void> | void;
 
 function makePlan(
   overrides: Partial<{
@@ -123,47 +129,66 @@ type HarnessOptions = {
   eventSubscribe?: (options: unknown) => AsyncIterable<unknown>;
 };
 
+type HookRegistry = {
+  prompt?: PromptHook;
+  generate?: GenerateHook;
+  idle?: IdleHook;
+  subscribeOptions?: unknown;
+};
+
+function makeSessionApi(
+  options: HarnessOptions,
+  synthetic: SyntheticInput[],
+  generated: GenerateInput[],
+  hooks: HookRegistry,
+) {
+  return {
+    hook: async (
+      name: string,
+      callback: PromptHook | GenerateHook | IdleHook,
+    ) => {
+      if (name === "prompt") hooks.prompt = callback as PromptHook;
+      if (name === "generate") hooks.generate = callback as GenerateHook;
+      if (name === "experimental.idle") hooks.idle = callback as IdleHook;
+    },
+    get: async ({ sessionID }: { sessionID: string }) => ({
+      parentID: sessionID === MAIN_SESSION ? options.parentID : "parent",
+      location: { directory: root },
+    }),
+    synthetic: async (input: SyntheticInput) => {
+      if (options.syntheticThrows === true) throw new Error("synthetic down");
+      synthetic.push(input);
+    },
+    generate: async (input: GenerateInput) => {
+      generated.push(input);
+      const text =
+        options.judge !== undefined ? await options.judge(input) : "PASS";
+      return {
+        text,
+        tokens: {
+          input: 1,
+          output: 1,
+          reasoning: 0,
+          cache: { read: 0, write: 0 },
+        },
+        cost: 0,
+      };
+    },
+  };
+}
+
 async function makeHarness(options: HarnessOptions = {}) {
-  let promptHook: PromptHook | undefined;
-  let generateHook: GenerateHook | undefined;
-  let subscribeOptions: unknown;
+  const hooks: HookRegistry = {};
   const synthetic: SyntheticInput[] = [];
   const generated: GenerateInput[] = [];
   const storage = options.storage ?? new Map<string, unknown>();
-  const active = options.active;
 
-  if (active !== undefined) storage.set(`active/${MAIN_SESSION}`, active);
+  if (options.active !== undefined) {
+    storage.set(`active/${MAIN_SESSION}`, options.active);
+  }
 
   const ctx = {
-    session: {
-      hook: async (name: string, callback: PromptHook | GenerateHook) => {
-        if (name === "prompt") promptHook = callback as PromptHook;
-        if (name === "generate") generateHook = callback as GenerateHook;
-      },
-      get: async ({ sessionID }: { sessionID: string }) => ({
-        parentID: sessionID === MAIN_SESSION ? options.parentID : "parent",
-        location: { directory: root },
-      }),
-      synthetic: async (input: SyntheticInput) => {
-        if (options.syntheticThrows === true) throw new Error("synthetic down");
-        synthetic.push(input);
-      },
-      generate: async (input: GenerateInput) => {
-        generated.push(input);
-        const text =
-          options.judge !== undefined ? await options.judge(input) : "PASS";
-        return {
-          text,
-          tokens: {
-            input: 1,
-            output: 1,
-            reasoning: 0,
-            cache: { read: 0, write: 0 },
-          },
-          cost: 0,
-        };
-      },
-    },
+    session: makeSessionApi(options, synthetic, generated, hooks),
     storage: {
       get: async (key: string) => storage.get(key),
       set: async (key: string, value: unknown) => {
@@ -175,7 +200,7 @@ async function makeHarness(options: HarnessOptions = {}) {
     },
     event: {
       subscribe: (input: unknown) => {
-        subscribeOptions = input;
+        hooks.subscribeOptions = input;
         if (options.eventSubscribe !== undefined) return options.eventSubscribe(input);
         return (async function* () {})();
       },
@@ -183,23 +208,25 @@ async function makeHarness(options: HarnessOptions = {}) {
   } as unknown as Parameters<typeof registerIdleLoop>[0];
 
   await registerIdleLoop(ctx);
-  if (promptHook === undefined) throw new Error("prompt hook was not registered");
+  if (hooks.prompt === undefined) throw new Error("prompt hook was not registered");
+  if (hooks.idle === undefined) throw new Error("idle hook was not registered");
 
   return {
     ctx,
     storage,
     synthetic,
     generated,
-    generateHook,
-    subscribeOptions: () => subscribeOptions,
+    generateHook: hooks.generate,
+    subscribeOptions: () => hooks.subscribeOptions,
     prompt: (sessionID = MAIN_SESSION, text = "hello") =>
-      promptHook!({
+      hooks.prompt!({
         sessionID,
         messageID: "msg_1",
         prompt: { text },
         delivery: { kind: "queue" },
       }),
-    idle: (sessionID = MAIN_SESSION) => handleSessionIdle(ctx, sessionID),
+    idle: (sessionID = MAIN_SESSION) =>
+      hooks.idle!({ sessionID, background: [] }),
     state: (sessionID = MAIN_SESSION) => storage.get(idleKey(sessionID)),
   };
 }
@@ -233,7 +260,7 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 describe("idle plan check loop", () => {
-  it("subscribes to session.idle and session.deleted, handles idle, and cleans state on deletion", async () => {
+  it("runs the plan check on the idle hook and cleans state on session.deleted", async () => {
     await writePlan(makePlan({ goal: "<one-sentence goal>" }));
     const queue: Array<{ type: string; data: { sessionID: string } }> = [];
     const waiters: Array<
@@ -272,18 +299,18 @@ describe("idle plan check loop", () => {
 
     const stop = startIdleLoopWatch(harness.ctx);
     expect(harness.subscribeOptions()).toMatchObject({
-      types: ["session.idle", "session.deleted"],
+      types: ["session.deleted"],
     });
 
     await harness.prompt();
+    await harness.idle();
+    expect(harness.synthetic).toHaveLength(1);
+
     const push = (event: { type: string; data: { sessionID: string } }) => {
       const waiter = waiters.shift();
       if (waiter !== undefined) waiter({ value: event, done: false });
       else queue.push(event);
     };
-
-    push({ type: "session.idle", data: { sessionID: MAIN_SESSION } });
-    await vi.waitFor(() => expect(harness.synthetic).toHaveLength(1));
 
     push({ type: "session.deleted", data: { sessionID: MAIN_SESSION } });
     await vi.waitFor(() =>
@@ -341,10 +368,11 @@ describe("idle plan check loop", () => {
       files.map((file) => fs.readFile(path.join(HERE, file), "utf8")),
     );
     const source = sources.join("\n");
-    expect(source).not.toContain("experimental.");
     expect(source).toContain('hook("prompt"');
+    expect(source).toContain('hook("experimental.idle"');
     expect(source).toContain('hook("generate"');
-    expect(source).toContain('"session.idle"');
+    expect(source).not.toContain('"session.idle"');
+    expect(source).toContain('"session.deleted"');
     expect(source).toContain("ctx.session.synthetic(");
     expect(source).toContain("ctx.session.generate(");
   });
