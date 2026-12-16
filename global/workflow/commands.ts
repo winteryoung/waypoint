@@ -491,8 +491,8 @@ export async function codeTask(
       promptFile: "code.md",
       appendPromptFiles:
         parsed.autoReview || parsed.autoFastReview
-          ? ["function-size.md", "code-auto-review.md"]
-          : ["function-size.md"],
+          ? ["code-size.md", "code-auto-review.md"]
+          : ["code-size.md"],
       target,
       decide: (status) => decideCode(status, parsed.skipPlanReview),
       // Only the entry that never compacted before, Discussing, compacts here; every other
@@ -522,13 +522,11 @@ export function codeReviewHandoff(fast: boolean): TransitionCommand {
   return {
     command: CODE_REVIEW_COMMAND,
     promptFile: fast ? "code-review-fast.md" : "code-review.md",
-    appendPromptFiles: fast
-      ? ["review-conclusion-common.md", "code-review-common.md"]
-      : [
-          "function-size.md",
-          "review-conclusion-common.md",
-          "code-review-common.md",
-        ],
+    appendPromptFiles: [
+      "code-size.md",
+      "review-conclusion-common.md",
+      "code-review-common.md",
+    ],
     decide: decideCodeReview,
     compact: () => fast,
   };

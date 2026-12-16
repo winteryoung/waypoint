@@ -45,6 +45,7 @@ import {
   MEMORY,
   TEMPLATES_DIR,
   SHARED_CONCLUSION_MARKER,
+  readPromptText,
 } from "../testing/fixtures.ts";
 
 describe("codeTask", () => {
@@ -178,8 +179,11 @@ describe("codeTask", () => {
     expect(synthetic[0].text).toContain(absolute(MEMORY));
     expect(synthetic[0].text).not.toContain("waypoint_message");
     expect(synthetic[0].text).not.toContain("subagent");
-    expect(synthetic[0].text).toContain("Function size rule");
+    expect(synthetic[0].text).toContain(readPromptText("code-size.md").trim());
+    expect(synthetic[0].text).toContain("Code size rule");
     expect(synthetic[0].text).toContain("60 lines");
+    expect(synthetic[0].text).toContain("400 non-blank lines");
+    expect(synthetic[0].text).toContain("responsibility blocks");
     expect(synthetic[0].text).toContain("local variables");
     // `Plan approved` already compacted before the review handoff, so `/code` keeps the session.
     expect(compacted).toEqual([]);
@@ -885,8 +889,10 @@ function describeReviewCommand(config: {
       expect(text).toContain("Start a read-only subagent");
       expect(text).toContain(SHARED_CONCLUSION_MARKER);
       if (config.command === "code-review") {
-        expect(text).toContain("Function size rule");
+        expect(text).toContain(readPromptText("code-size.md").trim());
+        expect(text).toContain("Code size rule");
         expect(text).toContain("60 lines");
+        expect(text).toContain("400 non-blank lines");
         expect(text).toContain("local variable count");
       }
     });
@@ -948,7 +954,10 @@ function describeReviewCommand(config: {
       expect(text).not.toContain("Start a read-only subagent");
       expect(text).not.toContain("<task>");
       if (config.command === "code-review") {
-        expect(text).not.toContain("Function size rule");
+        expect(text).toContain(readPromptText("code-size.md").trim());
+        expect(text).toContain("line counts and symbol listings");
+        expect(text).toContain("escalate to full review");
+        expect(text).toContain("F4 Size");
       }
     });
 

@@ -23,11 +23,12 @@ If the diff is not enough to decide, stop and escalate to full review: report wh
 
 ## Fast review checklist
 
-- F1 Scope/contract: no behavior outside the plan's `## Requirements` or `## External contracts`, nothing in `## Scope / Not doing` is touched, and there are no unrelated drive-by changes; external shapes match `## External contracts`, and compatibility and migration are handled. (maps to full criteria 1, 2, and 3)
+- F1 Scope/contract: no behavior outside the plan's `## Requirements` or `## External contracts`, nothing in `## Scope / Not doing` is touched, and there are no unrelated drive-by changes; splitting a code file touched by this task into smaller files as the code size rule appended to this prompt requires is not an unrelated drive-by change; external shapes match `## External contracts`, and compatibility and migration are handled. (maps to full criteria 1, 2, and 3)
 - F2 Local correctness of the diff: the changed normal path, empty and exceptional inputs, boundary values, and error paths and messages hold; it does not depend on an unstated call order or concurrency precondition. (maps to full criterion 5)
 - F3 Test coverage: changed behavior has tests, assertions land on behavior, and tests move with the change. (maps to full criterion 11)
+- F4 Size: for every code file and function added or modified in the diff, apply the code size rule appended to this prompt; line counts and symbol listings may provide size evidence for files in scope without reading unrelated full files; a clearly unsuitable file or a file or function over a threshold without a concrete reason for not splitting is a blocker; when the evidence is not enough to decide, escalate to full review instead of guessing. (maps to full criterion 12)
 
-Full criteria 4, 6-10, and 12-14 are not checked; this mode writes no review record and does no incremental review.
+Full criteria 4, 6-10, and 13-14 are not checked; this mode writes no review record and does no incremental review.
 
 ## Testing
 

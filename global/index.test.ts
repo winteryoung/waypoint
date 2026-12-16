@@ -213,10 +213,16 @@ describe("plugin setup", () => {
     expect(codeFast).toContain("Run only tests directly related to the change");
     expect(codeFast).toContain("not the full suite");
     expect(codeFast).toContain("escalate to full review");
+    expect(codeFast).toContain("F4 Size");
+    expect(codeFast).toContain("code size rule appended to this prompt");
+    expect(codeFast).toContain("line counts and symbol listings");
+    expect(codeFast).toContain("13-14 are not checked");
+    expect(codeFast).not.toContain("12-14 are not checked");
     // Fast implementation review reads requirements and judges scope by requirements, contracts, and not-doing, not the file list.
     expect(codeFast).toContain("the plan's `## Requirements`, `## Scope`, and `## External contracts`");
     expect(codeFast).toContain("no behavior outside the plan's `## Requirements` or `## External contracts`");
     expect(codeFast).toContain("no unrelated drive-by changes");
+    expect(codeFast).toContain("not an unrelated drive-by change");
     expect(codeFast).not.toContain("only files inside the plan's touch points are changed");
   });
 
@@ -306,13 +312,24 @@ describe("plugin setup", () => {
     ]) {
       expect(criteria).toContain(dimension);
     }
-    // Criterion 12's file-level threshold constrains only code files, not docs or templates.
-    expect(criteria).toContain("about 400 non-blank lines");
-    expect(criteria).toContain("only to code files");
+    // Criterion 12 references the shared code size rule instead of restating its thresholds.
+    expect(criteria).toContain("Size and abstraction");
+    expect(criteria).toContain("code size rule appended to this prompt");
+    expect(criteria).not.toContain("about 400 non-blank lines");
+    const sizeRule = fs.readFileSync(
+      path.join(HERE, "prompts", "code-size.md"),
+      "utf8",
+    );
+    expect(sizeRule).toContain("Code size rule");
+    expect(sizeRule).toContain("about 60 lines");
+    expect(sizeRule).toContain("about 400 non-blank lines");
+    expect(sizeRule).toContain("only to code files");
+    expect(sizeRule).toContain("responsibility blocks");
     // Scope and omission are anchored on requirements, contracts, and not-doing, not the touch-point file list.
     expect(criteria).toContain("behavior outside `## Requirements` or `## External contracts`");
     expect(criteria).toContain("`## Scope / Not doing` is touched");
     expect(criteria).toContain("unrelated drive-by changes");
+    expect(criteria).toContain("not an unrelated drive-by change");
     expect(criteria).toContain("changing a file outside the touch-point list does not by itself fail");
     expect(criteria).toContain("a necessary mechanism named in `## Approach`");
     expect(criteria).toContain("an unchanged file listed in the touch-point table does not by itself fail");
