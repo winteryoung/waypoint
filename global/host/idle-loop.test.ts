@@ -291,6 +291,52 @@ describe("idle plan check loop", () => {
     });
   });
 
+  it("injects a compression fix when a long section passes the semantic judge", async () => {
+    await writePlan(makePlan({ requirements: "a".repeat(900) }));
+    const harness = await makeHarness({ active: marker(), judge: () => "PASS" });
+
+    await harness.prompt();
+    await harness.idle();
+
+    expect(harness.generated).toHaveLength(1);
+    expect(harness.synthetic).toHaveLength(1);
+    const text = harness.synthetic[0].text;
+    expect(text).toContain("`## Requirements`");
+    expect(text).toContain("900 visible characters");
+    expect(text).toContain("compress it below 800 characters");
+    expect(text).toContain("Move reasons, rejected options, implementation details, and test enumerations into the memory file");
+    expect(text).toContain("Do not delete acceptance conditions");
+    expect(text).toContain(memoryAbsolute);
+    expect(text).not.toContain("Semantic contract");
+    expect(harness.state()).toMatchObject({
+      lastCheck: {
+        pass: false,
+        issues: [expect.stringContaining("`## Requirements`")],
+      },
+    });
+  });
+
+  it("merges both section length issues with judge feedback in one fix message", async () => {
+    await writePlan(
+      makePlan({ requirements: "a".repeat(900), approach: "b".repeat(850) }),
+    );
+    const harness = await makeHarness({
+      active: marker(),
+      judge: () => "FAIL: remove the reason from Approach",
+    });
+
+    await harness.prompt();
+    await harness.idle();
+
+    expect(harness.synthetic).toHaveLength(1);
+    const text = harness.synthetic[0].text;
+    expect(text).toContain("`## Requirements`");
+    expect(text).toContain("900 visible characters");
+    expect(text).toContain("`## Approach`");
+    expect(text).toContain("850 visible characters");
+    expect(text).toContain("Semantic contract: remove the reason from Approach");
+  });
+
   it("stops when the plan is unchanged and caps consecutive auto fixes at one", async () => {
     await writePlan(makePlan({ goal: "<one-sentence goal>" }));
     const harness = await makeHarness({ active: marker() });

@@ -6,7 +6,7 @@ Section contract:
 
 <conventions>
 
-A plan violates the contract when either section breaks the responsibility above.
+A plan violates the contract when either section breaks the responsibility above. Section length is enforced separately by a mechanical check; do not judge length and do not report length as a violation.
 
 ## Goal
 

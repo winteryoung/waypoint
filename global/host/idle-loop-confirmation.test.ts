@@ -337,7 +337,7 @@ describe("idle plan check loop", () => {
     expect(harness.synthetic).toHaveLength(2);
   });
 
-  it("does not inject when the judge fails to answer and retries later", async () => {
+  it("still injects length issues when the judge fails to answer and retries judging on a new hash", async () => {
     await writePlan(makePlan({ requirements: largeSection("Requirement") }));
     const responses = ["not a verdict", "PASS"];
     let call = 0;
@@ -350,8 +350,9 @@ describe("idle plan check loop", () => {
       await harness.prompt();
       await harness.idle();
       expect(harness.generated).toHaveLength(1);
-      expect(harness.synthetic).toEqual([]);
-      expect((harness.state() as { lastCheck?: unknown }).lastCheck).toBeUndefined();
+      expect(harness.synthetic).toHaveLength(1);
+      expect(harness.synthetic[0].text).toContain("`## Requirements`");
+      expect((harness.state() as { lastCheck?: unknown }).lastCheck).toBeDefined();
 
       await harness.prompt();
       await writePlan(makePlan({ requirements: largeSection("Requirement"), goal: "Updated goal." }));
@@ -360,6 +361,30 @@ describe("idle plan check loop", () => {
       logged.mockRestore();
     }
     expect(harness.generated).toHaveLength(2);
-    expect(harness.synthetic).toEqual([]);
+    expect(harness.synthetic).toHaveLength(2);
+    expect(harness.synthetic[1].text).not.toContain("Semantic contract");
+  });
+
+  it("caches length issues by plan hash", async () => {
+    await writePlan(makePlan({ requirements: largeSection("Requirement") }));
+    const harness = await makeHarness({ active: marker(), judge: () => "PASS" });
+
+    await harness.prompt();
+    await harness.idle();
+    expect(harness.generated).toHaveLength(1);
+    expect(harness.synthetic).toHaveLength(1);
+    expect(harness.state()).toMatchObject({
+      lastCheck: {
+        pass: false,
+        issues: [expect.stringContaining("`## Requirements`")],
+      },
+    });
+
+    // Same plan content under a new user turn reuses the cached length issue.
+    await harness.prompt();
+    await harness.idle();
+    expect(harness.generated).toHaveLength(1);
+    expect(harness.synthetic).toHaveLength(2);
+    expect(harness.synthetic[1].text).toContain("`## Requirements`");
   });
 });

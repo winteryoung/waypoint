@@ -12,6 +12,7 @@ import {
   checkPlanContract,
   planJudgeSections,
   planNeedsSemanticCheck,
+  planSectionSizeIssues,
 } from "../workflow/plan-contract.ts";
 import {
   PLAN_DISCUSSION_STATUS,
@@ -201,7 +202,7 @@ async function resolveIdleIssues(
     return { lastCheck: cached, issues: [...cached.issues] };
   }
 
-  const issues = checkPlanContract(planText);
+  const issues = [...checkPlanContract(planText), ...planSectionSizeIssues(planText)];
   if (planNeedsSemanticCheck(planText)) {
     try {
       const verdict = await judgePlan(

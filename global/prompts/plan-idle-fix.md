@@ -8,3 +8,5 @@ The automatic plan check has a follow-up for your current task's plan.
 <details>
 
 <instruction>
+
+<guidance>

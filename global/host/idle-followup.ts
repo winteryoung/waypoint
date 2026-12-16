@@ -52,6 +52,7 @@ async function sendPlanFollowUp(
   memoryAbsolute: string,
   details: string,
   instruction: string,
+  guidance = "",
 ): Promise<boolean> {
   try {
     const template = await readPrompt("plan-idle-fix.md", "prompt");
@@ -60,6 +61,7 @@ async function sendPlanFollowUp(
       memory: memoryAbsolute,
       details,
       instruction,
+      guidance,
     });
     await ctx.session.synthetic({
       sessionID,
@@ -100,6 +102,7 @@ export async function sendFixInstruction(
       "3. Do not modify other files, do not run workflow commands, and do not call `waypoint_message`.",
       "4. Reply briefly with what you changed, then wait for the automatic re-check.",
     ].join("\n"),
+    "When a section is over the length limit, keep only its acceptance-checkable conditions (Requirements) or the skeleton of the change (Approach). Move reasons, rejected options, implementation details, and test enumerations into the memory file above. Do not delete acceptance conditions that still belong to this task.",
   );
 }
 

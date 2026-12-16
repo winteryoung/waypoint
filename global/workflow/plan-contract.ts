@@ -365,6 +365,25 @@ function sectionSize(body: string): number {
   return stripComments(body).replace(/\s+/g, " ").trim().length;
 }
 
+/** Mechanical length issues for oversized Requirements or Approach sections. */
+export function planSectionSizeIssues(plan: string): string[] {
+  const sections = planJudgeSections(plan);
+  const issues: string[] = [];
+  const entries = [
+    ["Requirements", sections.requirements],
+    ["Approach", sections.approach],
+  ] as const;
+  for (const [name, body] of entries) {
+    const size = sectionSize(body);
+    if (size >= PLAN_SECTION_SIZE_SIGNAL) {
+      issues.push(
+        `Section \`## ${name}\` is too long: ${size} visible characters, at or above the ${PLAN_SECTION_SIZE_SIGNAL}-character limit; compress it below ${PLAN_SECTION_SIZE_SIGNAL} characters.`,
+      );
+    }
+  }
+  return issues;
+}
+
 /** Whether Requirements or Approach reaches the size signal that warrants the semantic call. */
 export function planNeedsSemanticCheck(plan: string): boolean {
   const sections = planJudgeSections(plan);

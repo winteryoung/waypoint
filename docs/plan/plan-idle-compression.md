@@ -2,7 +2,7 @@
 
 > Memory: `docs/memory/plan-idle-compression.md`
 
-> Workflow status: Discussing
+> Workflow status: Implementation approved
 > Review baseline: 52d7aa1853fe53018f69ecb9226da7bed08445ab
 
 ## Goal
@@ -11,9 +11,7 @@
 
 ## Open decisions
 
-1. **达到修正轮数上限后的用户可见反馈**
-   - A：发送一条说明消息，列出仍未解决的问题并提示人工处理。
-   - B：不发送，保持静默清除修正链的当前行为。
+- None
 
 ## Requirements
 
@@ -40,6 +38,8 @@
 | 1 | 调整 800 阈值数值或自动修正 1 轮上限 |
 | 2 | 改动 idle 触发钩子、命令交接或 `session.deleted` 清理逻辑 |
 | 3 | 调整 plan review 或其他命令的校验规则 |
+| 4 | 达到 1 轮上限后向用户发送停止说明（保持静默清除修正链） |
+| 5 | 给语义 judge 增加 memory 输入或新的判定标准（judge 仍只判章节职责） |
 
 **Touch points**
 
@@ -55,4 +55,4 @@
 
 ## Follow-ups
 
-- None
+- `experimental.idle` 等实验性 API 失效时的可观测性（启动自检、可见告警或版本绑定）

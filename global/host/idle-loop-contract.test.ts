@@ -9,6 +9,7 @@ import {
   planJudgeContract,
   planJudgeSections,
   planNeedsSemanticCheck,
+  planSectionSizeIssues,
 } from "../workflow/plan-contract.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -233,6 +234,30 @@ describe("plan contract checks", () => {
       approach: "Approach token.",
     });
     expect(JSON.stringify(sections)).not.toContain("Workflow status");
+  });
+
+  it("reports length issues at the 800 boundary for one or both sections", () => {
+    expect(planSectionSizeIssues(makePlan())).toEqual([]);
+    expect(
+      planSectionSizeIssues(makePlan({ requirements: "a".repeat(799) })),
+    ).toEqual([]);
+
+    const requirementAtLimit = planSectionSizeIssues(
+      makePlan({ requirements: "a".repeat(800) }),
+    );
+    expect(requirementAtLimit).toHaveLength(1);
+    expect(requirementAtLimit[0]).toContain("`## Requirements`");
+    expect(requirementAtLimit[0]).toContain("800 visible characters");
+    expect(requirementAtLimit[0]).toContain("compress it below 800 characters");
+
+    const both = planSectionSizeIssues(
+      makePlan({ requirements: "a".repeat(900), approach: "b".repeat(850) }),
+    );
+    expect(both).toHaveLength(2);
+    expect(both[0]).toContain("`## Requirements`");
+    expect(both[0]).toContain("900 visible characters");
+    expect(both[1]).toContain("`## Approach`");
+    expect(both[1]).toContain("850 visible characters");
   });
 
   it("reuses only the Requirements and Approach responsibilities from the plan conventions", async () => {
