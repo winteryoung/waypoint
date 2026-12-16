@@ -234,7 +234,10 @@ describe("startTask", () => {
     await execute(TASK);
 
     expect(compacted).toEqual([]);
-    expect(stored.map(([key]) => key)).toEqual(["active/ses_test"]);
+    expect(stored.map(([key]) => key)).toEqual([
+      "active/ses_test",
+      "idle/ses_test",
+    ]);
     expect(synthetic).toHaveLength(1);
     expect(synthetic[0].delivery).toBe(delivery);
     expect(fs.existsSync(path.join(root, PLAN))).toBe(true);
@@ -260,8 +263,8 @@ describe("startTask", () => {
       task: TASK,
       command: "plan-start",
     });
-    // Activation marker → compaction marker → compaction → handoff.
-    expect(harness.order).toEqual(["set", "set", "compact", "synthetic"]);
+    // Activation marker → compaction marker → compaction → handoff → idle handoff marker.
+    expect(harness.order).toEqual(["set", "set", "compact", "synthetic", "set"]);
     expect(harness.compacted).toEqual([
       { sessionID: "ses_test", delivery: "queue" },
     ]);
@@ -297,8 +300,11 @@ describe("startTask", () => {
 
     expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(templatePlan());
     expect(harness.compacted).toEqual([]);
-    expect(harness.stored.map(([key]) => key)).toEqual(["active/ses_test"]);
-    expect(harness.order).toEqual(["set", "synthetic"]);
+    expect(harness.stored.map(([key]) => key)).toEqual([
+      "active/ses_test",
+      "idle/ses_test",
+    ]);
+    expect(harness.order).toEqual(["set", "synthetic", "set"]);
     expect(harness.synthetic).toHaveLength(1);
     expect(harness.synthetic[0].delivery).toBe("queue");
   });
@@ -370,7 +376,7 @@ describe("startTask", () => {
     );
     expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe("# Memory\n");
     expect(harness.compacted).toEqual([]);
-    expect(harness.order).toEqual(["set", "synthetic"]);
+    expect(harness.order).toEqual(["set", "synthetic", "set"]);
     expect(harness.synthetic[0].delivery).toBe(harness.delivery);
   });
 
@@ -389,6 +395,7 @@ describe("startTask", () => {
     expect(harness.stored.map(([key]) => key)).toEqual([
       "active/ses_test",
       "compaction/ses_test",
+      "idle/ses_test",
     ]);
     expect(harness.synthetic).toHaveLength(1);
     expect(harness.compacted).toHaveLength(1);
@@ -408,6 +415,7 @@ describe("startTask", () => {
     expect(harness.stored.map(([key]) => key)).toEqual([
       "active/ses_test",
       "compaction/ses_test",
+      "idle/ses_test",
     ]);
     expect(harness.synthetic).toHaveLength(1);
   });
@@ -425,6 +433,7 @@ describe("startTask", () => {
     expect(harness.stored.map(([key]) => key)).toEqual([
       "active/ses_test",
       "compaction/ses_test",
+      "idle/ses_test",
     ]);
     expect(harness.synthetic).toHaveLength(1);
   });

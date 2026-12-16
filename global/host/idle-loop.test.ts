@@ -210,11 +210,11 @@ async function makeHarness(options: HarnessOptions = {}) {
     generated,
     generateHook,
     subscribeOptions: () => subscribeOptions,
-    prompt: (sessionID = MAIN_SESSION) =>
+    prompt: (sessionID = MAIN_SESSION, text = "hello") =>
       promptHook!({
         sessionID,
         messageID: "msg_1",
-        prompt: { text: "hello" },
+        prompt: { text },
         delivery: { kind: "queue" },
       }),
     idle: (sessionID = MAIN_SESSION) => handleSessionIdle(ctx, sessionID),
@@ -656,22 +656,98 @@ describe("idle plan check loop", () => {
       harness.ctx,
       "demo",
       "Demo command",
-      async () => {},
+      async (commandCtx) => {
+        await commandCtx.session.synthetic({
+          sessionID: MAIN_SESSION,
+          text: "Waypoint handoff prompt",
+          resume: true,
+          delivery: "queue",
+        });
+      },
     );
     await command.execute({
       sessionID: MAIN_SESSION,
       prompt: { text: "" },
       delivery: "queue",
     });
+    harness.synthetic.length = 0;
     // A prompt event caused by the command handoff itself is ignored as well.
-    await harness.prompt();
+    await harness.prompt(MAIN_SESSION, "Waypoint handoff prompt");
 
     await harness.idle();
     expect(harness.synthetic).toEqual([]);
+    expect((harness.state() as { handoff?: unknown }).handoff).toBeUndefined();
 
-    await harness.prompt();
+    await harness.prompt(MAIN_SESSION, "real user message");
     await harness.idle();
     expect(harness.synthetic).toHaveLength(1);
+  });
+
+  it("recovers on the next user turn when the handoff idle event is lost", async () => {
+    await writePlan(makePlan({ goal: "<one-sentence goal>" }));
+    const harness = await makeHarness({ active: marker() });
+
+    const command = makeCommand(
+      harness.ctx,
+      "demo",
+      "Demo command",
+      async (commandCtx) => {
+        await commandCtx.session.synthetic({
+          sessionID: MAIN_SESSION,
+          text: "Waypoint handoff prompt",
+          resume: true,
+          delivery: "queue",
+        });
+      },
+    );
+    await command.execute({
+      sessionID: MAIN_SESSION,
+      prompt: { text: "" },
+      delivery: "queue",
+    });
+    harness.synthetic.length = 0;
+    // The handoff idle is lost; the next real user prompt must restore the check.
+    await harness.prompt(MAIN_SESSION, "what should we decide next?");
+    expect(harness.state()).toMatchObject({ userTurn: true });
+    await harness.idle();
+    expect(harness.synthetic).toHaveLength(1);
+  });
+
+  it("shares persistent handoff suppression across a plugin reload or second instance", async () => {
+    const storage = new Map<string, unknown>();
+    await writePlan(makePlan({ goal: "<one-sentence goal>" }));
+    const first = await makeHarness({ active: marker(), storage });
+    const command = makeCommand(
+      first.ctx,
+      "demo",
+      "Demo command",
+      async (commandCtx) => {
+        await commandCtx.session.synthetic({
+          sessionID: MAIN_SESSION,
+          text: "Waypoint handoff prompt",
+          resume: true,
+          delivery: "queue",
+        });
+      },
+    );
+    await command.execute({
+      sessionID: MAIN_SESSION,
+      prompt: { text: "" },
+      delivery: "queue",
+    });
+    first.synthetic.length = 0;
+
+    const second = await makeHarness({ active: marker(), storage });
+    await second.prompt(MAIN_SESSION, "Waypoint handoff prompt");
+    await second.idle();
+    expect(second.synthetic).toEqual([]);
+
+    // Another reloaded instance still honors and then clears the suppression.
+    await first.prompt(MAIN_SESSION, "Waypoint handoff prompt");
+    const third = await makeHarness({ active: marker(), storage });
+    await third.prompt(MAIN_SESSION, "real user message");
+    await third.idle();
+    expect(third.synthetic).toHaveLength(1);
   });
 
   it("continues an already-started fix chain across a command handoff", async () => {

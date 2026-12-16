@@ -23,7 +23,9 @@ import {
   locateStatus,
 } from "../workflow/status.ts";
 import { targetFromMarker } from "../workflow/tasks.ts";
+import type { Target } from "../lib/paths.ts";
 import { readExisting, resolveProjectRoot, storageKey } from "./session.ts";
+import type { SyntheticInput } from "./session.ts";
 
 export const IDLE_STORAGE_PREFIX = "idle/";
 export const MAX_AUTO_FIX_ROUNDS = 2;
@@ -31,6 +33,8 @@ export const IDLE_FIX_DESCRIPTION = "Waypoint plan contract check";
 export const IDLE_DISCUSS_DESCRIPTION = "Waypoint discussion plan check";
 /** Marks the judge request so the generate hook can isolate it from the session transcript. */
 export const PLAN_JUDGE_MARKER = "<!-- waypoint-idle-plan-judge -->";
+/** Upper bound on synthetic prompt hashes remembered for one command handoff. */
+const MAX_HANDOFF_PROMPT_HASHES = 8;
 
 /** Session-scoped storage key for the idle-turn marker and automatic fix state. */
 export function idleKey(sessionID: string): string {
@@ -49,6 +53,11 @@ type IdleLastCheck = {
   issues: string[];
 };
 
+type IdleHandoff = {
+  suppressIdle: boolean;
+  syntheticHashes: string[];
+};
+
 type IdleState = {
   userTurn: boolean;
   turn?: number;
@@ -56,7 +65,16 @@ type IdleState = {
   confirmSentTurn?: number;
   chain?: IdleChain;
   lastCheck?: IdleLastCheck;
+  handoff?: IdleHandoff;
 };
+
+function emptyHandoff(): IdleHandoff {
+  return { suppressIdle: false, syntheticHashes: [] };
+}
+
+function isEmptyHandoff(handoff: IdleHandoff): boolean {
+  return !handoff.suppressIdle && handoff.syntheticHashes.length === 0;
+}
 
 type TurnFields = Pick<IdleState, "turn" | "turnPlanHash" | "confirmSentTurn">;
 
@@ -82,60 +100,72 @@ function parseTurnFields(record: Record<string, unknown>): TurnFields {
   return fields;
 }
 
-function parseIdleState(value: unknown): IdleState {
-  const empty: IdleState = { userTurn: false };
-  if (typeof value !== "object" || value === null) return empty;
+function parseChain(value: unknown): IdleChain | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const chain = value as { task?: unknown; planHash?: unknown; rounds?: unknown };
+  if (
+    typeof chain.task !== "string" ||
+    chain.task.length === 0 ||
+    typeof chain.planHash !== "string" ||
+    chain.planHash.length === 0 ||
+    typeof chain.rounds !== "number" ||
+    !Number.isInteger(chain.rounds) ||
+    chain.rounds < 1
+  ) {
+    return undefined;
+  }
+  return { task: chain.task, planHash: chain.planHash, rounds: chain.rounds };
+}
 
+function parseLastCheck(value: unknown): IdleLastCheck | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const lastCheck = value as { planHash?: unknown; pass?: unknown; issues?: unknown };
+  if (
+    typeof lastCheck.planHash !== "string" ||
+    lastCheck.planHash.length === 0 ||
+    typeof lastCheck.pass !== "boolean" ||
+    !Array.isArray(lastCheck.issues) ||
+    !lastCheck.issues.every((issue) => typeof issue === "string")
+  ) {
+    return undefined;
+  }
+  return {
+    planHash: lastCheck.planHash,
+    pass: lastCheck.pass,
+    issues: [...(lastCheck.issues as string[])],
+  };
+}
+
+function parseHandoff(value: unknown): IdleHandoff | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const handoff = value as { suppressIdle?: unknown; syntheticHashes?: unknown };
+  const hashes = handoff.syntheticHashes;
+  if (
+    typeof handoff.suppressIdle !== "boolean" ||
+    !Array.isArray(hashes) ||
+    !hashes.every((hash) => typeof hash === "string")
+  ) {
+    return undefined;
+  }
+  return {
+    suppressIdle: handoff.suppressIdle,
+    syntheticHashes: [...(hashes as string[])],
+  };
+}
+
+function parseIdleState(value: unknown): IdleState {
+  if (typeof value !== "object" || value === null) return { userTurn: false };
   const record = value as Record<string, unknown>;
   const state: IdleState = {
     userTurn: record.userTurn === true,
     ...parseTurnFields(record),
   };
-
-  if (typeof record.chain === "object" && record.chain !== null) {
-    const chain = record.chain as {
-      task?: unknown;
-      planHash?: unknown;
-      rounds?: unknown;
-    };
-    if (
-      typeof chain.task === "string" &&
-      chain.task.length > 0 &&
-      typeof chain.planHash === "string" &&
-      chain.planHash.length > 0 &&
-      typeof chain.rounds === "number" &&
-      Number.isInteger(chain.rounds) &&
-      chain.rounds >= 1
-    ) {
-      state.chain = {
-        task: chain.task,
-        planHash: chain.planHash,
-        rounds: chain.rounds,
-      };
-    }
-  }
-
-  if (typeof record.lastCheck === "object" && record.lastCheck !== null) {
-    const lastCheck = record.lastCheck as {
-      planHash?: unknown;
-      pass?: unknown;
-      issues?: unknown;
-    };
-    if (
-      typeof lastCheck.planHash === "string" &&
-      lastCheck.planHash.length > 0 &&
-      typeof lastCheck.pass === "boolean" &&
-      Array.isArray(lastCheck.issues) &&
-      lastCheck.issues.every((issue) => typeof issue === "string")
-    ) {
-      state.lastCheck = {
-        planHash: lastCheck.planHash,
-        pass: lastCheck.pass,
-        issues: [...(lastCheck.issues as string[])],
-      };
-    }
-  }
-
+  const chain = parseChain(record.chain);
+  if (chain !== undefined) state.chain = chain;
+  const lastCheck = parseLastCheck(record.lastCheck);
+  if (lastCheck !== undefined) state.lastCheck = lastCheck;
+  const handoff = parseHandoff(record.handoff);
+  if (handoff !== undefined) state.handoff = handoff;
   return state;
 }
 
@@ -146,6 +176,7 @@ type SerializedIdleState = {
   confirmSentTurn?: number;
   chain?: { task: string; planHash: string; rounds: number };
   lastCheck?: { planHash: string; pass: boolean; issues: string[] };
+  handoff?: { suppressIdle: boolean; syntheticHashes: string[] };
 };
 
 function serializeState(state: IdleState): SerializedIdleState {
@@ -156,17 +187,19 @@ function serializeState(state: IdleState): SerializedIdleState {
     payload.confirmSentTurn = state.confirmSentTurn;
   }
   if (state.chain !== undefined) {
-    payload.chain = {
-      task: state.chain.task,
-      planHash: state.chain.planHash,
-      rounds: state.chain.rounds,
-    };
+    payload.chain = { ...state.chain };
   }
   if (state.lastCheck !== undefined) {
     payload.lastCheck = {
       planHash: state.lastCheck.planHash,
       pass: state.lastCheck.pass,
       issues: [...state.lastCheck.issues],
+    };
+  }
+  if (state.handoff !== undefined) {
+    payload.handoff = {
+      suppressIdle: state.handoff.suppressIdle,
+      syntheticHashes: [...state.handoff.syntheticHashes],
     };
   }
   return payload;
@@ -204,34 +237,98 @@ async function writeIdleState(
   }
 }
 
-/**
- * In-memory markers shared by the command wrapper, the prompt hook and the
- * `session.idle` listener. A command triggered handoff explicitly suppresses
- * the next idle check; a real user prompt clears that suppression.
- */
-const commandExecutionCounts = new Map<string, number>();
-const suppressedIdleSessions = new Set<string>();
+function withoutHandoff(state: IdleState): IdleState {
+  const copy: IdleState = { ...state };
+  delete copy.handoff;
+  return copy;
+}
+
+async function updateHandoff(
+  ctx: Plugin.Context,
+  sessionID: string,
+  update: (handoff: IdleHandoff) => IdleHandoff | undefined,
+): Promise<void> {
+  const state = await readIdleState(ctx, sessionID);
+  if (state === undefined) return;
+  const next = update(state.handoff ?? emptyHandoff());
+  const nextState = withoutHandoff(state);
+  if (next !== undefined && !isEmptyHandoff(next)) nextState.handoff = next;
+  await writeIdleState(ctx, sessionID, nextState);
+}
+
+/** In-flight command executions in this process; prompt events during them are ignored. */
+const runningCommands = new Map<string, number>();
+
+function enterRunningCommand(sessionID: string): void {
+  runningCommands.set(sessionID, (runningCommands.get(sessionID) ?? 0) + 1);
+}
+
+function leaveRunningCommand(sessionID: string): void {
+  const remaining = (runningCommands.get(sessionID) ?? 1) - 1;
+  if (remaining <= 0) runningCommands.delete(sessionID);
+  else runningCommands.set(sessionID, remaining);
+}
+
+function withSyntheticRecording(
+  ctx: Plugin.Context,
+  hashes: string[],
+): Plugin.Context {
+  const session = new Proxy(ctx.session, {
+    get(target, prop) {
+      if (prop === "synthetic") {
+        return async (input: SyntheticInput) => {
+          hashes.push(planHashOf(input.text));
+          return target.synthetic(input);
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return new Proxy(ctx, {
+    get(target, prop) {
+      if (prop === "session") return session;
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+export type CommandHandoff = {
+  ctx: Plugin.Context;
+  end: (succeeded: boolean) => Promise<void>;
+};
 
 /**
  * Mark a waypoint command execution: while it runs, prompt events do not count
- * as user turns, and a successful command leaves the next idle check suppressed
- * so its handoff cannot start the automatic fix loop.
+ * as user turns. A successful command persists the handoff suppression and the
+ * content hashes of the synthetic prompts it sent, so the handoff turn's prompt
+ * and idle events can be ignored across a reload; a failed command writes
+ * nothing and leaves no suppression behind.
  */
-export function beginCommandHandoff(sessionID: string): (succeeded: boolean) => void {
-  suppressedIdleSessions.add(sessionID);
-  commandExecutionCounts.set(
-    sessionID,
-    (commandExecutionCounts.get(sessionID) ?? 0) + 1,
-  );
+export async function beginCommandHandoff(
+  ctx: Plugin.Context,
+  sessionID: string,
+): Promise<CommandHandoff> {
+  enterRunningCommand(sessionID);
+  const hashes: string[] = [];
   let ended = false;
 
-  return (succeeded: boolean) => {
-    if (ended) return;
-    ended = true;
-    if (!succeeded) suppressedIdleSessions.delete(sessionID);
-    const remaining = (commandExecutionCounts.get(sessionID) ?? 1) - 1;
-    if (remaining <= 0) commandExecutionCounts.delete(sessionID);
-    else commandExecutionCounts.set(sessionID, remaining);
+  return {
+    ctx: withSyntheticRecording(ctx, hashes),
+    end: async (succeeded: boolean) => {
+      if (ended) return;
+      ended = true;
+      leaveRunningCommand(sessionID);
+      if (!succeeded) return;
+      const syntheticHashes = [...new Set(hashes)].slice(
+        -MAX_HANDOFF_PROMPT_HASHES,
+      );
+      await updateHandoff(ctx, sessionID, () => ({
+        suppressIdle: true,
+        syntheticHashes,
+      }));
+    },
   };
 }
 
@@ -403,28 +500,29 @@ async function confirmDiscussionIfNeeded(
   return true;
 }
 
-/**
- * Handle one `session.idle` event. Only a main session with an active task in
- * `Discussing` is checked; everything else clears pending markers without
- * writing to the session.
- */
-export async function handleSessionIdle(
+type ActiveTargetLoad =
+  | { kind: "abort" }
+  | { kind: "clear" }
+  | { kind: "ready"; target: Target };
+
+type IdlePreparation =
+  | { kind: "abort" }
+  | { kind: "clear" }
+  | { kind: "unchanged" }
+  | {
+      kind: "ready";
+      target: Target;
+      planText: string;
+      planHash: string;
+      chain?: IdleChain;
+    };
+
+type IdleIssuesResult = { lastCheck: IdleLastCheck; issues: string[] };
+
+async function loadActiveTarget(
   ctx: Plugin.Context,
   sessionID: string,
-): Promise<void> {
-  if (suppressedIdleSessions.delete(sessionID)) {
-    const state = await readIdleState(ctx, sessionID);
-    if (state === undefined || state.chain === undefined || state.userTurn) {
-      if (state !== undefined) await clearPendingState(ctx, sessionID, state);
-      return;
-    }
-    // An already-started fix chain continues from its stored state.
-  }
-
-  const state = await readIdleState(ctx, sessionID);
-  if (state === undefined) return;
-  if (!state.userTurn && state.chain === undefined) return;
-
+): Promise<ActiveTargetLoad> {
   let session: { parentID?: unknown } | undefined;
   try {
     session = await ctx.session.get({ sessionID });
@@ -433,11 +531,10 @@ export async function handleSessionIdle(
       `[${PLUGIN_ID}] failed to read the session before the idle plan check (session ${sessionID}):`,
       error,
     );
-    return;
+    return { kind: "abort" };
   }
   if (typeof session?.parentID === "string" && session.parentID.length > 0) {
-    await clearPendingState(ctx, sessionID, state);
-    return;
+    return { kind: "clear" };
   }
 
   let active: unknown;
@@ -448,12 +545,9 @@ export async function handleSessionIdle(
       `[${PLUGIN_ID}] failed to read the activation marker before the idle plan check (session ${sessionID}):`,
       error,
     );
-    return;
+    return { kind: "abort" };
   }
-  if (active === undefined || active === null) {
-    await clearPendingState(ctx, sessionID, state);
-    return;
-  }
+  if (active === undefined || active === null) return { kind: "clear" };
 
   let projectRoot: string;
   try {
@@ -463,98 +557,110 @@ export async function handleSessionIdle(
       `[${PLUGIN_ID}] failed to resolve the project root before the idle plan check (session ${sessionID}):`,
       error,
     );
-    return;
+    return { kind: "abort" };
   }
-
   const target = targetFromMarker(projectRoot, active);
-  if (target === undefined) {
-    await clearPendingState(ctx, sessionID, state);
-    return;
-  }
+  return target === undefined ? { kind: "clear" } : { kind: "ready", target };
+}
+
+async function prepareIdlePlan(
+  ctx: Plugin.Context,
+  sessionID: string,
+  state: IdleState,
+): Promise<IdlePreparation> {
+  const loaded = await loadActiveTarget(ctx, sessionID);
+  if (loaded.kind === "abort" || loaded.kind === "clear") return loaded;
 
   let planText: string | undefined;
   try {
-    planText = await readExisting(target.planAbsolute, "plan");
+    planText = await readExisting(loaded.target.planAbsolute, "plan");
   } catch (error) {
     console.error(
       `[${PLUGIN_ID}] failed to read the plan for the idle plan check (session ${sessionID}):`,
       error,
     );
-    return;
+    return { kind: "abort" };
   }
-  if (planText === undefined) {
-    await clearPendingState(ctx, sessionID, state);
-    return;
-  }
-
+  if (planText === undefined) return { kind: "clear" };
   if (locateStatus(planText)?.status !== PLAN_DISCUSSION_STATUS) {
-    await clearPendingState(ctx, sessionID, state);
-    return;
+    return { kind: "clear" };
   }
 
   const planHash = planHashOf(planText);
   const chain =
     state.userTurn === false &&
     state.chain !== undefined &&
-    state.chain.task === target.task
+    state.chain.task === loaded.target.task
       ? state.chain
       : undefined;
   if (
     state.userTurn === false &&
     state.chain !== undefined &&
-    state.chain.task !== target.task
+    state.chain.task !== loaded.target.task
   ) {
-    await clearPendingState(ctx, sessionID, state);
-    return;
+    return { kind: "clear" };
   }
-
-  // The model did not modify the plan since the last automatic fix round: stop the chain.
   if (chain !== undefined && chain.planHash === planHash) {
-    await writeIdleState(ctx, sessionID, {
-      userTurn: false,
-      lastCheck: state.lastCheck,
-    });
-    return;
+    return { kind: "unchanged" };
+  }
+  return {
+    kind: "ready",
+    target: loaded.target,
+    planText,
+    planHash,
+    chain,
+  };
+}
+
+async function resolveIdleIssues(
+  ctx: Plugin.Context,
+  sessionID: string,
+  state: IdleState,
+  planText: string,
+  planHash: string,
+): Promise<IdleIssuesResult | undefined> {
+  const cached = state.lastCheck;
+  if (cached !== undefined && cached.planHash === planHash) {
+    return { lastCheck: cached, issues: [...cached.issues] };
   }
 
-  let lastCheck = state.lastCheck;
-  let issues: string[];
-
-  if (lastCheck !== undefined && lastCheck.planHash === planHash) {
-    issues = [...lastCheck.issues];
-  } else {
-    issues = checkPlanContract(planText);
-    if (planNeedsSemanticCheck(planText)) {
-      try {
-        const verdict = await judgePlan(
-          ctx,
-          sessionID,
-          planJudgeSections(planText),
-        );
-        if (!verdict.pass) {
-          issues.push(`Semantic contract: ${verdict.feedback}`);
-        }
-      } catch (error) {
-        console.error(
-          `[${PLUGIN_ID}] semantic plan check failed (session ${sessionID}):`,
-          error,
-        );
-        if (issues.length === 0) {
-          await writeIdleState(ctx, sessionID, {
-            userTurn: false,
-            lastCheck: state.lastCheck,
-          });
-          return;
-        }
+  const issues = checkPlanContract(planText);
+  if (planNeedsSemanticCheck(planText)) {
+    try {
+      const verdict = await judgePlan(
+        ctx,
+        sessionID,
+        planJudgeSections(planText),
+      );
+      if (!verdict.pass) {
+        issues.push(`Semantic contract: ${verdict.feedback}`);
       }
+    } catch (error) {
+      console.error(
+        `[${PLUGIN_ID}] semantic plan check failed (session ${sessionID}):`,
+        error,
+      );
+      if (issues.length === 0) return undefined;
     }
-    lastCheck = {
-      planHash,
-      pass: issues.length === 0,
-      issues,
-    };
   }
+  const lastCheck: IdleLastCheck = {
+    planHash,
+    pass: issues.length === 0,
+    issues,
+  };
+  return { lastCheck, issues };
+}
 
+async function applyIdleCheck(
+  ctx: Plugin.Context,
+  sessionID: string,
+  state: IdleState,
+  target: Target,
+  planHash: string,
+  chain: IdleChain | undefined,
+  result: IdleIssuesResult,
+): Promise<void> {
+  const { issues, lastCheck } = result;
   if (issues.length === 0) {
     const handled = await confirmDiscussionIfNeeded(
       ctx,
@@ -598,6 +704,69 @@ export async function handleSessionIdle(
   );
 }
 
+async function clearHandoffSuppression(
+  ctx: Plugin.Context,
+  sessionID: string,
+  state: IdleState,
+): Promise<void> {
+  await writeIdleState(ctx, sessionID, withoutHandoff(state));
+}
+
+/**
+ * Handle one `session.idle` event. Only a main session with an active task in
+ * `Discussing` is checked; everything else clears pending markers without
+ * writing to the session.
+ */
+export async function handleSessionIdle(
+  ctx: Plugin.Context,
+  sessionID: string,
+): Promise<void> {
+  if ((runningCommands.get(sessionID) ?? 0) > 0) return;
+  const state = await readIdleState(ctx, sessionID);
+  if (state === undefined) return;
+  const handoff = state.handoff;
+  if (handoff?.suppressIdle === true) {
+    const keepChain = state.userTurn === false && state.chain !== undefined;
+    await clearHandoffSuppression(ctx, sessionID, state);
+    if (!keepChain) {
+      await clearPendingState(ctx, sessionID, state);
+      return;
+    }
+    // An already-started fix chain continues from its stored state.
+  }
+  if (!state.userTurn && state.chain === undefined) return;
+
+  const prepared = await prepareIdlePlan(ctx, sessionID, state);
+  if (prepared.kind === "abort") return;
+  if (prepared.kind !== "ready") {
+    await clearPendingState(ctx, sessionID, state);
+    return;
+  }
+  const result = await resolveIdleIssues(
+    ctx,
+    sessionID,
+    state,
+    prepared.planText,
+    prepared.planHash,
+  );
+  if (result === undefined) {
+    await writeIdleState(ctx, sessionID, {
+      userTurn: false,
+      lastCheck: state.lastCheck,
+    });
+    return;
+  }
+  await applyIdleCheck(
+    ctx,
+    sessionID,
+    state,
+    prepared.target,
+    prepared.planHash,
+    prepared.chain,
+    result,
+  );
+}
+
 function messageContainsJudgeMarker(message: unknown): boolean {
   if (typeof message !== "object" || message === null) return false;
   const content = (message as { content?: unknown }).content;
@@ -632,6 +801,69 @@ async function planHashAtUserTurn(
   }
 }
 
+async function readActiveForPrompt(
+  ctx: Plugin.Context,
+  sessionID: string,
+): Promise<{ active: unknown } | undefined> {
+  let active: unknown;
+  try {
+    active = await ctx.storage.get(storageKey(sessionID));
+  } catch (error) {
+    console.error(
+      `[${PLUGIN_ID}] failed to read the activation marker for the idle plan check (session ${sessionID}):`,
+      error,
+    );
+    return undefined;
+  }
+  if (active === undefined || active === null) return undefined;
+  return { active };
+}
+
+async function recordUserTurn(
+  ctx: Plugin.Context,
+  sessionID: string,
+  state: IdleState,
+  active: unknown,
+): Promise<void> {
+  const turn = (state.turn ?? 0) + 1;
+  const turnPlanHash = await planHashAtUserTurn(ctx, sessionID, active);
+  await writeIdleState(ctx, sessionID, {
+    userTurn: true,
+    turn,
+    turnPlanHash,
+    lastCheck: state.lastCheck,
+  });
+}
+
+/**
+ * A prompt event is ignored while its command is running or when it matches a
+ * synthetic handoff prompt recorded by that command. Any other prompt is a real
+ * user turn: leftover handoff suppression is cleared and the turn is recorded.
+ */
+async function handlePromptEvent(
+  ctx: Plugin.Context,
+  sessionID: string,
+  text: string,
+): Promise<void> {
+  if ((runningCommands.get(sessionID) ?? 0) > 0) return;
+  const state = await readIdleState(ctx, sessionID);
+  if (state === undefined) return;
+  const handoff = state.handoff;
+  const promptHash = planHashOf(text);
+  if (
+    handoff?.suppressIdle === true &&
+    handoff.syntheticHashes.includes(promptHash)
+  ) {
+    return;
+  }
+  if (handoff?.suppressIdle === true) {
+    await clearHandoffSuppression(ctx, sessionID, state);
+  }
+  const marker = await readActiveForPrompt(ctx, sessionID);
+  if (marker === undefined) return;
+  await recordUserTurn(ctx, sessionID, state, marker.active);
+}
+
 /**
  * The `prompt` hook marks real user turns and clears command suppression; the
  * `generate` hook isolates the semantic judge request from the session context
@@ -639,35 +871,7 @@ async function planHashAtUserTurn(
  */
 export async function registerIdleLoop(ctx: Plugin.Context): Promise<void> {
   await ctx.session.hook("prompt", async (event) => {
-    const { sessionID } = event;
-    if (
-      (commandExecutionCounts.get(sessionID) ?? 0) > 0 ||
-      suppressedIdleSessions.has(sessionID)
-    ) {
-      return;
-    }
-
-    let active: unknown;
-    try {
-      active = await ctx.storage.get(storageKey(sessionID));
-    } catch (error) {
-      console.error(
-        `[${PLUGIN_ID}] failed to read the activation marker for the idle plan check (session ${sessionID}):`,
-        error,
-      );
-      return;
-    }
-    if (active === undefined || active === null) return;
-
-    const state = (await readIdleState(ctx, sessionID)) ?? { userTurn: false };
-    const turn = (state.turn ?? 0) + 1;
-    const turnPlanHash = await planHashAtUserTurn(ctx, sessionID, active);
-    await writeIdleState(ctx, sessionID, {
-      userTurn: true,
-      turn,
-      turnPlanHash,
-      lastCheck: state.lastCheck,
-    });
+    await handlePromptEvent(ctx, event.sessionID, event.prompt.text);
   });
 
   await ctx.session.hook("generate", async (event) => {
@@ -693,8 +897,6 @@ export function startIdleLoopWatch(ctx: Plugin.Context): () => void {
         if (typeof sessionID !== "string") continue;
 
         if (event.type === "session.deleted") {
-          suppressedIdleSessions.delete(sessionID);
-          commandExecutionCounts.delete(sessionID);
           try {
             await ctx.storage.remove(idleKey(sessionID));
           } catch (error) {

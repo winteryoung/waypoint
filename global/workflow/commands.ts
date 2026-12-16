@@ -848,15 +848,15 @@ export function makeCommand(
     name,
     description,
     async execute(input) {
-      const endHandoff = beginCommandHandoff(input.sessionID);
+      const handoff = await beginCommandHandoff(ctx, input.sessionID);
       let succeeded = false;
       try {
-        await run(ctx, input);
+        await run(handoff.ctx, input);
         succeeded = true;
       } catch (error) {
         handleCommandFailure(name, error);
       } finally {
-        endHandoff(succeeded);
+        await handoff.end(succeeded);
       }
     },
   };
