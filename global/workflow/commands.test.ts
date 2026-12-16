@@ -178,6 +178,9 @@ describe("codeTask", () => {
     expect(synthetic[0].text).toContain(absolute(MEMORY));
     expect(synthetic[0].text).not.toContain("waypoint_message");
     expect(synthetic[0].text).not.toContain("subagent");
+    expect(synthetic[0].text).toContain("Function size rule");
+    expect(synthetic[0].text).toContain("60 lines");
+    expect(synthetic[0].text).toContain("local variables");
     // `Plan approved` already compacted before the review handoff, so `/code` keeps the session.
     expect(compacted).toEqual([]);
     expect(stored).toEqual([]);
@@ -881,6 +884,11 @@ function describeReviewCommand(config: {
       expect(text).toContain("git add");
       expect(text).toContain("Start a read-only subagent");
       expect(text).toContain(SHARED_CONCLUSION_MARKER);
+      if (config.command === "code-review") {
+        expect(text).toContain("Function size rule");
+        expect(text).toContain("60 lines");
+        expect(text).toContain("local variable count");
+      }
     });
 
     const reentryFrom = config.reentryFrom;
@@ -939,6 +947,9 @@ function describeReviewCommand(config: {
       expect(text).toContain(SHARED_CONCLUSION_MARKER);
       expect(text).not.toContain("Start a read-only subagent");
       expect(text).not.toContain("<task>");
+      if (config.command === "code-review") {
+        expect(text).not.toContain("Function size rule");
+      }
     });
 
     it("treats a repeated --fast as one flag and rejects unknown or text arguments", async () => {
@@ -1605,7 +1616,8 @@ describe("closeTask", () => {
     expect(fs.existsSync(path.join(root, MEMORY))).toBe(false);
     expect(removed).toEqual(["active/ses_test"]);
     expect(synthetic[0].text).toContain("Deleted");
-    expect(git("status", "--porcelain")).toBe("");
+    expect(git("status", "--porcelain")).toContain(` D ${PLAN}`);
+    expect(git("status", "--porcelain")).toContain(` D ${MEMORY}`);
   });
 
   it("closes a task whose status line is missing with --force", async () => {
@@ -1635,7 +1647,7 @@ describe("closeTask", () => {
 
     expect(fs.existsSync(path.join(root, PLAN))).toBe(false);
     expect(removed).toEqual(["active/ses_test"]);
-    expect(git("status", "--porcelain")).toBe("");
+    expect(git("status", "--porcelain")).toContain(` D ${PLAN}`);
   });
 
   it("still refuses --force when a section is not cleared", async () => {
@@ -1659,7 +1671,7 @@ describe("closeTask", () => {
     expect(removed).toEqual([]);
   });
 
-  it("still refuses --force when the worktree is dirty", async () => {
+  it("closes with --force when the worktree is dirty and leaves other changes alone", async () => {
     fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
     fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
     fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
@@ -1667,12 +1679,59 @@ describe("closeTask", () => {
     git("add", "-A");
     git("commit", "-q", "-m", "init");
     fs.writeFileSync(path.join(root, "untracked.txt"), "dirty\n");
+    const head = git("rev-parse", "HEAD");
+    const { ctx, input, removed, synthetic } = makeContext({
+      prompt: "--force",
+    });
+
+    await expect(closeTask(ctx, input)).resolves.toBeUndefined();
+
+    expect(fs.existsSync(path.join(root, PLAN))).toBe(false);
+    expect(fs.existsSync(path.join(root, MEMORY))).toBe(false);
+    expect(fs.readFileSync(path.join(root, "untracked.txt"), "utf8")).toBe(
+      "dirty\n",
+    );
+    expect(git("rev-parse", "HEAD")).toBe(head);
+    expect(removed).toEqual(["active/ses_test"]);
+    expect(synthetic[0].text).toContain("No commit was made");
+  });
+
+  it("reports --force as closed on a repeat even when the worktree is dirty", async () => {
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementing"));
+    fs.writeFileSync(path.join(root, MEMORY), "# Memory\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "init");
+    fs.renameSync(path.join(root, PLAN), path.join(root, "plan.bak"));
+    fs.writeFileSync(path.join(root, "untracked.txt"), "dirty\n");
+    const { ctx, input, removed, synthetic } = makeContext({
+      prompt: "--force",
+    });
+
+    await expect(closeTask(ctx, input)).resolves.toBeUndefined();
+    expect(removed).toEqual(["active/ses_test"]);
+    expect(synthetic[0].text).toContain("Recovered close with `--force`");
+    expect(fs.existsSync(path.join(root, MEMORY))).toBe(false);
+
+    const repeat = makeContext({ prompt: "--force" });
+    await expect(closeTask(repeat.ctx, repeat.input)).resolves.toBeUndefined();
+    expect(repeat.removed).toEqual(["active/ses_test"]);
+    expect(repeat.synthetic[0].text).toContain("Task already closed");
+  });
+
+  it("deletes untracked plan and memory with --force", async () => {
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.mkdirSync(path.join(root, "docs", "memory"), { recursive: true });
+    fs.writeFileSync(path.join(root, PLAN), planText("Discussing"));
+    fs.writeFileSync(path.join(root, MEMORY), "# Memory\n");
     const { ctx, input, removed } = makeContext({ prompt: "--force" });
 
-    await expect(closeTask(ctx, input)).rejects.toThrow("not clean");
+    await expect(closeTask(ctx, input)).resolves.toBeUndefined();
 
-    expect(fs.existsSync(path.join(root, PLAN))).toBe(true);
-    expect(removed).toEqual([]);
+    expect(fs.existsSync(path.join(root, PLAN))).toBe(false);
+    expect(fs.existsSync(path.join(root, MEMORY))).toBe(false);
+    expect(removed).toEqual(["active/ses_test"]);
   });
 
   it("rejects an unknown switch before deleting anything", async () => {

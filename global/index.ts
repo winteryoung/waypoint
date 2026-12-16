@@ -100,7 +100,7 @@ export default Plugin.define({
         makeCommand(
           ctx,
           CLOSE_COMMAND,
-          "Check that knowledge was captured, then have code delete plan and memory and commit, without handing off to the model; `--force` skips the status check",
+          "Check that knowledge was captured, then have code delete plan and memory and commit, without handing off to the model; `--force` skips the status check and git checks, deleting plan and memory directly without a commit",
           closeTask,
         ),
       );

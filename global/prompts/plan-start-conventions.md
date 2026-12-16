@@ -35,6 +35,7 @@
 - Status line ownership: `> Workflow status` is written only by commands and `waypoint_message` reports; the model must not edit it by hand.
 - Start decision: during the discussion, words like "implement", "do", or "change" in the user's message are not a start instruction; whether to start depends only on commands, not inferred from context.
 - Keep updating every plan section throughout the discussion: a section that still holds template placeholders is unfinished work, not a signal to wrap up.
+- When the current turn's discussion produces something to record, update the plan before replying to the user: open questions go into `## Open decisions`, settled conclusions into the matching sections; when there is nothing to record, no plan change is required.
 - Treat any plan or memory content you did not write as a human edit: never silently revert or rewrite it; confirm with the human first.
 
 ## Research routing

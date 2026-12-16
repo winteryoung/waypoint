@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  IDLE_DISCUSS_DESCRIPTION,
   IDLE_FIX_DESCRIPTION,
   MAX_AUTO_FIX_ROUNDS,
   PLAN_JUDGE_MARKER,
@@ -520,6 +521,50 @@ describe("idle plan check loop", () => {
     expect((harness.state() as { chain?: unknown }).chain).toBeUndefined();
   });
 
+  it("asks once when a Discussing turn leaves the plan unchanged", async () => {
+    await writePlan(makePlan());
+    const harness = await makeHarness({ active: marker() });
+
+    await harness.prompt();
+    await harness.idle();
+
+    expect(harness.synthetic).toHaveLength(1);
+    expect(harness.synthetic[0]).toMatchObject({
+      sessionID: MAIN_SESSION,
+      description: IDLE_DISCUSS_DESCRIPTION,
+      resume: true,
+      delivery: "queue",
+    });
+    expect(harness.synthetic[0].text).toContain(planAbsolute);
+    expect(harness.synthetic[0].text).toContain("## Open decisions");
+    expect(harness.state()).toMatchObject({
+      userTurn: false,
+      confirmSentTurn: 1,
+    });
+
+    // The model replies without changing the plan: treated as confirmed, no repeat.
+    await harness.idle();
+    expect(harness.synthetic).toHaveLength(1);
+    expect((harness.state() as { userTurn?: boolean }).userTurn).toBe(false);
+
+    // A new real user turn checks again.
+    await harness.prompt();
+    await harness.idle();
+    expect(harness.synthetic).toHaveLength(2);
+  });
+
+  it("does not ask for confirmation when the plan changed during the turn", async () => {
+    await writePlan(makePlan());
+    const harness = await makeHarness({ active: marker() });
+
+    await harness.prompt();
+    await writePlan(makePlan({ goal: "Recorded during the discussion." }));
+    await harness.idle();
+
+    expect(harness.synthetic).toEqual([]);
+    expect(harness.state()).toMatchObject({ userTurn: false });
+  });
+
   it("stops the chain when the plan passes after a fix", async () => {
     await writePlan(makePlan({ goal: "<one-sentence goal>" }));
     const harness = await makeHarness({ active: marker() });
@@ -593,6 +638,7 @@ describe("idle plan check loop", () => {
       expect((harness.state() as { lastCheck?: unknown }).lastCheck).toBeUndefined();
 
       await harness.prompt();
+      await writePlan(makePlan({ requirements: largeSection("Requirement"), goal: "Updated goal." }));
       await harness.idle();
     } finally {
       logged.mockRestore();

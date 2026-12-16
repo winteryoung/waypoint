@@ -11,9 +11,13 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   deleteTaskFiles,
+  deleteTaskFilesForce,
   finishClosedTask,
+  finishClosedTaskForce,
   recoverPartialClose,
+  recoverPartialCloseForce,
 } from "./close.ts";
+import type { CloseResult } from "./close.ts";
 import {
   PLUGIN_ID,
   StopError,
@@ -487,8 +491,8 @@ export async function codeTask(
       promptFile: "code.md",
       appendPromptFiles:
         parsed.autoReview || parsed.autoFastReview
-          ? ["code-auto-review.md"]
-          : undefined,
+          ? ["function-size.md", "code-auto-review.md"]
+          : ["function-size.md"],
       target,
       decide: (status) => decideCode(status, parsed.skipPlanReview),
       // Only the entry that never compacted before, Discussing, compacts here; every other
@@ -518,7 +522,13 @@ export function codeReviewHandoff(fast: boolean): TransitionCommand {
   return {
     command: CODE_REVIEW_COMMAND,
     promptFile: fast ? "code-review-fast.md" : "code-review.md",
-    appendPromptFiles: ["review-conclusion-common.md", "code-review-common.md"],
+    appendPromptFiles: fast
+      ? ["review-conclusion-common.md", "code-review-common.md"]
+      : [
+          "function-size.md",
+          "review-conclusion-common.md",
+          "code-review-common.md",
+        ],
     decide: decideCodeReview,
     compact: () => fast,
   };
@@ -716,6 +726,61 @@ async function finishCloseReport(
   }
 }
 
+async function closeMissingTask(
+  ctx: Plugin.Context,
+  input: CommandInput,
+  projectRoot: string,
+  target: { planAbsolute: string; memoryAbsolute: string },
+  memoryMissing: boolean,
+  force: boolean,
+): Promise<void> {
+  const result = memoryMissing
+    ? force
+      ? finishClosedTaskForce(target.planAbsolute, target.memoryAbsolute)
+      : await finishClosedTask(
+          projectRoot,
+          target.planAbsolute,
+          target.memoryAbsolute,
+        )
+    : force
+      ? await recoverPartialCloseForce(
+          projectRoot,
+          target.planAbsolute,
+          target.memoryAbsolute,
+        )
+      : await recoverPartialClose(
+          projectRoot,
+          target.planAbsolute,
+          target.memoryAbsolute,
+        );
+  if (!result.ok) throw new StopError(result.message);
+  await finishCloseReport(ctx, input, result.message);
+}
+
+async function deleteClosedTaskFiles(
+  projectRoot: string,
+  target: { planAbsolute: string; memoryAbsolute: string },
+  memoryKind: string,
+  originalPlan: string,
+  force: boolean,
+): Promise<CloseResult> {
+  const memoryPath =
+    memoryKind === "file" ? target.memoryAbsolute : undefined;
+  return force
+    ? deleteTaskFilesForce(
+        projectRoot,
+        target.planAbsolute,
+        memoryPath,
+        originalPlan,
+      )
+    : deleteTaskFiles(
+        projectRoot,
+        target.planAbsolute,
+        memoryPath,
+        originalPlan,
+      );
+}
+
 export async function closeTask(
   ctx: Plugin.Context,
   input: CommandInput,
@@ -733,34 +798,22 @@ export async function closeTask(
   const memoryKind = await entryKind(target.memoryAbsolute, "memory");
 
   // A half-finished or repeated close must be judged before the status gate, or it would be misreported as "not tracked".
-  if (planKind === "missing" && memoryKind === "missing") {
-    const result = await finishClosedTask(
-      projectRoot,
-      target.planAbsolute,
-      target.memoryAbsolute,
-    );
-    if (!result.ok) throw new StopError(result.message);
-
-    await finishCloseReport(ctx, input, result.message);
-    return;
-  }
-
   if (planKind === "missing") {
-    const result = await recoverPartialClose(
+    await closeMissingTask(
+      ctx,
+      input,
       projectRoot,
-      target.planAbsolute,
-      target.memoryAbsolute,
+      target,
+      memoryKind === "missing",
+      parsed.force,
     );
-    if (!result.ok) throw new StopError(result.message);
-
-    await finishCloseReport(ctx, input, result.message);
     return;
   }
 
   const originalPlan = await readPlanOrStop(target.planAbsolute);
 
-  // `--force` skips only the status gate: the sections-cleared and git checks inside
-  // `deleteTaskFiles` still run, so a half-finished task never closes silently.
+  // `--force` skips the status gate and every git check: it still requires both
+  // plan sections to be cleared, then deletes plan / memory directly.
   if (!parsed.force) {
     const decision = decideClose(locateStatus(originalPlan)?.status);
     if (decision.action === "stop") {
@@ -768,11 +821,12 @@ export async function closeTask(
     }
   }
 
-  const result = await deleteTaskFiles(
+  const result = await deleteClosedTaskFiles(
     projectRoot,
-    target.planAbsolute,
-    memoryKind === "file" ? target.memoryAbsolute : undefined,
+    target,
+    memoryKind,
     originalPlan,
+    parsed.force,
   );
   if (!result.ok) throw new StopError(result.message);
 

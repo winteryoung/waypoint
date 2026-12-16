@@ -5,8 +5,11 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   deleteTaskFiles,
+  deleteTaskFilesForce,
   finishClosedTask,
+  finishClosedTaskForce,
   recoverPartialClose,
+  recoverPartialCloseForce,
   sectionsCleared,
 } from "./close.ts";
 
@@ -478,5 +481,81 @@ describe("finishClosedTask", () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.message).toContain("worktree is not clean");
+  });
+});
+
+describe("--force close helpers", () => {
+  it("deletes task files in a dirty worktree without a commit", async () => {
+    writeTask();
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.writeFileSync(path.join(root, "docs", "plan", "other.md"), "draft\n");
+
+    const result = await deleteTaskFilesForce(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+      planText(),
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.message).toContain("Deleted");
+      expect(result.message).toContain("No commit was made");
+    }
+    expect(fs.existsSync(planAbsolute())).toBe(false);
+    expect(fs.existsSync(memoryAbsolute())).toBe(false);
+    expect(fs.readFileSync(path.join(root, "docs", "plan", "other.md"), "utf8")).toBe(
+      "draft\n",
+    );
+  });
+
+  it("deletes untracked and ignored task files directly", async () => {
+    writeTask();
+    fs.writeFileSync(path.join(root, ".gitignore"), `${PLAN}\n`);
+    git("add", ".gitignore");
+    git("commit", "-q", "-m", "ignore plan");
+
+    const result = await deleteTaskFilesForce(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+      planText(),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(fs.existsSync(planAbsolute())).toBe(false);
+    expect(fs.existsSync(memoryAbsolute())).toBe(false);
+  });
+
+  it("still refuses when a section is not cleared", async () => {
+    writeTask(planText("- None", "- later"), "# Memory\n");
+    const result = await deleteTaskFilesForce(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+      planText("- None", "- later"),
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.message).toContain("not cleared");
+    expect(fs.existsSync(planAbsolute())).toBe(true);
+  });
+
+  it("reports repeated and partial closes without git", async () => {
+    writeTask();
+    fs.writeFileSync(path.join(root, "unrelated.txt"), "x");
+
+    const partial = await recoverPartialCloseForce(
+      root,
+      planAbsolute(),
+      memoryAbsolute(),
+    );
+    expect(partial.ok).toBe(true);
+    expect(fs.existsSync(memoryAbsolute())).toBe(false);
+    expect(fs.existsSync(path.join(root, "unrelated.txt"))).toBe(true);
+
+    const repeated = finishClosedTaskForce(planAbsolute(), memoryAbsolute());
+    expect(repeated.ok).toBe(true);
+    if (repeated.ok) expect(repeated.message).toContain("Task already closed");
   });
 });
