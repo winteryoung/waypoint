@@ -22,6 +22,10 @@ import {
   startMarkerCleanupWatch,
 } from "./host/hooks.ts";
 import { registerMessageTool } from "./host/message-tool.ts";
+import {
+  registerIdleLoop,
+  startIdleLoopWatch,
+} from "./host/idle-loop.ts";
 import { startTask } from "./workflow/tasks.ts";
 import { registerWriteGate } from "./host/write-gate.ts";
 
@@ -40,7 +44,9 @@ export {
   sedimentTask,
   registerCompactionHook,
   registerContextHook,
+  registerIdleLoop,
   registerWriteGate,
+  startIdleLoopWatch,
   startMarkerCleanupWatch,
 };
 
@@ -113,7 +119,13 @@ export default Plugin.define({
     await registerContextHook(ctx);
     await registerCompactionHook(ctx);
     await registerWriteGate(ctx);
+    await registerIdleLoop(ctx);
 
-    return startMarkerCleanupWatch(ctx);
+    const stopMarkerWatch = startMarkerCleanupWatch(ctx);
+    const stopIdleWatch = startIdleLoopWatch(ctx);
+    return () => {
+      stopMarkerWatch();
+      stopIdleWatch();
+    };
   },
 });

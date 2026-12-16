@@ -31,6 +31,7 @@ import {
 } from "../lib/plugin-files.ts";
 import { pluginDirectory } from "../plugin-root.ts";
 import { extractSection, isPlaceholderGoal } from "../host/hooks.ts";
+import { beginCommandHandoff } from "../host/idle-loop.ts";
 import {
   autoReviewKey,
   clearAutoReviewMarker,
@@ -793,10 +794,15 @@ export function makeCommand(
     name,
     description,
     async execute(input) {
+      const endHandoff = beginCommandHandoff(input.sessionID);
+      let succeeded = false;
       try {
         await run(ctx, input);
+        succeeded = true;
       } catch (error) {
         handleCommandFailure(name, error);
+      } finally {
+        endHandoff(succeeded);
       }
     },
   };
