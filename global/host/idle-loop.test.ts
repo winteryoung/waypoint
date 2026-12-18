@@ -282,9 +282,13 @@ describe("idle plan check loop", () => {
       resume: true,
       delivery: "queue",
     });
-    expect(harness.synthetic[0].text).toContain(planAbsolute);
-    expect(harness.synthetic[0].text).toContain(memoryAbsolute);
-    expect(harness.synthetic[0].text).toContain("<one-sentence goal>");
+    const text = harness.synthetic[0].text;
+    expect(text).toContain(planAbsolute);
+    expect(text).toContain(memoryAbsolute);
+    expect(text).toContain("<one-sentence goal>");
+    expect(text).toContain("edit only the plan and memory files above");
+    expect(text).not.toContain("edit only that plan file");
+    expect(text).toContain("Do not modify any other files");
     expect(harness.state()).toMatchObject({
       userTurn: false,
       chain: { task: TASK, rounds: 1 },
@@ -304,7 +308,11 @@ describe("idle plan check loop", () => {
     expect(text).toContain("`## Requirements`");
     expect(text).toContain("900 visible characters");
     expect(text).toContain("compress it below 800 characters");
-    expect(text).toContain("Move reasons, rejected options, implementation details, and test enumerations into the memory file");
+    expect(text).toContain("edit only the plan and memory files above");
+    expect(text).toContain(
+      "Before removing reasons, rejected options, implementation details, or test enumerations from the plan, move them into the memory file",
+    );
+    expect(text).toContain("you do not need to write memory");
     expect(text).toContain("Do not delete acceptance conditions");
     expect(text).toContain(memoryAbsolute);
     expect(text).not.toContain("Semantic contract");

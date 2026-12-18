@@ -87,6 +87,20 @@ export async function sendFixInstruction(
   memoryAbsolute: string,
   issues: readonly string[],
 ): Promise<boolean> {
+  let instruction: string;
+  let guidance: string;
+  try {
+    [instruction, guidance] = await Promise.all([
+      readPrompt("plan-idle-fix-instruction.md", "prompt"),
+      readPrompt("plan-idle-fix-guidance.md", "prompt"),
+    ]);
+  } catch (error) {
+    console.error(
+      `[${PLUGIN_ID}] failed to send the plan follow-up (session ${sessionID}):`,
+      error,
+    );
+    return false;
+  }
   return sendPlanFollowUp(
     ctx,
     sessionID,
@@ -94,15 +108,8 @@ export async function sendFixInstruction(
     planAbsolute,
     memoryAbsolute,
     `Problems:\n\n${issues.map((issue) => `- ${issue}`).join("\n")}`,
-    [
-      "Fix the plan now:",
-      "",
-      "1. Read the plan file above, then edit only that plan file to resolve every problem listed.",
-      "2. Keep the plan's `> Workflow status` line unchanged and preserve every valid section and item that is not listed as a problem.",
-      "3. Do not modify other files, do not run workflow commands, and do not call `waypoint_message`.",
-      "4. Reply briefly with what you changed, then wait for the automatic re-check.",
-    ].join("\n"),
-    "When a section is over the length limit, keep only its acceptance-checkable conditions (Requirements) or the skeleton of the change (Approach). Move reasons, rejected options, implementation details, and test enumerations into the memory file above. Do not delete acceptance conditions that still belong to this task.",
+    instruction,
+    guidance,
   );
 }
 
