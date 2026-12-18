@@ -2,7 +2,7 @@
 
 > Memory: `docs/memory/plan-idle-compression.md`
 
-> Workflow status: Implementation approved
+> Workflow status: Knowledge captured
 > Review baseline: 52d7aa1853fe53018f69ecb9226da7bed08445ab
 
 ## Goal
@@ -55,4 +55,4 @@
 
 ## Follow-ups
 
-- `experimental.idle` 等实验性 API 失效时的可观测性（启动自检、可见告警或版本绑定）
+- None
