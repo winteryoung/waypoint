@@ -27,6 +27,7 @@ Reading the plan, memory, and normative text is not forbidden fact verification.
 - F1 Goal/scope (including requirements): the goal and requirements can be judged by observable results; the scope introduces no out-of-scope behavior. (maps to full criteria 1 and 5)
 - F2 Logic is executable: it can land with the existing repository structure and tools, with no gaps between steps. (maps to full criterion 2)
 - F3 Rules/contracts: it does not violate `AGENTS.md`, the plan conventions, or existing external contracts; contracts state compatibility and the migration or rollback path. (maps to full criterion 4)
+- F4 Internal consistency: no section of the plan contradicts itself or another section; a contradiction is a blocker naming both conflicting locations. (maps to full criterion 7)
 
 Full criteria 3 and 6 are not checked; this mode writes no review record and does no incremental review.
 

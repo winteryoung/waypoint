@@ -39,8 +39,9 @@ Check each item; if any does not hold, the review fails:
 2. The approach is executable: it can land with the existing repository structure and tools, with no gaps between steps.
 3. Rollback cost: problems can be rolled back at an acceptable cost, and this is fully written down.
 4. Conflicts with existing rules: it does not violate `AGENTS.md`, the plan conventions, or existing external contracts.
-5. Scope and contracts are complete: the scope is self-consistent, and contracts state compatibility and the migration or rollback path.
+5. Scope and contracts are complete: contracts state compatibility and the migration or rollback path.
 6. Facts match the repository: cited files, commands, and behavior match the actual repository.
+7. Internal consistency: no section contradicts itself or another section; when a contradiction is found, the blocker names both conflicting locations.
 
 ## Output
 
