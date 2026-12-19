@@ -88,10 +88,13 @@ describe("install.mjs", () => {
       fs.existsSync(path.join(dest(), "prompts", "plan-start.md")),
     ).toBe(true);
     expect(
-      fs.existsSync(path.join(dest(), "prompts", "plan-sediment.md")),
+      fs.existsSync(path.join(dest(), "prompts", "plan-review.md")),
     ).toBe(true);
+    expect(
+      fs.existsSync(path.join(dest(), "prompts", "plan-sediment.md")),
+    ).toBe(false);
     expect(fs.existsSync(path.join(dest(), "plan-start.md"))).toBe(false);
-    expect(fs.existsSync(path.join(dest(), "plan-sediment.md"))).toBe(false);
+    expect(fs.existsSync(path.join(dest(), "plan-review.md"))).toBe(false);
     expect(fs.existsSync(path.join(dest(), "plan-close.md"))).toBe(false);
     expect(fs.existsSync(path.join(dest(), "plan.md"))).toBe(false);
     expect(fs.existsSync(path.join(dest(), "memory.md"))).toBe(false);

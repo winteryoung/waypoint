@@ -9,7 +9,7 @@ export {
   NO_FILES_CREATED,
   MISSING_BASELINE,
 } from "./task-documents.ts";
-export { FORCE_START_FLAG, startTask } from "./task-start.ts";
+export { startTask } from "./task-start.ts";
 export {
   assertTargetLayout,
   targetFromMarker,

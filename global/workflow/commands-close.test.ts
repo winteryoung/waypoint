@@ -88,7 +88,7 @@ describe("closeTask", () => {
 
   it("closes a task whose memory is already missing", async () => {
     fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
-    fs.writeFileSync(path.join(root, PLAN), planText("Knowledge captured"));
+    fs.writeFileSync(path.join(root, PLAN), planText("Implementation approved"));
     git("add", "-A");
     git("commit", "-q", "-m", "init");
     const { ctx, input, removed, synthetic } = makeContext();

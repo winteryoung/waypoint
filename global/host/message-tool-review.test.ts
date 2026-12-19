@@ -25,10 +25,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 import plugin from "../index.ts";
 import {
   CODING_STATUS,
+  IMPLEMENTATION_APPROVED_STATUS,
   IMPLEMENTATION_REVIEWING_STATUS,
   PLAN_APPROVED_STATUS,
   PLAN_REVIEWING_STATUS,
-  SEDIMENT_STATUS,
 } from "../workflow/status.ts";
 import {
   TASK,
@@ -206,8 +206,10 @@ describe("waypoint_message", () => {
       { sessionID: "ses_parent" },
     );
 
-    expect(result.content).toContain(SEDIMENT_STATUS);
-    expect(fs.readFileSync(planPath, "utf8")).toBe(planText(SEDIMENT_STATUS));
+    expect(result.content).toContain(IMPLEMENTATION_APPROVED_STATUS);
+    expect(fs.readFileSync(planPath, "utf8")).toBe(
+      planText(IMPLEMENTATION_APPROVED_STATUS),
+    );
     expect(synthetic).toEqual([]);
   });
 
@@ -314,7 +316,7 @@ describe("waypoint_message", () => {
   });
 
   it("rejects fail outside the matching reviewing status", async () => {
-    const content = planText(SEDIMENT_STATUS);
+    const content = planText(IMPLEMENTATION_APPROVED_STATUS);
     fs.writeFileSync(planPath, content);
     const { tool } = await makeHarness();
 
@@ -337,7 +339,7 @@ describe("waypoint_message", () => {
       if (path.resolve(file) !== path.resolve(planPath)) return;
       planReads += 1;
       if (planReads === 2) {
-        fs.writeFileSync(planPath, planText("Knowledge captured"));
+        fs.writeFileSync(planPath, planText("Implementing"));
       }
     };
 
@@ -357,7 +359,7 @@ describe("waypoint_message", () => {
       expect(error).toBeInstanceOf(Error);
       expect((error as Error).message).toContain("The plan status changed after it was read");
       expect((error as Error).message).toContain("rerun `/plan-review`");
-      expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Knowledge captured"));
+      expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementing"));
     } finally {
       readFileHook.beforeRead = undefined;
     }

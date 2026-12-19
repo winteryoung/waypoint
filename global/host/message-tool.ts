@@ -35,10 +35,10 @@ import {
 } from "./session.ts";
 import { readPlanOrStop, targetFromMarker } from "../workflow/tasks.ts";
 import {
+  IMPLEMENTATION_APPROVED_STATUS,
   IMPLEMENTATION_REVIEWING_STATUS,
   PLAN_APPROVED_STATUS,
   PLAN_REVIEWING_STATUS,
-  SEDIMENT_STATUS,
   locateStatus,
 } from "../workflow/status.ts";
 
@@ -176,7 +176,7 @@ const REVIEW_RESULT_TOPICS: Record<string, ReviewResultConfig> = {
   [CODE_REVIEW_RESULT_TOPIC]: {
     command: CODE_REVIEW_COMMAND,
     reviewing: IMPLEMENTATION_REVIEWING_STATUS,
-    passed: SEDIMENT_STATUS,
+    passed: IMPLEMENTATION_APPROVED_STATUS,
   },
 };
 

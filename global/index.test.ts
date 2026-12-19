@@ -69,7 +69,6 @@ describe("plugin setup", () => {
       "plan-review",
       "code",
       "code-review",
-      "plan-sediment",
       "plan-close",
       "fast-compact",
     ]);

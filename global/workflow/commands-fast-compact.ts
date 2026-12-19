@@ -55,7 +55,7 @@ export async function fastCompactTask(
   const problem = compactGoalProblem(extractSection(plan, "Goal"));
   if (problem !== undefined) {
     throw new StopError(
-      `The plan's \`## Goal\` ${problem}; compacting now would drop the task's goal from the session. Write the Goal in \`${target.planAbsolute}\` (or run \`/plan-start <task>\` for a new round), then run \`/${FAST_COMPACT_COMMAND}\` again. Stopped; nothing was compacted.`,
+      `The plan's \`## Goal\` ${problem}; compacting now would drop the task's goal from the session. Write the Goal in \`${target.planAbsolute}\`, then run \`/${FAST_COMPACT_COMMAND}\` again. Stopped; nothing was compacted.`,
     );
   }
 

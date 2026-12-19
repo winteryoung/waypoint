@@ -1,32 +1,29 @@
 import { describe, expect, it } from "vitest";
 import {
-  CLOSE_STATUS,
   CODING_STATUS,
+  IMPLEMENTATION_APPROVED_STATUS,
   IMPLEMENTATION_REVIEWING_STATUS,
   PLAN_APPROVED_STATUS,
   PLAN_DISCUSSION_STATUS,
   PLAN_REVIEWING_STATUS,
-  SEDIMENT_STATUS,
   STATUS_SEQUENCE,
   decideClose,
   decideCode,
   decideCodeReview,
   decidePlanReview,
-  decideSediment,
   locateStatus,
   replaceStatus,
 } from "./status.ts";
 
 describe("STATUS_SEQUENCE", () => {
-  it("lists the seven workflow statuses in order", () => {
+  it("lists the six workflow statuses in order", () => {
     expect([...STATUS_SEQUENCE]).toEqual([
       PLAN_DISCUSSION_STATUS,
       PLAN_REVIEWING_STATUS,
       PLAN_APPROVED_STATUS,
       CODING_STATUS,
       IMPLEMENTATION_REVIEWING_STATUS,
-      SEDIMENT_STATUS,
-      CLOSE_STATUS,
+      IMPLEMENTATION_APPROVED_STATUS,
     ]);
   });
 });
@@ -76,7 +73,7 @@ describe("locateStatus", () => {
 
   it("uses the first status line when several exist", () => {
     const content =
-      "> Workflow status: Implementing\n> Workflow status: Knowledge captured\n";
+      "> Workflow status: Implementing\n> Workflow status: Implementation approved\n";
     expect(locateStatus(content)?.status).toBe("Implementing");
   });
 
@@ -144,24 +141,15 @@ describe("decideCode", () => {
     }
   });
 
-  it("stops after implementation review and points to a direct small change plus /code-review", () => {
-    const decision = decideCode(SEDIMENT_STATUS);
+  it("stops after implementation review and points to /code-review or /plan-close", () => {
+    const decision = decideCode(IMPLEMENTATION_APPROVED_STATUS);
     expect(decision.action).toBe("stop");
     if (decision.action === "stop") {
-      expect(decision.reason).toContain(SEDIMENT_STATUS);
+      expect(decision.reason).toContain(IMPLEMENTATION_APPROVED_STATUS);
       expect(decision.reason).toContain("small change");
       expect(decision.reason).toContain("/code-review");
-      expect(decision.reason).toContain("/plan-sediment");
-      expect(decision.reason).not.toContain("set the status back");
-    }
-  });
-
-  it("points to /plan-close once knowledge capture is done", () => {
-    const decision = decideCode(CLOSE_STATUS);
-    expect(decision.action).toBe("stop");
-    if (decision.action === "stop") {
-      expect(decision.reason).toContain(CLOSE_STATUS);
       expect(decision.reason).toContain("/plan-close");
+      expect(decision.reason).not.toContain("set the status back");
     }
   });
 
@@ -235,26 +223,18 @@ describe("decidePlanReview", () => {
       expect(decision.reason).toContain(IMPLEMENTATION_REVIEWING_STATUS);
       expect(decision.reason).toContain("/code-review");
       expect(decision.reason).not.toContain("`/code`");
-      expect(decision.reason).not.toContain("/plan-sediment");
+      expect(decision.reason).not.toContain("/plan-close");
     }
   });
 
-  it("stops after implementation review and points to /plan-sediment", () => {
-    const decision = decidePlanReview(SEDIMENT_STATUS);
+  it("stops after implementation review and points to /plan-close or /code-review", () => {
+    const decision = decidePlanReview(IMPLEMENTATION_APPROVED_STATUS);
     expect(decision.action).toBe("stop");
     if (decision.action === "stop") {
-      expect(decision.reason).toContain(SEDIMENT_STATUS);
-      expect(decision.reason).toContain("/plan-sediment");
-      expect(decision.reason).not.toContain("`/code`");
-    }
-  });
-
-  it("points to /plan-close once the task is done", () => {
-    const decision = decidePlanReview(CLOSE_STATUS);
-    expect(decision.action).toBe("stop");
-    if (decision.action === "stop") {
-      expect(decision.reason).toContain(CLOSE_STATUS);
+      expect(decision.reason).toContain(IMPLEMENTATION_APPROVED_STATUS);
       expect(decision.reason).toContain("/plan-close");
+      expect(decision.reason).toContain("/code-review");
+      expect(decision.reason).not.toContain("`/code`");
     }
   });
 
@@ -296,19 +276,10 @@ describe("decideCodeReview", () => {
   });
 
   it("re-opens implementation review after approval and writes the reviewing status", () => {
-    expect(decideCodeReview(SEDIMENT_STATUS)).toEqual({
+    expect(decideCodeReview(IMPLEMENTATION_APPROVED_STATUS)).toEqual({
       action: "continue",
       next: IMPLEMENTATION_REVIEWING_STATUS,
     });
-  });
-
-  it("points to /plan-close once the task is done", () => {
-    const decision = decideCodeReview(CLOSE_STATUS);
-    expect(decision.action).toBe("stop");
-    if (decision.action === "stop") {
-      expect(decision.reason).toContain(CLOSE_STATUS);
-      expect(decision.reason).toContain("/plan-close");
-    }
   });
 
   it("stops during plan discussion and points to /plan-review", () => {
@@ -363,64 +334,17 @@ describe("decideCodeReview", () => {
   });
 });
 
-describe("decideSediment", () => {
-  it("hands off after implementation review", () => {
-    expect(decideSediment(SEDIMENT_STATUS)).toEqual({ action: "continue" });
-  });
-
-  it("points to /plan-close when knowledge is already captured", () => {
-    const decision = decideSediment(CLOSE_STATUS);
-    expect(decision.action).toBe("stop");
-    if (decision.action === "stop") {
-      expect(decision.reason).toContain(CLOSE_STATUS);
-      expect(decision.reason).toContain("/plan-close");
-    }
-  });
-
-  it.each([
-    PLAN_DISCUSSION_STATUS,
-    PLAN_REVIEWING_STATUS,
-    CODING_STATUS,
-    IMPLEMENTATION_REVIEWING_STATUS,
-  ])("stops on %s and points to the knowledge capture gate", (status) => {
-    const decision = decideSediment(status);
-    expect(decision.action).toBe("stop");
-    if (decision.action === "stop") {
-      expect(decision.reason).toContain(status);
-      expect(decision.reason).toContain(SEDIMENT_STATUS);
-    }
-  });
-
-  it("stops when the line is missing", () => {
-    const decision = decideSediment(undefined);
-    expect(decision.action).toBe("stop");
-    if (decision.action === "stop") expect(decision.reason).toContain("missing");
-  });
-
-  it("stops when the value is empty", () => {
-    const decision = decideSediment("");
-    expect(decision.action).toBe("stop");
-    if (decision.action === "stop") expect(decision.reason).toContain("empty");
-  });
-});
-
 describe("decideClose", () => {
-  it("allows deleting only after knowledge capture", () => {
-    expect(decideClose(CLOSE_STATUS)).toEqual({ action: "continue" });
-  });
-
-  it("points to /plan-sediment before knowledge capture", () => {
-    const decision = decideClose(SEDIMENT_STATUS);
-    expect(decision.action).toBe("stop");
-    if (decision.action === "stop") {
-      expect(decision.reason).toContain("/plan-sediment");
-      expect(decision.reason).toContain(CLOSE_STATUS);
-    }
+  it("allows deleting only after implementation approval", () => {
+    expect(decideClose(IMPLEMENTATION_APPROVED_STATUS)).toEqual({
+      action: "continue",
+    });
   });
 
   it.each([
     PLAN_DISCUSSION_STATUS,
     PLAN_REVIEWING_STATUS,
+    PLAN_APPROVED_STATUS,
     CODING_STATUS,
     IMPLEMENTATION_REVIEWING_STATUS,
     "Done",
@@ -429,7 +353,8 @@ describe("decideClose", () => {
     expect(decision.action).toBe("stop");
     if (decision.action === "stop") {
       expect(decision.reason).toContain(status);
-      expect(decision.reason).toContain(CLOSE_STATUS);
+      expect(decision.reason).toContain(IMPLEMENTATION_APPROVED_STATUS);
+      expect(decision.reason).toContain("/plan-close");
     }
   });
 

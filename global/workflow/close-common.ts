@@ -29,7 +29,7 @@ export function sectionsCleared(content: string): boolean {
 export function sectionsNotClearedMessage(): string {
   return [
     "The plan's `## Open decisions` / `## Follow-ups` are not cleared: after removing comments and blank lines, each section must be exactly `- None`.",
-    "Run `/plan-sediment` first to resolve the follow-ups and set both sections to `- None`, then run `/plan-close`. Stopped without deleting any files.",
+    "Resolve the open items and follow-ups and set both sections to `- None`, then run `/plan-close`. Stopped without deleting any files.",
   ].join("\n");
 }
 

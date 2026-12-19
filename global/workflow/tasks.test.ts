@@ -8,9 +8,8 @@ import plugin from "../index.ts";
 import { fillSkeleton } from "../lib/plugin-files.ts";
 import { MISSING_BASELINE } from "./tasks.ts";
 import {
-  CLOSE_STATUS,
+  IMPLEMENTATION_APPROVED_STATUS,
   PLAN_DISCUSSION_STATUS,
-  STATUS_SEQUENCE,
 } from "./status.ts";
 import {
   TASK,
@@ -49,27 +48,11 @@ describe("startTask", () => {
     ].join("\n");
   }
 
-  function templatePlanFor(
-    task: string,
-    baseline = git("rev-parse", "HEAD").trim(),
-  ): string {
-    return fillSkeleton(
-      fs.readFileSync(path.join(TEMPLATES_DIR, "plan.md"), "utf8"),
-      { task, status: PLAN_DISCUSSION_STATUS, baseline },
-    );
-  }
-
   function templateMemoryFor(task: string): string {
     return fillSkeleton(
       fs.readFileSync(path.join(TEMPLATES_DIR, "memory.md"), "utf8"),
       { task },
     );
-  }
-
-  function templatePlan(
-    baseline = git("rev-parse", "HEAD").trim(),
-  ): string {
-    return templatePlanFor(TASK, baseline);
   }
 
   function templateMemory(): string {
@@ -113,26 +96,19 @@ describe("startTask", () => {
     delivery?: unknown;
   };
 
-  async function makeStartContext(
-    options: {
-      active?: unknown;
-      getThrows?: boolean;
-      syntheticThrows?: boolean;
-      messages?: unknown[];
-    } = {},
-  ) {
-    const commands: RegisteredCommand[] = [];
-    const synthetic: StartSynthetic[] = [];
-    const compacted: Array<{ sessionID: string; delivery?: unknown }> = [];
-    const stored: Array<[string, unknown]> = [];
-    const removed: string[] = [];
-    const order: string[] = [];
-    const delivery = { kind: "test-delivery" };
-    const active = Object.hasOwn(options, "active")
-      ? options.active
-      : activeMarker();
+  type StartState = {
+    synthetic: StartSynthetic[];
+    compacted: Array<{ sessionID: string; delivery?: unknown }>;
+    stored: Array<[string, unknown]>;
+    order: string[];
+    delivery: { kind: string };
+  };
 
-    const ctx = {
+  function createStartPluginContext(
+    commands: RegisteredCommand[],
+    state: StartState,
+  ): Parameters<typeof plugin.setup>[0] {
+    return {
       command: {
         transform: async (
           edit: (editor: {
@@ -146,56 +122,58 @@ describe("startTask", () => {
       session: {
         hook: async () => {},
         get: async () => ({ location: { directory: root } }),
-        context: async () => options.messages ?? [{ type: "user" }],
+        context: async () => [{ type: "user" }],
         synthetic: async (input: StartSynthetic) => {
-          if (options.syntheticThrows) throw new Error("synthetic boom");
-          order.push("synthetic");
-          synthetic.push(input);
+          state.order.push("synthetic");
+          state.synthetic.push(input);
         },
         compact: async (input: { sessionID: string; delivery?: unknown }) => {
-          order.push("compact");
-          compacted.push(input);
+          state.order.push("compact");
+          state.compacted.push(input);
         },
       },
       storage: {
-        get: async (key: string) => {
-          if (!key.startsWith("active/")) return undefined;
-          if (options.getThrows) throw new Error("storage down");
-          return active;
-        },
+        get: async (key: string) =>
+          key.startsWith("active/") ? activeMarker() : undefined,
         set: async (key: string, value: unknown) => {
-          order.push("set");
-          stored.push([key, value]);
+          state.order.push("set");
+          state.stored.push([key, value]);
         },
-        remove: async (key: string) => {
-          removed.push(key);
-        },
+        remove: async () => {},
       },
       event: { subscribe: async function* () {} },
     } as unknown as Parameters<typeof plugin.setup>[0];
+  }
 
-    await plugin.setup(ctx);
-    const start = commands.find((command) => command.name === "plan-start");
-    if (start === undefined) throw new Error("/plan-start was not registered");
+  async function makeStartContext() {
+    const commands: RegisteredCommand[] = [];
+    const state: StartState = {
+      synthetic: [],
+      compacted: [],
+      stored: [],
+      order: [],
+      delivery: { kind: "test-delivery" },
+    };
+    await plugin.setup(createStartPluginContext(commands, state));
 
     return {
-      execute: (text: string) =>
-        start.execute({ sessionID: "ses_test", prompt: { text }, delivery }),
-      synthetic,
-      compacted,
-      stored,
-      removed,
-      order,
-      delivery,
+      execute: (text: string) => {
+        const start = commands.find((command) => command.name === "plan-start");
+        if (start === undefined) {
+          throw new Error("/plan-start was not registered");
+        }
+        return start.execute({
+          sessionID: "ses_test",
+          prompt: { text },
+          delivery: state.delivery,
+        });
+      },
+      ...state,
     };
   }
 
   function activeKeyValue(stored: Array<[string, unknown]>) {
     return stored.find(([key]) => key === "active/ses_test")?.[1];
-  }
-
-  function compactionValue(stored: Array<[string, unknown]>) {
-    return stored.find(([key]) => key === "compaction/ses_test")?.[1];
   }
 
   beforeEach(() => {
@@ -207,7 +185,7 @@ describe("startTask", () => {
   });
 
   it("creates task files for a Chinese task name", async () => {
-    const harness = await makeStartContext({ active: undefined });
+    const harness = await makeStartContext();
     const task = "修复登录";
 
     await harness.execute(task);
@@ -229,7 +207,7 @@ describe("startTask", () => {
 
   it("passes the delivery through and never compacts", async () => {
     const { execute, synthetic, compacted, stored, delivery } =
-      await makeStartContext({ active: undefined });
+      await makeStartContext();
 
     await execute(TASK);
 
@@ -244,106 +222,56 @@ describe("startTask", () => {
     expect(fs.existsSync(path.join(root, MEMORY))).toBe(true);
   });
 
-  it("resets a `Knowledge captured` task to a new round with no argument", async () => {
-    initRepo();
-    writeTask(CLOSE_STATUS);
-    commitAll();
+  it("requires an explicit task even when the session has an active task", async () => {
+    writeTask(PLAN_DISCUSSION_STATUS);
     const harness = await makeStartContext();
 
-    await harness.execute("");
-
-    expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(templatePlan());
-    expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe(templateMemory());
-    expect(activeKeyValue(harness.stored)).toMatchObject({
-      task: TASK,
-      plan: absolute(PLAN),
-      memory: absolute(MEMORY),
-    });
-    expect(compactionValue(harness.stored)).toMatchObject({
-      task: TASK,
-      command: "plan-start",
-    });
-    // Activation marker → compaction marker → compaction → handoff → idle handoff marker.
-    expect(harness.order).toEqual(["set", "set", "compact", "synthetic", "set"]);
-    expect(harness.compacted).toEqual([
-      { sessionID: "ses_test", delivery: "queue" },
-    ]);
-    expect(harness.synthetic).toHaveLength(1);
-    expect(harness.synthetic[0].delivery).toBe("queue");
-    expect(harness.synthetic[0].text).toContain(absolute(PLAN));
-    expect(harness.synthetic[0].text).toContain(absolute(MEMORY));
-  });
-
-  it("resets an explicit `Knowledge captured` task the same way", async () => {
-    initRepo();
-    writeTask(CLOSE_STATUS);
-    commitAll();
-    const harness = await makeStartContext();
-
-    await harness.execute(TASK);
-
-    expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(templatePlan());
-    expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe(templateMemory());
-    expect(harness.compacted).toEqual([
-      { sessionID: "ses_test", delivery: "queue" },
-    ]);
-    expect(harness.synthetic[0].delivery).toBe("queue");
-  });
-
-  it("skips compaction in a session with no messages when resetting", async () => {
-    initRepo();
-    writeTask(CLOSE_STATUS);
-    commitAll();
-    const harness = await makeStartContext({ messages: [] });
-
-    await harness.execute("");
-
-    expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(templatePlan());
-    expect(harness.compacted).toEqual([]);
-    expect(harness.stored.map(([key]) => key)).toEqual([
-      "active/ses_test",
-      "idle/ses_test",
-    ]);
-    expect(harness.order).toEqual(["set", "synthetic", "set"]);
-    expect(harness.synthetic).toHaveLength(1);
-    expect(harness.synthetic[0].delivery).toBe("queue");
-  });
-
-  it("makes the no-argument and explicit forms produce the same result", async () => {
-    initRepo();
-    writeTask(CLOSE_STATUS);
-    commitAll();
-    const firstBaseline = git("rev-parse", "HEAD").trim();
-    const noArgument = await makeStartContext();
-    await noArgument.execute("");
-    const noArgumentResult = {
-      plan: fs.readFileSync(absolute(PLAN), "utf8"),
-      memory: fs.readFileSync(absolute(MEMORY), "utf8"),
-      text: noArgument.synthetic[0].text,
-    };
-    expect(noArgumentResult.plan).toBe(templatePlan(firstBaseline));
-
-    // The reset left a new round; put the task back to its previous state and commit again.
-    writeTask(CLOSE_STATUS);
-    commitAll();
-    const secondBaseline = git("rev-parse", "HEAD").trim();
-    const explicit = await makeStartContext();
-    await explicit.execute(TASK);
-
+    await expect(harness.execute("")).rejects.toThrow(
+      /No task specified.*docs\/plan\/demo\.md/s,
+    );
+    expect(harness.stored).toEqual([]);
+    expect(harness.synthetic).toEqual([]);
     expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(
-      templatePlan(secondBaseline),
+      planText(PLAN_DISCUSSION_STATUS),
     );
-    expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe(
-      noArgumentResult.memory,
+  });
+
+  it("rejects --force as an unknown argument before writing any files", async () => {
+    const harness = await makeStartContext();
+
+    await expect(harness.execute(`--force ${TASK}`)).rejects.toThrow(
+      /Unknown argument `--force`/,
     );
-    expect(explicit.synthetic[0].text).toBe(noArgumentResult.text);
+    expect(harness.stored).toEqual([]);
+    expect(harness.synthetic).toEqual([]);
+    expect(fs.existsSync(absolute(PLAN))).toBe(false);
+  });
+
+  it("rejects an unknown switch before writing any files", async () => {
+    const harness = await makeStartContext();
+
+    await expect(harness.execute(`--fast ${TASK}`)).rejects.toThrow(
+      /Unknown argument `--fast`/,
+    );
+    expect(harness.stored).toEqual([]);
+    expect(fs.existsSync(absolute(PLAN))).toBe(false);
+  });
+
+  it("rejects extra text before writing any files", async () => {
+    const harness = await makeStartContext();
+
+    await expect(harness.execute(`${TASK} extra`)).rejects.toThrow(
+      /accepts one task name or plan path/,
+    );
+    expect(harness.stored).toEqual([]);
+    expect(fs.existsSync(absolute(PLAN))).toBe(false);
   });
 
   it("writes the starting commit into a new plan's baseline line", async () => {
     initRepo();
     commitAll();
     const baseline = git("rev-parse", "HEAD").trim();
-    const harness = await makeStartContext({ active: undefined });
+    const harness = await makeStartContext();
 
     await harness.execute(TASK);
 
@@ -353,7 +281,7 @@ describe("startTask", () => {
   });
 
   it("records a missing baseline instead of failing outside a git repository", async () => {
-    const harness = await makeStartContext({ active: undefined });
+    const harness = await makeStartContext();
 
     await harness.execute(TASK);
 
@@ -363,16 +291,16 @@ describe("startTask", () => {
     expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe(templateMemory());
   });
 
-  it("loads a task in another status read-only without compacting", async () => {
+  it("loads an existing task read-only without compacting", async () => {
     initRepo();
-    writeTask("Implementing", "Keep this round's content.");
+    writeTask(IMPLEMENTATION_APPROVED_STATUS, "Keep this round's content.");
     commitAll();
     const harness = await makeStartContext();
 
-    await harness.execute("");
+    await harness.execute(TASK);
 
     expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(
-      planText("Implementing", "Keep this round's content."),
+      planText(IMPLEMENTATION_APPROVED_STATUS, "Keep this round's content."),
     );
     expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe("# Memory\n");
     expect(harness.compacted).toEqual([]);
@@ -380,82 +308,17 @@ describe("startTask", () => {
     expect(harness.synthetic[0].delivery).toBe(harness.delivery);
   });
 
-  it("resets even when a task file has uncommitted changes", async () => {
-    initRepo();
-    writeTask(CLOSE_STATUS);
-    commitAll();
-    const dirty = planText(CLOSE_STATUS, "Uncommitted edit.");
-    fs.writeFileSync(absolute(PLAN), dirty);
+  it("keeps an existing plan and creates only the missing memory", async () => {
+    fs.mkdirSync(path.join(root, "docs", "plan"), { recursive: true });
+    fs.writeFileSync(absolute(PLAN), planText(PLAN_DISCUSSION_STATUS, "Keep."));
     const harness = await makeStartContext();
 
-    await harness.execute("");
-
-    expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(templatePlan());
-    expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe(templateMemory());
-    expect(harness.stored.map(([key]) => key)).toEqual([
-      "active/ses_test",
-      "compaction/ses_test",
-      "idle/ses_test",
-    ]);
-    expect(harness.synthetic).toHaveLength(1);
-    expect(harness.compacted).toHaveLength(1);
-  });
-
-  it("resets even when a task file is untracked", async () => {
-    initRepo();
-    writeTask(CLOSE_STATUS);
-    const harness = await makeStartContext();
-
-    await harness.execute("");
+    await harness.execute(TASK);
 
     expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(
-      templatePlan(MISSING_BASELINE),
+      planText(PLAN_DISCUSSION_STATUS, "Keep."),
     );
     expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe(templateMemory());
-    expect(harness.stored.map(([key]) => key)).toEqual([
-      "active/ses_test",
-      "compaction/ses_test",
-      "idle/ses_test",
-    ]);
     expect(harness.synthetic).toHaveLength(1);
   });
-
-  it("resets outside a git repository", async () => {
-    writeTask(CLOSE_STATUS);
-    const harness = await makeStartContext();
-
-    await harness.execute("");
-
-    expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(
-      templatePlan(MISSING_BASELINE),
-    );
-    expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe(templateMemory());
-    expect(harness.stored.map(([key]) => key)).toEqual([
-      "active/ses_test",
-      "compaction/ses_test",
-      "idle/ses_test",
-    ]);
-    expect(harness.synthetic).toHaveLength(1);
-  });
-
-  it.each([...STATUS_SEQUENCE])(
-    "resets a `%s` task with --force",
-    async (status) => {
-      initRepo();
-      writeTask(status);
-      commitAll();
-      const harness = await makeStartContext();
-
-      await harness.execute(`--force ${TASK}`);
-
-      expect(fs.readFileSync(absolute(PLAN), "utf8")).toBe(templatePlan());
-      expect(fs.readFileSync(absolute(MEMORY), "utf8")).toBe(templateMemory());
-      expect(harness.compacted).toEqual([
-        { sessionID: "ses_test", delivery: "queue" },
-      ]);
-      expect(harness.synthetic).toHaveLength(1);
-      expect(harness.synthetic[0].delivery).toBe("queue");
-    },
-  );
-
 });

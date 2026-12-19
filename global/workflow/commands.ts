@@ -17,7 +17,6 @@ export {
   PLAN_REVIEW_COMMAND,
   CODE_COMMAND,
   CODE_REVIEW_COMMAND,
-  SEDIMENT_COMMAND,
   CLOSE_COMMAND,
   FAST_COMPACT_COMMAND,
   CODE_AUTO_REVIEW_FLAG,
@@ -25,7 +24,6 @@ export {
   CODE_SKIP_PLAN_REVIEW_FLAG,
   CLOSE_FORCE_FLAG,
   FAST_REVIEW_FLAG,
-  SEDIMENT_CONSERVATIVE_FLAG,
 } from "./commands-args.ts";
 export {
   rewriteStatusAfterReread,
@@ -37,7 +35,6 @@ export {
   codeReviewHandoff,
   codeReviewTask,
 } from "./commands-review.ts";
-export { sedimentTask } from "./commands-sediment.ts";
 export { fastCompactTask } from "./commands-fast-compact.ts";
 export { closeTask } from "./commands-close.ts";
 

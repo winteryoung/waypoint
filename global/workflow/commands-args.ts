@@ -9,7 +9,6 @@ export const START_COMMAND = "plan-start";
 export const PLAN_REVIEW_COMMAND = "plan-review";
 export const CODE_COMMAND = "code";
 export const CODE_REVIEW_COMMAND = "code-review";
-export const SEDIMENT_COMMAND = "plan-sediment";
 export const CLOSE_COMMAND = "plan-close";
 export const FAST_COMPACT_COMMAND = "fast-compact";
 export const CODE_AUTO_REVIEW_FLAG = "--auto-review";
@@ -17,7 +16,6 @@ export const CODE_AUTO_FAST_REVIEW_FLAG = "--auto-fast-review";
 export const CODE_SKIP_PLAN_REVIEW_FLAG = "--skip-plan-review";
 export const CLOSE_FORCE_FLAG = "--force";
 export const FAST_REVIEW_FLAG = "--fast";
-export const SEDIMENT_CONSERVATIVE_FLAG = "--conservative";
 
 /** Commands without switches accept no remaining text; the error points at `/plan-start`. */
 export function rejectTaskArgument(command: string, raw: string): void {

@@ -1,6 +1,6 @@
 /**
  * The plan's `> Workflow status` line: locate the status value and decide the
- * plan review / coding / implementation review / knowledge capture / close gates.
+ * plan review / coding / implementation review / close gates.
  *
  * Read-only text parsing; it does not touch files. All offsets are based on the
  * full content passed in, so BOM, line endings (`\r\n` / `\n`), colon style and
@@ -15,7 +15,6 @@ export const STATUS_SEQUENCE = [
   "Implementing",
   "Implementation review",
   "Implementation approved",
-  "Knowledge captured",
 ] as const;
 
 /** Plan review gate entry status; `/plan-review` accepts it and advances. */
@@ -28,10 +27,8 @@ export const PLAN_APPROVED_STATUS: string = STATUS_SEQUENCE[2];
 export const CODING_STATUS: string = STATUS_SEQUENCE[3];
 /** Implementation review in progress: written by `/code-review` on start, and by the plugin on pass. */
 export const IMPLEMENTATION_REVIEWING_STATUS: string = STATUS_SEQUENCE[4];
-/** Knowledge capture gate: written by a human; `/plan-sediment` only accepts it. */
-export const SEDIMENT_STATUS: string = STATUS_SEQUENCE[5];
-/** Delete gate: written by the prompt at the end of knowledge capture; `/plan-close` only accepts it. */
-export const CLOSE_STATUS: string = STATUS_SEQUENCE[6];
+/** Implementation review passed: written by the plugin on pass; `/plan-close` and review re-open accept it. */
+export const IMPLEMENTATION_APPROVED_STATUS: string = STATUS_SEQUENCE[5];
 
 /** The `> Workflow status` line may start with a BOM; only the first match counts. */
 const STATUS_LINE_PATTERN = /^(\uFEFF)?>\s*Workflow status\s*([：:])\s*/;
@@ -178,8 +175,7 @@ export function insertBaselineAfterStatus(
  * `Plan review` continues without rewriting; `Plan approved` re-opens review and
  * asks to write `Plan review` again. Statuses past review stop and point the way:
  * `Implementing` to `/code`, `Implementation review` to `/code-review`,
- * `Implementation approved` to `/plan-sediment`, and `Knowledge captured` to
- * closing.
+ * and `Implementation approved` to closing.
  */
 export function decidePlanReview(status: string | undefined): CodeDecision {
   if (status === undefined) return missingLine();
@@ -209,17 +205,10 @@ export function decidePlanReview(status: string | undefined): CodeDecision {
     };
   }
 
-  if (status === SEDIMENT_STATUS) {
+  if (status === IMPLEMENTATION_APPROVED_STATUS) {
     return {
       action: "stop",
-      reason: `The status is \`${SEDIMENT_STATUS}\`; implementation review already passed. Run \`/plan-sediment\` to capture knowledge. Stopped without writing any files.`,
-    };
-  }
-
-  if (status === CLOSE_STATUS) {
-    return {
-      action: "stop",
-      reason: `The status is \`${CLOSE_STATUS}\`; the task is complete. Run \`/plan-close\` to delete the task files. Stopped without writing any files.`,
+      reason: `The status is \`${IMPLEMENTATION_APPROVED_STATUS}\`; implementation review already passed. Run \`/plan-close\` to delete the task files, or make a small change directly and run \`/code-review\` to re-open implementation review. Stopped without writing any files.`,
     };
   }
 
@@ -233,9 +222,8 @@ export function decidePlanReview(status: string | undefined): CodeDecision {
  * Implementation review gate: `Implementing` continues and asks to write
  * `Implementation review`; `Implementation review` continues without rewriting;
  * `Implementation approved` re-opens review (a small change was made directly)
- * and asks to write `Implementation review` again. `Knowledge captured` points
- * to closing; `Discussing` / `Plan review` point to `/plan-review`, and
- * `Plan approved` points to `/code`.
+ * and asks to write `Implementation review` again. `Discussing` / `Plan review`
+ * point to `/plan-review`, and `Plan approved` points to `/code`.
  */
 export function decideCodeReview(status: string | undefined): CodeDecision {
   if (status === undefined) return missingLine();
@@ -247,15 +235,8 @@ export function decideCodeReview(status: string | undefined): CodeDecision {
 
   if (status === IMPLEMENTATION_REVIEWING_STATUS) return { action: "continue" };
 
-  if (status === SEDIMENT_STATUS) {
+  if (status === IMPLEMENTATION_APPROVED_STATUS) {
     return { action: "continue", next: IMPLEMENTATION_REVIEWING_STATUS };
-  }
-
-  if (status === CLOSE_STATUS) {
-    return {
-      action: "stop",
-      reason: `The status is \`${CLOSE_STATUS}\`; knowledge capture is complete. Run \`/plan-close\` to delete the task files. Stopped without writing any files.`,
-    };
   }
 
   if (status === PLAN_DISCUSSION_STATUS) {
@@ -289,7 +270,7 @@ export function decideCodeReview(status: string | undefined): CodeDecision {
  * Coding gate: `Plan approved` continues and asks to write `Implementing`;
  * `Implementing` continues without rewriting; a reviewing status points back to
  * `Implementing`; `Implementation approved` asks for a direct small change and a
- * `/code-review` rerun instead; `Knowledge captured` points to closing.
+ * `/code-review` rerun, or `/plan-close` to close the task.
  * `skipPlanReview` (the `--skip-plan-review` switch) also lets `Discussing` and
  * `Plan review` start coding and asks to write `Implementing`.
  */
@@ -313,13 +294,6 @@ export function decideCode(
 
   if (status === CODING_STATUS) return { action: "continue" };
 
-  if (status === CLOSE_STATUS) {
-    return {
-      action: "stop",
-      reason: `The status is \`${CLOSE_STATUS}\`; coding and knowledge capture are both complete. Run \`/plan-close\` to delete the task files. Stopped without writing any files.`,
-    };
-  }
-
   if (status === IMPLEMENTATION_REVIEWING_STATUS) {
     return {
       action: "stop",
@@ -327,10 +301,10 @@ export function decideCode(
     };
   }
 
-  if (status === SEDIMENT_STATUS) {
+  if (status === IMPLEMENTATION_APPROVED_STATUS) {
     return {
       action: "stop",
-      reason: `The status is \`${SEDIMENT_STATUS}\`; implementation review already passed. For a small change, edit the files directly and run \`/code-review\` to reopen implementation review; otherwise run \`/plan-sediment\` to capture knowledge. Stopped without writing any files.`,
+      reason: `The status is \`${IMPLEMENTATION_APPROVED_STATUS}\`; implementation review already passed. For a small change, edit the files directly and run \`/code-review\` to reopen implementation review; otherwise run \`/plan-close\` to close the task. Stopped without writing any files.`,
     };
   }
 
@@ -341,48 +315,17 @@ export function decideCode(
 }
 
 /**
- * Knowledge capture gate: `Implementation approved` continues; `Knowledge captured`
- * means it is already done and points to `/plan-close`; every other status stops
- * and asks a human to advance the status to `Implementation approved`.
- */
-export function decideSediment(status: string | undefined): StatusDecision {
-  if (status === undefined) return missingLine();
-  if (status.length === 0) return emptyStatus();
-
-  if (status === SEDIMENT_STATUS) return { action: "continue" };
-
-  if (status === CLOSE_STATUS) {
-    return {
-      action: "stop",
-      reason: `The status is \`${CLOSE_STATUS}\`; knowledge capture is complete. Run \`/plan-close\` to delete the task files. Stopped without writing any files.`,
-    };
-  }
-
-  return {
-    action: "stop",
-    reason: `The status is \`${status}\`; only \`${SEDIMENT_STATUS}\` can start knowledge capture. Have a human advance the status to \`${SEDIMENT_STATUS}\`, then run \`/plan-sediment\`. Stopped without writing any files.`,
-  };
-}
-
-/**
- * Delete gate: `Knowledge captured` continues; `Implementation approved` stops
- * before knowledge capture; every other status stops too.
+ * Delete gate: `Implementation approved` continues; every other status stops
+ * and asks to finish implementation review first.
  */
 export function decideClose(status: string | undefined): StatusDecision {
   if (status === undefined) return missingLine();
   if (status.length === 0) return emptyStatus();
 
-  if (status === CLOSE_STATUS) return { action: "continue" };
-
-  if (status === SEDIMENT_STATUS) {
-    return {
-      action: "stop",
-      reason: `The status is \`${SEDIMENT_STATUS}\`; knowledge has not been captured yet. Run \`/plan-sediment\` first; it resolves the open items, sets both sections to \`- None\`, and writes the status \`${CLOSE_STATUS}\`. Commit, then run \`/plan-close\`. Stopped without writing or deleting any files.`,
-    };
-  }
+  if (status === IMPLEMENTATION_APPROVED_STATUS) return { action: "continue" };
 
   return {
     action: "stop",
-    reason: `The status is \`${status}\`; only \`${CLOSE_STATUS}\` can close the task. Finish implementation review and knowledge capture, write the status \`${CLOSE_STATUS}\`, then run \`/plan-close\`. Stopped without writing or deleting any files.`,
+    reason: `The status is \`${status}\`; only \`${IMPLEMENTATION_APPROVED_STATUS}\` can close the task. Finish implementation review, write the status \`${IMPLEMENTATION_APPROVED_STATUS}\`, then run \`/plan-close\`. Stopped without writing or deleting any files.`,
   };
 }

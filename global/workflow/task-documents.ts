@@ -1,6 +1,6 @@
 /**
  * Task document preparation for `/plan-start`: templates, baseline resolution,
- * creation of missing plan / memory files, and the reset branch.
+ * and creation of missing plan / memory files.
  */
 
 import { mkdir, writeFile } from "node:fs/promises";
@@ -74,7 +74,7 @@ export type Templates = {
   memory: string;
 };
 
-/** Read both templates before any task file is created or overwritten. */
+/** Read both templates before any task file is created. */
 export async function readTemplates(): Promise<Templates> {
   const templateDirectory = path.join(
     pluginDirectory(NO_FILES_CREATED),
@@ -154,61 +154,6 @@ export async function ensureDocuments(
       await createExclusive(target.memoryAbsolute, memoryContent, "memory");
     } catch (error) {
       throw annotateMemoryFailure(error, target, planCreated);
-    }
-  }
-}
-
-/**
- * Reset branch: `--force`, or an existing plan at `Knowledge captured`. Both
- * files are overwritten with fresh templates; the target plan may be missing.
- * Templates are validated before any write; the previous round is overwritten
- * even when git cannot recover it, so the caller does not need a commit first.
- */
-export async function resetDocuments(
-  projectRoot: string,
-  target: Target,
-  templates: Templates,
-): Promise<void> {
-  const planContent = fillSkeleton(templates.plan, {
-    task: target.task,
-    status: INITIAL_STATUS,
-    baseline: await resolveBaseline(projectRoot),
-  });
-  const createdStatus = locateStatus(planContent)?.status;
-  if (createdStatus === undefined || createdStatus.length === 0) {
-    throw new StopError(
-      "templates/plan.md has no readable `> Workflow status` line. Stopped without overwriting any files.",
-    );
-  }
-  const memoryContent = fillSkeleton(templates.memory, {
-    task: target.task,
-  });
-
-  for (const absolute of [target.planAbsolute, target.memoryAbsolute]) {
-    try {
-      await mkdir(path.dirname(absolute), { recursive: true });
-    } catch (error) {
-      throw new StopError(
-        `Cannot create the directory for the reset files: \`${path.dirname(
-          absolute,
-        )}\` (${describeFsError(error, "creating the directory")}). Stopped.`,
-      );
-    }
-  }
-
-  for (const [absolute, content] of [
-    [target.planAbsolute, planContent],
-    [target.memoryAbsolute, memoryContent],
-  ] as const) {
-    try {
-      await writeFile(absolute, content, { encoding: "utf8" });
-    } catch (error) {
-      throw new StopError(
-        `Failed to reset the task files: \`${absolute}\` (${describeFsError(
-          error,
-          "writing the file",
-        )}). Stopped.`,
-      );
     }
   }
 }

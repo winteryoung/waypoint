@@ -1,1 +1,16 @@
 # Working memory: work
+
+## Research findings
+
+- 状态序列与知识沉淀 gate：`global/workflow/status.ts:10-34` 定义 7 个状态和 `SEDIMENT_STATUS`/`CLOSE_STATUS`；`decidePlanReview`（`:212-224`）、`decideCodeReview`（`:250-258`）、`decideCode`（`:316-335`）都包含 `Knowledge captured` 分支；`decideSediment` 在 `:343-365`，`decideClose` 在 `:371-388`，后者当前要求 `Knowledge captured`。
+- sediment 命令链路：`global/index.ts:91-98` 注册 `/plan-sediment`；`global/workflow/commands.ts:40` 导出 `sedimentTask`；实现位于 `global/workflow/commands-sediment.ts:31-83`；测试 `global/workflow/commands-sediment.test.ts` 和 `global/index-sediment.test.ts`；提示词 `global/prompts/plan-sediment.md`、`global/prompts/plan-sediment-conservative.md`；安装测试 `scripts/install.test.mjs:88-94` 检查两个提示词。
+- `/plan-start` 无参数回退 active task：`global/workflow/task-start.ts:38-62` 的 `resolveStartName` 读取 active marker；无参数且无 active task 时列出 plan candidates。
+- 重置逻辑：`--force` 解析在 `global/workflow/task-start.ts:35-36, 68-100`；`isCapturedRound` 在 `:137-141`；reset 分支在 `:231-250`；`handOffNewRound` 在 `:177-198` 会先压缩并在 handoff 失败时清理 marker；`resetDocuments` 在 `global/workflow/task-documents.ts:161-214`。README `:40-44` 与设计文档 `docs/waypoint-design.md:29-31` 描述跨轮复用与 `--force`。测试集中在 `global/workflow/tasks.test.ts`（`:247-293, 383-442`）和 `global/workflow/tasks-force.test.ts`（`:176-177, 322-347`）。
+- 关闭逻辑：`global/workflow/commands-close.ts:149-182` 先处理缺失文件再按 `--force` 决定是否走 `decideClose`；`global/workflow/close-common.ts:22-33` 定义 `sectionsCleared` 与引用 `/plan-sediment` 的错误文案；`docs/compaction.md:9` 说明 `/plan-sediment` 是最后一个 handoff、reset 需要压缩；AGENTS.md `:3-15` 列出 7 个工作流状态。
+- 宿主耦合：`global/host/message-tool.ts:41,164-181` 的 `REVIEW_RESULT_TOPICS["code-review.result"].passed` 指向 `SEDIMENT_STATUS`，移除知识沉淀后必须改为新的关闭前置状态；`global/prompts/code-review.md:75` 通过后的下一命令仍指向 `/plan-sediment`；`global/host/write-gate.test.ts:12,120` 的状态矩阵引用 sediment/close 状态。
+- 关闭机械检查：普通路径 `global/workflow/close-normal.ts:57-59`、强制路径 `global/workflow/close-force.ts:45-47` 都检查 `sectionsCleared`；`--force` 只跳过状态门，仍检查 `Open decisions` / `Follow-ups`。测试夹具 `global/workflow/close.test.ts:21`、`close-recovery.test.ts:27`、`commands-close.test.ts:91` 默认使用 `Knowledge captured`。
+- 压缩与标记：`compactBeforeHandoff` / `clearCompactionMarker` 仍被 `commands-transition.ts`、`commands-fast-compact.ts` 使用，移除 reset 时不能删除这两个共享函数；`global/host/hooks.ts:140` 注释说 marker 由 `/plan-start` 写入，需随 reset 移除更新。
+- 测试补充：`global/status.test.ts`（序列与所有 gate）、`global/workflow/commands-review.test.ts:32,322,419-421`、`global/host/message-tool-review.test.ts:31,209-210,317,340,360`、`scripts/install.test.mjs:91-94`、`global/index.test.ts:67-75` 都直接涉及本次删除。
+- 关闭两条路径的真实差异：`close-normal.ts:57-140` 依次检查章节、`readStatus` 干净工作区（:61-71）、分类任务文件并拒绝未跟踪（:73-86）、`git rm` 后自动提交删除（:112-122），另有 `finishClosedTask`/`recoverPartialClose` 处理中断恢复；`close-force.ts:16-62` 直接 `rm` 计划/记忆、不读 git 状态、不提交，但同样检查章节（:45-47）。`--force` 在 `commands-close.ts:166-171` 跳过 `decideClose` 状态门。
+- 干净工作区校验的价值：防止 `git rm` 删除计划/记忆里尚未提交的编辑（否则只提交删除、编辑不可恢复），并避免在杂乱工作区自动生成关闭提交；代价是未提交实现代码会挡住关闭，需要先提交或使用 `--force`。
+- 已确认决策：1) 移除全部原地重置，包括 `/plan-start --force` 与 `resetDocuments`；2) 关闭仍要求 `## Open decisions` 与 `## Follow-ups` 为 `- None`（选 B：避免未处理遗留项被静默删除；A 曾因移除 sediment 后无内建消化入口而推荐，但 B 更安全）；3) `/plan-close` 保留普通路径的干净工作区校验、已跟踪检查、自动提交删除，以及 `--force` 跳过状态与 git 检查的异常出口。

@@ -3,13 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  CLOSE_STATUS,
   CODING_STATUS,
+  IMPLEMENTATION_APPROVED_STATUS,
   IMPLEMENTATION_REVIEWING_STATUS,
   PLAN_APPROVED_STATUS,
   PLAN_DISCUSSION_STATUS,
   PLAN_REVIEWING_STATUS,
-  SEDIMENT_STATUS,
 } from "../workflow/status.ts";
 import { registerWriteGate, writeTargetPaths } from "./write-gate.ts";
 
@@ -117,8 +116,7 @@ describe("write gate status matrix", () => {
   it.each([
     CODING_STATUS,
     IMPLEMENTATION_REVIEWING_STATUS,
-    SEDIMENT_STATUS,
-    CLOSE_STATUS,
+    IMPLEMENTATION_APPROVED_STATUS,
   ])("allows the same write while %s", async (status) => {
     await writePlan(status);
     const hook = await makeHook();

@@ -10,7 +10,6 @@ There are only the following states, written in the plan's `> Workflow status` l
 4. Implementing
 5. Implementation review
 6. Implementation approved
-7. Knowledge captured
 
 Their order is the node order. Which command triggers each node and what counts as passing is defined in each command, not repeated here.
 

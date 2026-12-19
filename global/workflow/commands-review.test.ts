@@ -25,11 +25,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 import { codeReviewTask, planReviewTask } from "./commands-review.ts";
 import {
   CODING_STATUS,
+  IMPLEMENTATION_APPROVED_STATUS,
   IMPLEMENTATION_REVIEWING_STATUS,
   PLAN_APPROVED_STATUS,
   PLAN_DISCUSSION_STATUS,
   PLAN_REVIEWING_STATUS,
-  SEDIMENT_STATUS,
 } from "./status.ts";
 import {
   TASK,
@@ -319,7 +319,7 @@ function describeReviewCommand(config: {
         planReads += 1;
         // Change the status before the second read, simulating a human or another session advancing concurrently.
         if (planReads === 2) {
-          fs.writeFileSync(planPath, planText("Knowledge captured"));
+          fs.writeFileSync(planPath, planText(IMPLEMENTATION_APPROVED_STATUS));
         }
       };
 
@@ -416,8 +416,8 @@ describeReviewCommand({
   advanceFrom: CODING_STATUS,
   reviewing: IMPLEMENTATION_REVIEWING_STATUS,
   promptReviewing: IMPLEMENTATION_REVIEWING_STATUS,
-  promptPassed: SEDIMENT_STATUS,
+  promptPassed: IMPLEMENTATION_APPROVED_STATUS,
   fullCompacts: false,
-  reentryFrom: SEDIMENT_STATUS,
+  reentryFrom: IMPLEMENTATION_APPROVED_STATUS,
 });
 

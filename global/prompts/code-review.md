@@ -72,4 +72,4 @@ Problems with the plan's scope, goal, and contracts are only listed as suggestio
 - Rerun tests whenever code changed; if tests fail, report and stop, leave the status unchanged, and do not report pass.
 - Apply the appended conclusion conventions before reporting: fix what you can decide (code changes rerun tests too), escalate what needs a human trade-off, and decide `pass` or `fail` by the post-fix risk judgment. On `fail`, state the residual risk and why a rerun is recommended; do not start a rerun yourself.
 - Report with `waypoint_message` per "Status and reporting" at the end; the plugin writes the status, and a repeated report at the target status succeeds idempotently. If the tool errors, stop and report; never edit the status line by hand.
-- Final report: the conclusion, what was fixed, what went to the user, and the next command (after passing, `/plan-sediment`).
+- Final report: the conclusion, what was fixed, what went to the user, and the next command (after passing, `/plan-close`).

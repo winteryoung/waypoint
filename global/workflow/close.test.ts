@@ -18,7 +18,7 @@ function git(...args: string[]): string {
 function planText(
   pending = "- None",
   backlog = "- None",
-  status = "Knowledge captured",
+  status = "Implementation approved",
 ): string {
   return [
     `# Plan: ${TASK}`,
