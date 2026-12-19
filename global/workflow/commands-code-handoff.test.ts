@@ -33,7 +33,8 @@ describe("codeTask", () => {
     expect(synthetic[0].text).toContain(TASK);
     expect(synthetic[0].text).toContain(fixture.absolute(PLAN));
     expect(synthetic[0].text).toContain(fixture.absolute(MEMORY));
-    expect(synthetic[0].text).not.toContain("waypoint_message");
+    expect(synthetic[0].text).toContain("waypoint_message");
+    expect(synthetic[0].text).toContain("auto-review.result");
     expect(synthetic[0].text).not.toContain("subagent");
     expect(synthetic[0].text).toContain(readPromptText("code-size.md").trim());
     expect(synthetic[0].text).toContain("Code size rule");
@@ -43,8 +44,8 @@ describe("codeTask", () => {
     expect(synthetic[0].text).toContain("local variables");
     // `Plan approved` already compacted before the review handoff, so `/code` keeps the session.
     expect(compacted).toEqual([]);
-    expect(stored).toEqual([]);
-    expect(order).toEqual(["synthetic"]);
+    expect(stored).toEqual([["auto-review/ses_test", { task: TASK }]]);
+    expect(order).toEqual(["set", "synthetic"]);
     // A new `/code` first clears any auto review marker left by the previous run.
     expect(removed).toEqual(["auto-review/ses_test"]);
   });

@@ -52,7 +52,7 @@ export function compactionKey(sessionID: string): string {
 
 /**
  * The auto review marker is named after the main session and only lives from
- * "`/code --auto-review` handed off" to "the `auto-review.result` report
+ * "`/code` handed off" to "the `auto-review.result` report
  * arrived"; a failure, the next `/code`, and session deletion all clear it.
  */
 export function autoReviewKey(sessionID: string): string {

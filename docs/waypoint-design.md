@@ -9,11 +9,11 @@
 | Discussing | `/plan-start` creates the task | `/plan-review` |
 | Plan review | `/plan-review` starts it, including a re-review that moves back from `Plan approved` | After passing, the plugin writes it back from `plan-review.result`, or rerun |
 | Plan approved | Written by a `pass` in `plan-review.result` | `/code`, or `/plan-review` to re-open review and write `Plan review` back |
-| Implementing | `/code` starts it; `/code --auto-review` enters implementation review automatically after the coding session reports `ok`; without the flag the report is refused and the status stays `Implementing` | `/code-review` |
+| Implementing | `/code` starts it and enters implementation review automatically after the coding session reports `ok`; with `--no-review` the report is refused and the status stays `Implementing` | `/code-review` |
 | Implementation review | `/code-review` starts it, or the plugin advances it after an automatic review receives an `ok` report | After passing, the plugin writes it back from `code-review.result`, or rerun |
 | Implementation approved | Written by a `pass` in `code-review.result` | `/plan-close`; or make a small change directly and run `/code-review` to re-open implementation review |
 
-Migration: `/plan-review` and `/code-review` no longer accept `--fast`; run them directly. `/code --auto-fast-review` is removed; use `/code --auto-review`, which now enters the same review mode.
+Migration: `/plan-review` and `/code-review` no longer accept `--fast`; run them directly. `/code --auto-fast-review` is removed, and `/code --auto-review` is removed because auto review is now the default; use `/code --no-review` to disable it.
 
 ## Write gate boundary
 

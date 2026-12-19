@@ -147,7 +147,8 @@ export async function codeTask(
     parsed.skipPlanReview,
   );
 
-  if (parsed.autoReview) {
+  const autoReview = !parsed.noReview;
+  if (autoReview) {
     await writeAutoReviewMarker(ctx, input.sessionID, target.task);
   }
 
@@ -155,7 +156,7 @@ export async function codeTask(
     await runTransitionCommand(ctx, input, {
       command: CODE_COMMAND,
       promptFile: "code.md",
-      appendPromptFiles: parsed.autoReview
+      appendPromptFiles: autoReview
         ? ["code-size.md", "code-auto-review.md"]
         : ["code-size.md"],
       target,
@@ -166,7 +167,7 @@ export async function codeTask(
     });
   } catch (error) {
     // The handoff was not established, so the marker must not stay and mislead the next report.
-    if (parsed.autoReview) {
+    if (autoReview) {
       await clearAutoReviewMarker(ctx, input.sessionID);
     }
     throw error;

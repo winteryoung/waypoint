@@ -347,7 +347,7 @@ describe("waypoint_message", () => {
         },
         { sessionID: "ses_parent" },
       ),
-    ).rejects.toThrow("No auto review was requested");
+    ).rejects.toThrow("without `--no-review`");
     expect(synthetic).toEqual([]);
     expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementing"));
   });
