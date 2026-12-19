@@ -193,7 +193,7 @@ describe("waypoint_message", () => {
     expect(synthetic[0].resume).toBe(true);
     expect(synthetic[0].delivery).toBe("queue");
     expect(synthetic[0].text).toContain(TASK);
-    expect(synthetic[0].text).toContain("Fast implementation review");
+    expect(synthetic[0].text).toContain("Implementation review");
     expect(synthetic[0].text).toContain("F1 Scope/contract");
     expect(synthetic[0].text).toContain("F4 Size");
     expect(synthetic[0].text).toContain("F5 Security");

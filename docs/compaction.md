@@ -72,7 +72,7 @@ The drop grows with stage position: later phases inherit more history, so they s
 
 After a cut the context is ~16k, not "old plus summary"; the summary is a few hundred tokens. Failures never blocked a handoff; those phases started unsummarised.
 
-**Controls and attribution.** One-round sessions (no cross-round inheritance): 16 → 15 sessions, 1,702 → 1,753 turns, median prompt 89,274 → 50,360 (−43.6%). Another project, `elec-water-bill`: 4 → 23 rounds, 648 → 2,249 turns, median 179,106 → 65,104 (−63.7%). The after-window also added diff-scoped review reading (boundary commit), fast plan/implementation reviews, the shared review-conclusion prompt, `/code` in the current session and plan/memory reuse; −53% / −36% is that bundle. Directly attributable to compaction: reset size (16k vs 37k), the per-stage pattern, the cache/price trade-off. The exact split needs a compaction-off A/B window that does not exist.
+**Controls and attribution.** One-round sessions (no cross-round inheritance): 16 → 15 sessions, 1,702 → 1,753 turns, median prompt 89,274 → 50,360 (−43.6%). Another project, `elec-water-bill`: 4 → 23 rounds, 648 → 2,249 turns, median 179,106 → 65,104 (−63.7%). The after-window also added diff-scoped review reading (boundary commit), single-round plan/implementation reviews, the shared review-conclusion prompt, `/code` in the current session and plan/memory reuse; −53% / −36% is that bundle. Directly attributable to compaction: reset size (16k vs 37k), the per-stage pattern, the cache/price trade-off. The exact split needs a compaction-off A/B window that does not exist.
 
 **Global.** 156 compactions across all projects: 150 waypoint summaries, 3 default fallbacks, 3 failures (~2%), none blocking.
 

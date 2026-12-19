@@ -46,7 +46,7 @@ The same task name can be used for consecutive rounds: `/plan-close` deletes the
 
 - OpenCode only; there is no adapter layer for other hosts.
 - One active task per session; use another session for another task.
-- Fast reviews are a single round without a subagent and may read repository source when needed; fact verification is optional.
+- Reviews are a single round without a subagent and may read repository source when needed; fact verification is optional.
 - Developed and tested only on DeepSeek; other models are untested but expected to work.
 
 ## License

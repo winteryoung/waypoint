@@ -21,7 +21,7 @@ export async function planReviewTask(
   rejectTaskArgument(PLAN_REVIEW_COMMAND, input.prompt.text);
   await runTransitionCommand(ctx, input, {
     command: PLAN_REVIEW_COMMAND,
-    promptFile: "plan-review-fast.md",
+    promptFile: "plan-review.md",
     appendPromptFiles: ["review-conclusion-common.md", "plan-review-common.md"],
     decide: decidePlanReview,
   });
@@ -35,7 +35,7 @@ export async function planReviewTask(
 export function codeReviewHandoff(): TransitionCommand {
   return {
     command: CODE_REVIEW_COMMAND,
-    promptFile: "code-review-fast.md",
+    promptFile: "code-review.md",
     appendPromptFiles: [
       "code-size.md",
       "review-conclusion-common.md",

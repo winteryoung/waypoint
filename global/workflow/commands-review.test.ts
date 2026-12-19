@@ -213,7 +213,7 @@ function describeReviewCommand(config: {
       });
     }
 
-    it("rejects arguments including removed --fast, unknown flags, and text without writing or handing off", async () => {
+    it("rejects arguments including removed flags, unknown flags, and text without writing or handing off", async () => {
       for (const prompt of ["--fast", "--fast --fast", "--slow", TASK]) {
         const content = planText(config.advanceFrom);
         fs.writeFileSync(planPath, content);
@@ -318,7 +318,7 @@ describeReviewCommand({
   label: "planReviewTask",
   command: "plan-review",
   topic: "plan-review.result",
-  summary: "Fast plan review",
+  summary: "Plan review",
   promptChecks: ["F1 Goal/scope", "F5 Rollback cost"],
   run: planReviewTask,
   advanceFrom: PLAN_DISCUSSION_STATUS,
@@ -332,7 +332,7 @@ describeReviewCommand({
   label: "codeReviewTask",
   command: "code-review",
   topic: "code-review.result",
-  summary: "Fast implementation review",
+  summary: "Implementation review",
   promptChecks: [
     "F1 Scope/contract",
     "F4 Size",

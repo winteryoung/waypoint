@@ -62,8 +62,8 @@ async function registerCommands(ctx: Plugin.Context): Promise<void> {
       makeCommand(
         ctx,
         PLAN_REVIEW_COMMAND,
-        // Matches the first line of prompts/plan-review-fast.md; bound by index.test.ts.
-        "Fast plan review",
+        // Matches the first line of prompts/plan-review.md; bound by index.test.ts.
+        "Plan review",
         planReviewTask,
       ),
     );
@@ -79,8 +79,8 @@ async function registerCommands(ctx: Plugin.Context): Promise<void> {
       makeCommand(
         ctx,
         CODE_REVIEW_COMMAND,
-        // Matches the first line of prompts/code-review-fast.md; bound by index.test.ts.
-        "Fast implementation review",
+        // Matches the first line of prompts/code-review.md; bound by index.test.ts.
+        "Implementation review",
         codeReviewTask,
       ),
     );

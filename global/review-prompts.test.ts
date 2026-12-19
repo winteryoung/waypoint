@@ -16,8 +16,8 @@ describe("review prompts", () => {
     const shared = prompt("review-conclusion-common.md");
     const planCommon = prompt("plan-review-common.md");
     const codeCommon = prompt("code-review-common.md");
-    const planReview = `${prompt("plan-review-fast.md")}\n\n${shared}\n\n${planCommon}`;
-    const codeReview = `${prompt("code-review-fast.md")}\n\n${shared}\n\n${codeCommon}`;
+    const planReview = `${prompt("plan-review.md")}\n\n${shared}\n\n${planCommon}`;
+    const codeReview = `${prompt("code-review.md")}\n\n${shared}\n\n${codeCommon}`;
 
     // The assembled prompt must still read complete: the appended parts supply the conclusion, status, reporting, and the git ban, and never reference "common".
     for (const content of [planReview, codeReview]) {
@@ -50,11 +50,11 @@ describe("review prompts", () => {
     }
   });
 
-  it("keeps the fast checklists self-contained and opens targeted repository reading", () => {
-    const planFast = prompt("plan-review-fast.md");
-    const codeFast = prompt("code-review-fast.md");
+  it("keeps the review checklists self-contained and opens targeted repository reading", () => {
+    const planReview = prompt("plan-review.md");
+    const codeReview = prompt("code-review.md");
 
-    for (const content of [planFast, codeFast]) {
+    for (const content of [planReview, codeReview]) {
       expect(content).toContain("F1");
       expect(content).toContain("F2");
       expect(content).toContain("F3");
@@ -79,31 +79,31 @@ describe("review prompts", () => {
       expect(content).not.toContain("Do not read implementation source");
     }
 
-    expect(planFast).toContain("AGENTS.md");
-    expect(planFast).toContain("touch-point files");
-    expect(planFast).toContain("Do not run tests or builds");
-    expect(planFast).toContain("F5 Rollback cost");
-    expect(planFast).toContain("rolled back at an acceptable cost");
+    expect(planReview).toContain("AGENTS.md");
+    expect(planReview).toContain("touch-point files");
+    expect(planReview).toContain("Do not run tests or builds");
+    expect(planReview).toContain("F5 Rollback cost");
+    expect(planReview).toContain("rolled back at an acceptable cost");
 
-    expect(codeFast).toContain("Run only tests directly related to the change");
-    expect(codeFast).toContain("not the full suite");
-    expect(codeFast).toContain("F4 Size");
-    expect(codeFast).toContain("code size rule appended to this prompt");
-    expect(codeFast).toContain("line counts and symbol listings");
-    expect(codeFast).toContain("F5 Security");
-    expect(codeFast).toContain("path traversal");
-    expect(codeFast).toContain("injection");
-    expect(codeFast).toContain("sensitive information in logs or on disk");
-    expect(codeFast).toContain("permission boundaries");
-    expect(codeFast).toContain("F6 Consistency with existing patterns");
-    expect(codeFast).toContain("same rule, constant, or copy is not defined twice");
-    expect(codeFast).toContain("searching the repository when needed");
-    // Fast implementation review reads requirements and judges scope by requirements, contracts, and not-doing, not the file list.
-    expect(codeFast).toContain("the plan's `## Requirements`, `## Scope`, and `## External contracts`");
-    expect(codeFast).toContain("no behavior outside the plan's `## Requirements` or `## External contracts`");
-    expect(codeFast).toContain("no unrelated drive-by changes");
-    expect(codeFast).toContain("not an unrelated drive-by change");
-    expect(codeFast).not.toContain("only files inside the plan's touch points are changed");
+    expect(codeReview).toContain("Run only tests directly related to the change");
+    expect(codeReview).toContain("not the full suite");
+    expect(codeReview).toContain("F4 Size");
+    expect(codeReview).toContain("code size rule appended to this prompt");
+    expect(codeReview).toContain("line counts and symbol listings");
+    expect(codeReview).toContain("F5 Security");
+    expect(codeReview).toContain("path traversal");
+    expect(codeReview).toContain("injection");
+    expect(codeReview).toContain("sensitive information in logs or on disk");
+    expect(codeReview).toContain("permission boundaries");
+    expect(codeReview).toContain("F6 Consistency with existing patterns");
+    expect(codeReview).toContain("same rule, constant, or copy is not defined twice");
+    expect(codeReview).toContain("searching the repository when needed");
+    // Implementation review reads requirements and judges scope by requirements, contracts, and not-doing, not the file list.
+    expect(codeReview).toContain("the plan's `## Requirements`, `## Scope`, and `## External contracts`");
+    expect(codeReview).toContain("no behavior outside the plan's `## Requirements` or `## External contracts`");
+    expect(codeReview).toContain("no unrelated drive-by changes");
+    expect(codeReview).toContain("not an unrelated drive-by change");
+    expect(codeReview).not.toContain("only files inside the plan's touch points are changed");
   });
 
   it("defines the conclusion rules once in the shared template", () => {
@@ -122,7 +122,7 @@ describe("review prompts", () => {
     expect(shared).toContain("explain the reason in the report");
 
     // The review prompts keep only their own reading scope, checklist, and output format.
-    for (const file of ["plan-review-fast.md", "code-review-fast.md"]) {
+    for (const file of ["plan-review.md", "code-review.md"]) {
       const content = prompt(file);
       expect(content).not.toContain(SHARED_CONCLUSION_MARKER);
       expect(content).not.toContain("real fork");
@@ -139,8 +139,8 @@ describe("review prompts", () => {
     const shared = prompt("review-conclusion-common.md");
     const reviews = Object.fromEntries(
       [
-        ["plan-review-fast.md", "plan-review-common.md"],
-        ["code-review-fast.md", "code-review-common.md"],
+        ["plan-review.md", "plan-review-common.md"],
+        ["code-review.md", "code-review-common.md"],
       ].map(([file, common]) => [
         file,
         `${prompt(file)}\n\n${shared}\n\n${prompt(common)}`,
@@ -158,7 +158,7 @@ describe("review prompts", () => {
   });
 
   it("keeps implementation review aligned with the shared code size rule and merged checks", () => {
-    const codeReview = prompt("code-review-fast.md");
+    const codeReview = prompt("code-review.md");
     expect(codeReview).toContain("F4 Size");
     expect(codeReview).toContain("F5 Security");
     expect(codeReview).toContain("F6 Consistency with existing patterns");
@@ -179,7 +179,7 @@ describe("review prompts", () => {
   });
 
   it("keeps plan review scope and contracts complete with rollback cost", () => {
-    const planFast = prompt("plan-review-fast.md");
+    const planReview = prompt("plan-review.md");
     const conventions = prompt("plan-start-conventions.md");
 
     // Touch points are an expectation, not a file whitelist.
@@ -188,22 +188,22 @@ describe("review prompts", () => {
     expect(conventions).toContain("a requirement may need changes outside the list");
     expect(conventions).not.toContain("file whitelist");
 
-    expect(planFast).toContain(
+    expect(planReview).toContain(
       "F4 Internal consistency: no section of the plan contradicts itself or another section; a contradiction is a blocker naming both conflicting locations.",
     );
-    expect(planFast).toContain(
+    expect(planReview).toContain(
       "F5 Rollback cost: problems can be rolled back at an acceptable cost, and this is fully written down.",
     );
-    expect(planFast).toContain("the goal and requirements can be judged by observable results");
-    expect(planFast).toContain("the scope introduces no out-of-scope behavior");
-    expect(planFast).not.toContain("touch points cover the approach");
-    expect(planFast).toContain("decisions are routed consistently between `## Open decisions` and annotated closed decisions in `## Requirements`");
-    expect(planFast).toContain("`added`/`compatible` closes only the contract item");
-    expect(planFast).not.toContain("`## Decision checks`");
+    expect(planReview).toContain("the goal and requirements can be judged by observable results");
+    expect(planReview).toContain("the scope introduces no out-of-scope behavior");
+    expect(planReview).not.toContain("touch points cover the approach");
+    expect(planReview).toContain("decisions are routed consistently between `## Open decisions` and annotated closed decisions in `## Requirements`");
+    expect(planReview).toContain("`added`/`compatible` closes only the contract item");
+    expect(planReview).not.toContain("`## Decision checks`");
   });
 
   it("requires explicit provenance for structured changes in plan review", () => {
-    const content = prompt("plan-review-fast.md");
+    const content = prompt("plan-review.md");
     expect(content).toContain("structured change the `## Approach` depends on");
     for (const shape of [
       "fixed section",
@@ -228,8 +228,8 @@ describe("review prompts", () => {
   });
 
   it("tells reviews to read only what the plan or the criteria point to", () => {
-    const planReview = prompt("plan-review-fast.md");
-    const codeReview = prompt("code-review-fast.md");
+    const planReview = prompt("plan-review.md");
+    const codeReview = prompt("code-review.md");
 
     expect(planReview).toContain(
       "Start from the plan's touch-point files and the files the criteria point at",
@@ -245,16 +245,16 @@ describe("review prompts", () => {
   });
 
   it("anchors implementation review on the plan's review baseline", () => {
-    const fastReview = prompt("code-review-fast.md");
-    expect(fastReview).toContain("`> Review baseline:`");
-    expect(fastReview).toContain("`unavailable`");
-    expect(fastReview).toContain("docs/plan/<task>.md");
-    expect(fastReview).toContain("docs/memory/<task>.md");
-    expect(fastReview).not.toContain("git diff HEAD");
-    expect(fastReview).toContain("empty-tree rule");
-    expect(fastReview).toContain("not a commit git can resolve");
-    expect(fastReview).toContain("not inside a git repository at all");
-    expect(fastReview).not.toContain("Worktree is clean");
+    const codeReview = prompt("code-review.md");
+    expect(codeReview).toContain("`> Review baseline:`");
+    expect(codeReview).toContain("`unavailable`");
+    expect(codeReview).toContain("docs/plan/<task>.md");
+    expect(codeReview).toContain("docs/memory/<task>.md");
+    expect(codeReview).not.toContain("git diff HEAD");
+    expect(codeReview).toContain("empty-tree rule");
+    expect(codeReview).toContain("not a commit git can resolve");
+    expect(codeReview).toContain("not inside a git repository at all");
+    expect(codeReview).not.toContain("Worktree is clean");
 
     const common = prompt("code-review-common.md");
     expect(common).toContain(

@@ -1,6 +1,6 @@
-# Fast plan review
+# Plan review
 
-`/plan-review` has passed the status gate, and task `<task>` enters fast plan review.
+`/plan-review` has passed the status gate, and task `<task>` enters plan review.
 
 - plan: `<plan>`
 - memory: `<memory>`
@@ -15,7 +15,7 @@ The conventions appended at the end define the conclusion, status, and reporting
 - Start from the plan's touch-point files and the files the criteria point at; read only the relevant files and symbols instead of sweeping directories. When context is needed, files of 300 lines or fewer may be read in full; for files over 300 lines take line ranges by symbol.
 - Do not run tests or builds.
 
-## Fast review checklist
+## Review checklist
 
 - F1 Goal/scope (including requirements): the goal and requirements can be judged by observable results; decisions are routed consistently between `## Open decisions` and annotated closed decisions in `## Requirements`; every structured change the `## Approach` depends on (a fixed section, template structure, placeholder, external contract, data model, configuration, or protocol structure being added, modified, or removed) must be explicitly written in `## Requirements`, `## Scope`, or `## External contracts`; a mechanism described only in `## Approach` does not authorize it, missing provenance is a blocker naming the structured change and where its provenance is missing, and a structured change with explicit provenance is not a blocker; the scope introduces no out-of-scope behavior.
 - F2 Logic is executable: it can land with the existing repository structure and tools, with no gaps between steps.

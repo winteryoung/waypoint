@@ -1,6 +1,6 @@
-# Fast implementation review
+# Implementation review
 
-`/code-review` or an automatic review has passed the status gate, and task `<task>` enters fast implementation review.
+`/code-review` or an automatic review has passed the status gate, and task `<task>` enters implementation review.
 
 - plan: `<plan>`
 - memory: `<memory>`
@@ -18,7 +18,7 @@ Use the diff as the starting point. You may read repository source beyond the di
 
 When the directory is not inside a git repository at all, read every file in the worktree except this task's plan and memory as newly added; there is no diff to take.
 
-## Fast review checklist
+## Review checklist
 
 - F1 Scope/contract: no behavior outside the plan's `## Requirements` or `## External contracts`, nothing in `## Scope / Not doing` is touched, and there are no unrelated drive-by changes; splitting a code file touched by this task into smaller files as the code size rule appended to this prompt requires is not an unrelated drive-by change; external shapes match `## External contracts`, and compatibility and migration are handled.
 - F2 Local correctness of the diff: the changed normal path, empty and exceptional inputs, boundary values, and error paths and messages hold; it does not depend on an unstated call order or concurrency precondition.
