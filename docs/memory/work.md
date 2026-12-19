@@ -4,7 +4,7 @@
 
 - Human: idle plan check exists because prompt-level constraints repeatedly failed in practice — code size rule in `/code` / `/code-review` often did not take effect, and plan section (Requirements/Approach) size rules in `plan-start-conventions.md` still let blocks bloat during discussion. So keeping size limits enforced by the host, not by prompt alone, is deliberate.
 - Verified mechanism: `global/host/idle-plan.ts` runs `checkPlanContract` + `planSectionSizeIssues` (mechanical, Requirement/Approach >= 800 visible chars) on every changed plan in a `Discussing` session after a user turn; the semantic judge only fires when `planNeedsSemanticCheck` is true (i.e. the 800-char signal already tripped), and auto-fix is capped by `MAX_AUTO_FIX_ROUNDS`, skipped for unchanged plan hash, and cached by `planHash`. So the earlier "policing prose on every idle" framing was inaccurate; this is a bounded host enforcement responding to a real compliance failure. Decision: keep idle check; dropped from `Open decisions`.
-- Code size rule currently has no host-side mechanical check; only prompt text (`global/prompts/code-size.md`, appended in `commands-code.ts` and `commands-review.ts`). Recorded as a follow-up candidate, not part of this task.
+- Code size rule currently has no host-side mechanical check; only prompt text (`global/prompts/code-size.md`, appended in `commands-code.ts` and `commands-review.ts`). Human confirmed this prompt-level handling is good enough for now; no follow-up item.
 
 ## Decisions and evidence
 

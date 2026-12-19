@@ -56,4 +56,4 @@
 
 ## Follow-ups
 
-- 代码大小规则目前仍主要靠 prompt 约束（`code.md`、`code-review.md` 与 `code-size.md`），未像 plan 区块大小那样有宿主检查；可另开任务讨论是否改为宿主机检查或证据化门禁。
+- None
