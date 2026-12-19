@@ -228,7 +228,7 @@ describe("waypoint_message", () => {
 
   it("dispatches when to is explicitly plugin", async () => {
     const { tool, synthetic } = await makeHarness({
-      autoReview: { task: TASK, fast: false },
+      autoReview: { task: TASK },
     });
 
     const result = await tool.execute(
@@ -320,7 +320,7 @@ describe("waypoint_message", () => {
 
   it("accepts a fail report without changing the plan", async () => {
     const { tool, synthetic } = await makeHarness({
-      autoReview: { task: TASK, fast: false },
+      autoReview: { task: TASK },
     });
 
     const result = await tool.execute(

@@ -7,11 +7,13 @@
 | Status | How it is entered | Next step |
 |---|---|---|
 | Discussing | `/plan-start` creates the task | `/plan-review` |
-| Plan review | `/plan-review` or `/plan-review --fast` starts it, including a re-review that moves back from `Plan approved` | After passing, the plugin writes it back from `plan-review.result`, or rerun |
+| Plan review | `/plan-review` starts it, including a re-review that moves back from `Plan approved` | After passing, the plugin writes it back from `plan-review.result`, or rerun |
 | Plan approved | Written by a `pass` in `plan-review.result` | `/code`, or `/plan-review` to re-open review and write `Plan review` back |
-| Implementing | `/code` starts it; `/code --auto-review` or `/code --auto-fast-review` enters implementation review automatically after the coding session reports `ok`, the latter entering fast review; without either flag the report is refused and the status stays `Implementing` | `/code-review` |
-| Implementation review | `/code-review` or `/code-review --fast` starts it, or the plugin advances it after an automatic review receives an `ok` report | After passing, the plugin writes it back from `code-review.result`, or rerun |
+| Implementing | `/code` starts it; `/code --auto-review` enters implementation review automatically after the coding session reports `ok`; without the flag the report is refused and the status stays `Implementing` | `/code-review` |
+| Implementation review | `/code-review` starts it, or the plugin advances it after an automatic review receives an `ok` report | After passing, the plugin writes it back from `code-review.result`, or rerun |
 | Implementation approved | Written by a `pass` in `code-review.result` | `/plan-close`; or make a small change directly and run `/code-review` to re-open implementation review |
+
+Migration: `/plan-review` and `/code-review` no longer accept `--fast`; run them directly. `/code --auto-fast-review` is removed; use `/code --auto-review`, which now enters the same review mode.
 
 ## Write gate boundary
 

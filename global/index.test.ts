@@ -124,8 +124,8 @@ describe("plugin setup", () => {
     const descriptions = Object.fromEntries(
       commands.map((command) => [command.name, command.description]),
     );
-    expect(descriptions["plan-review"]).toBe(summary("plan-review.md"));
-    expect(descriptions["code-review"]).toBe(summary("code-review.md"));
+    expect(descriptions["plan-review"]).toBe(summary("plan-review-fast.md"));
+    expect(descriptions["code-review"]).toBe(summary("code-review-fast.md"));
     expect(summary("plan-review-fast.md")).toBe("Fast plan review");
     expect(summary("code-review-fast.md")).toBe("Fast implementation review");
   });

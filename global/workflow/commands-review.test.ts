@@ -48,15 +48,12 @@ function describeReviewCommand(config: {
   command: string;
   topic: string;
   summary: string;
-  fastSummary: string;
-  fastMarker: string;
+  promptChecks: readonly string[];
   run: GateRun;
   advanceFrom: string;
   reviewing: string;
   promptReviewing: string;
   promptPassed: string;
-  /** Whether the full (non-fast) handoff compacts before handing off. */
-  fullCompacts: boolean;
   reentryFrom?: string;
 }) {
   describe(config.label, () => {
@@ -150,7 +147,7 @@ function describeReviewCommand(config: {
       fs.rmSync(root, { recursive: true, force: true });
     });
 
-    it("advances the status and hands off filled placeholders", async () => {
+    it("advances the status, compacts, and hands off filled placeholders", async () => {
       fs.writeFileSync(planPath, planText(config.advanceFrom));
       const { ctx, input, synthetic, compacted, order } = makeContext();
 
@@ -159,15 +156,10 @@ function describeReviewCommand(config: {
       expect(fs.readFileSync(planPath, "utf8")).toBe(
         planText(config.reviewing),
       );
-      if (config.fullCompacts) {
-        expect(compacted).toEqual([
-          { sessionID: "ses_test", delivery: "queue" },
-        ]);
-        expect(order).toEqual(["compact", "synthetic"]);
-      } else {
-        expect(compacted).toEqual([]);
-        expect(order).toEqual(["synthetic"]);
-      }
+      expect(compacted).toEqual([
+        { sessionID: "ses_test", delivery: "queue" },
+      ]);
+      expect(order).toEqual(["compact", "synthetic"]);
       expect(synthetic).toHaveLength(1);
       expect(synthetic[0].resume).toBe(true);
       expect(synthetic[0].description).toBe(config.summary);
@@ -187,14 +179,17 @@ function describeReviewCommand(config: {
       expect(text).not.toContain("only then change the value");
       expect(text).toContain("never edit the status line by hand");
       expect(text).toContain("git add");
-      expect(text).toContain("Start a read-only subagent");
       expect(text).toContain(SHARED_CONCLUSION_MARKER);
+      expect(text).not.toContain("Start a read-only subagent");
+      for (const check of config.promptChecks) {
+        expect(text).toContain(check);
+      }
       if (config.command === "code-review") {
         expect(text).toContain(readPromptText("code-size.md").trim());
         expect(text).toContain("Code size rule");
         expect(text).toContain("60 lines");
         expect(text).toContain("400 non-blank lines");
-        expect(text).toContain("local variable count");
+        expect(text).toContain("local variables");
       }
     });
 
@@ -209,84 +204,30 @@ function describeReviewCommand(config: {
         expect(fs.readFileSync(planPath, "utf8")).toBe(
           planText(config.reviewing),
         );
-        expect(order).toEqual(
-          config.fullCompacts ? ["compact", "synthetic"] : ["synthetic"],
-        );
+        expect(order).toEqual(["compact", "synthetic"]);
         expect(synthetic).toHaveLength(1);
         expect(synthetic[0].description).toBe(config.summary);
         expect(synthetic[0].text).toContain(config.topic);
         expect(synthetic[0].text).toContain(config.promptReviewing);
         expect(synthetic[0].text).toContain(config.promptPassed);
-
-        fs.writeFileSync(planPath, planText(reentryFrom));
-        const fast = makeContext(undefined, { prompt: " --fast " });
-        await expect(config.run(fast.ctx, fast.input)).resolves.toBeUndefined();
-
-        expect(fs.readFileSync(planPath, "utf8")).toBe(
-          planText(config.reviewing),
-        );
-        expect(fast.compacted).toHaveLength(1);
-        expect(fast.synthetic).toHaveLength(1);
-        expect(fast.synthetic[0].description).toBe(config.fastSummary);
       });
     }
 
-    it("uses the fast prompt and its common on --fast", async () => {
-      fs.writeFileSync(planPath, planText(config.advanceFrom));
-      const { ctx, input, synthetic, compacted, order } = makeContext(undefined, {
-        prompt: " --fast ",
-      });
+    it("rejects arguments including removed --fast, unknown flags, and text without writing or handing off", async () => {
+      for (const prompt of ["--fast", "--fast --fast", "--slow", TASK]) {
+        const content = planText(config.advanceFrom);
+        fs.writeFileSync(planPath, content);
+        const { ctx, input, synthetic } = makeContext(undefined, { prompt });
 
-      await expect(config.run(ctx, input)).resolves.toBeUndefined();
-
-      expect(fs.readFileSync(planPath, "utf8")).toBe(
-        planText(config.reviewing),
-      );
-      expect(compacted).toEqual([{ sessionID: "ses_test", delivery: "queue" }]);
-      expect(order).toEqual(["compact", "synthetic"]);
-      expect(synthetic).toHaveLength(1);
-      expect(synthetic[0].description).toBe(config.fastSummary);
-      const text = synthetic[0].text;
-      expect(text).toContain(config.fastMarker);
-      expect(text).toContain("maps to full criterion");
-      expect(text).toContain(config.topic);
-      expect(text).toContain("never edit the status line by hand");
-      expect(text).toContain(SHARED_CONCLUSION_MARKER);
-      expect(text).not.toContain("Start a read-only subagent");
-      expect(text).not.toContain("<task>");
-      if (config.command === "code-review") {
-        expect(text).toContain(readPromptText("code-size.md").trim());
-        expect(text).toContain("line counts and symbol listings");
-        expect(text).toContain("escalate to full review");
-        expect(text).toContain("F4 Size");
+        const error = await config.run(ctx, input).catch((reason) => reason);
+        expect(error).toBeInstanceOf(Error);
+        expect((error as Error).message).toContain(
+          "does not accept a task argument",
+        );
+        expect((error as Error).message).toContain("/plan-start");
+        expect(synthetic).toEqual([]);
+        expect(fs.readFileSync(planPath, "utf8")).toBe(content);
       }
-    });
-
-    it("treats a repeated --fast as one flag and rejects unknown or text arguments", async () => {
-      fs.writeFileSync(planPath, planText(config.advanceFrom));
-
-      const repeated = makeContext(undefined, {
-        prompt: "--fast --fast",
-      });
-      await expect(
-        config.run(repeated.ctx, repeated.input),
-      ).resolves.toBeUndefined();
-      expect(repeated.synthetic).toHaveLength(1);
-
-      const unknown = makeContext(undefined, { prompt: "--slow" });
-      await expect(config.run(unknown.ctx, unknown.input)).rejects.toThrow(
-        "Unknown argument",
-      );
-      expect(unknown.synthetic).toEqual([]);
-
-      const text = makeContext(undefined, { prompt: TASK });
-      await expect(config.run(text.ctx, text.input)).rejects.toThrow(
-        "/plan-start",
-      );
-      expect(text.synthetic).toEqual([]);
-      expect(fs.readFileSync(planPath, "utf8")).toBe(
-        planText(config.reviewing),
-      );
     });
 
     it("reruns without touching the plan bytes", async () => {
@@ -347,11 +288,7 @@ function describeReviewCommand(config: {
       await expect(config.run(failing.ctx, failing.input)).rejects.toThrow(
         `rerun \`/${config.command}\` to resend`,
       );
-      if (config.fullCompacts) {
-        expect(failing.removed).toContain("compaction/ses_test");
-      } else {
-        expect(failing.removed).toEqual([]);
-      }
+      expect(failing.removed).toContain("compaction/ses_test");
       expect(fs.readFileSync(planPath, "utf8")).toBe(
         planText(config.reviewing),
       );
@@ -359,19 +296,7 @@ function describeReviewCommand(config: {
       const retry = makeContext();
       await expect(config.run(retry.ctx, retry.input)).resolves.toBeUndefined();
       expect(retry.synthetic).toHaveLength(1);
-    });
-
-    it("rejects a task argument and points to /plan-start", async () => {
-      fs.writeFileSync(planPath, planText(config.advanceFrom));
-      const { ctx, input, synthetic } = makeContext(undefined, {
-        prompt: TASK,
-      });
-
-      await expect(config.run(ctx, input)).rejects.toThrow("/plan-start");
-      expect(synthetic).toEqual([]);
-      expect(fs.readFileSync(planPath, "utf8")).toBe(
-        planText(config.advanceFrom),
-      );
+      expect(retry.compacted).toHaveLength(1);
     });
 
     it("points to /plan-start when no task is active", async () => {
@@ -393,15 +318,13 @@ describeReviewCommand({
   label: "planReviewTask",
   command: "plan-review",
   topic: "plan-review.result",
-  summary: "Plan review",
-  fastSummary: "Fast plan review",
-  fastMarker: "F1 Goal/scope",
+  summary: "Fast plan review",
+  promptChecks: ["F1 Goal/scope", "F5 Rollback cost"],
   run: planReviewTask,
   advanceFrom: PLAN_DISCUSSION_STATUS,
   reviewing: PLAN_REVIEWING_STATUS,
   promptReviewing: PLAN_REVIEWING_STATUS,
   promptPassed: PLAN_APPROVED_STATUS,
-  fullCompacts: true,
   reentryFrom: PLAN_APPROVED_STATUS,
 });
 
@@ -409,15 +332,18 @@ describeReviewCommand({
   label: "codeReviewTask",
   command: "code-review",
   topic: "code-review.result",
-  summary: "Implementation review",
-  fastSummary: "Fast implementation review",
-  fastMarker: "F1 Scope/contract",
+  summary: "Fast implementation review",
+  promptChecks: [
+    "F1 Scope/contract",
+    "F4 Size",
+    "F5 Security",
+    "F6 Consistency with existing patterns",
+    "F7 Resource cleanup",
+  ],
   run: codeReviewTask,
   advanceFrom: CODING_STATUS,
   reviewing: IMPLEMENTATION_REVIEWING_STATUS,
   promptReviewing: IMPLEMENTATION_REVIEWING_STATUS,
   promptPassed: IMPLEMENTATION_APPROVED_STATUS,
-  fullCompacts: false,
   reentryFrom: IMPLEMENTATION_APPROVED_STATUS,
 });
-

@@ -310,7 +310,7 @@ export async function registerCompactionHook(
 
 /**
  * Activation marker lifetime follows the session: storage has no TTL, so writing
- * without reclaiming would grow with historical sessions. The auto fast review
+ * without reclaiming would grow with historical sessions. The auto review
  * marker also follows session deletion; the compaction marker
  * also follows the end of compaction: `ended` / `failed` mean this compaction
  * already has a result, and a leftover marker would only give the next manual

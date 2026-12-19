@@ -52,9 +52,8 @@ export function compactionKey(sessionID: string): string {
 
 /**
  * The auto review marker is named after the main session and only lives from
- * "`/code --auto-review` or `/code --auto-fast-review` handed off" to "the
- * `auto-review.result` report arrived"; a failure, the next `/code`, and session
- * deletion all clear it. Its `fast` flag picks which review prompt to hand off.
+ * "`/code --auto-review` handed off" to "the `auto-review.result` report
+ * arrived"; a failure, the next `/code`, and session deletion all clear it.
  */
 export function autoReviewKey(sessionID: string): string {
   return `${AUTO_REVIEW_PREFIX}${sessionID}`;
@@ -62,17 +61,15 @@ export function autoReviewKey(sessionID: string): string {
 
 export type AutoReviewMarker = {
   task: string;
-  fast: boolean;
 };
 
 export function autoReviewMarkerFrom(
   value: unknown,
 ): AutoReviewMarker | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const { task, fast } = value as { task?: unknown; fast?: unknown };
+  const { task } = value as { task?: unknown };
   if (typeof task !== "string" || !TASK_ID_PATTERN.test(task)) return undefined;
-  if (typeof fast !== "boolean") return undefined;
-  return { task, fast };
+  return { task };
 }
 
 /** Cleanup failures are only logged: a leftover marker is reclaimed at the latest on session deletion. */

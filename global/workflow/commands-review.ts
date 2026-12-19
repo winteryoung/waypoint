@@ -9,7 +9,7 @@ import { decideCodeReview, decidePlanReview } from "./status.ts";
 import {
   CODE_REVIEW_COMMAND,
   PLAN_REVIEW_COMMAND,
-  parseFastArgumentsOrStop,
+  rejectTaskArgument,
 } from "./commands-args.ts";
 import { runTransitionCommand } from "./commands-transition.ts";
 import type { TransitionCommand } from "./commands-transition.ts";
@@ -18,10 +18,10 @@ export async function planReviewTask(
   ctx: Plugin.Context,
   input: CommandInput,
 ): Promise<void> {
-  const fast = parseFastArgumentsOrStop(PLAN_REVIEW_COMMAND, input.prompt.text);
+  rejectTaskArgument(PLAN_REVIEW_COMMAND, input.prompt.text);
   await runTransitionCommand(ctx, input, {
     command: PLAN_REVIEW_COMMAND,
-    promptFile: fast ? "plan-review-fast.md" : "plan-review.md",
+    promptFile: "plan-review-fast.md",
     appendPromptFiles: ["review-conclusion-common.md", "plan-review-common.md"],
     decide: decidePlanReview,
   });
@@ -29,20 +29,20 @@ export async function planReviewTask(
 
 /**
  * The implementation review handoff, shared by the command and the automatic
- * review so the compaction rule lives in one place: fast review compacts before
- * the handoff, full review keeps the session that already holds the implementation.
+ * review so the compaction rule lives in one place: review compacts before the
+ * handoff for an independent context.
  */
-export function codeReviewHandoff(fast: boolean): TransitionCommand {
+export function codeReviewHandoff(): TransitionCommand {
   return {
     command: CODE_REVIEW_COMMAND,
-    promptFile: fast ? "code-review-fast.md" : "code-review.md",
+    promptFile: "code-review-fast.md",
     appendPromptFiles: [
       "code-size.md",
       "review-conclusion-common.md",
       "code-review-common.md",
     ],
     decide: decideCodeReview,
-    compact: () => fast,
+    compact: () => true,
   };
 }
 
@@ -50,6 +50,6 @@ export async function codeReviewTask(
   ctx: Plugin.Context,
   input: CommandInput,
 ): Promise<void> {
-  const fast = parseFastArgumentsOrStop(CODE_REVIEW_COMMAND, input.prompt.text);
-  await runTransitionCommand(ctx, input, codeReviewHandoff(fast));
+  rejectTaskArgument(CODE_REVIEW_COMMAND, input.prompt.text);
+  await runTransitionCommand(ctx, input, codeReviewHandoff());
 }

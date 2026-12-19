@@ -250,8 +250,8 @@ describe("startTask", () => {
   it("rejects an unknown switch before writing any files", async () => {
     const harness = await makeStartContext();
 
-    await expect(harness.execute(`--fast ${TASK}`)).rejects.toThrow(
-      /Unknown argument `--fast`/,
+    await expect(harness.execute(`--unknown-switch ${TASK}`)).rejects.toThrow(
+      /Unknown argument `--unknown-switch`/,
     );
     expect(harness.stored).toEqual([]);
     expect(fs.existsSync(absolute(PLAN))).toBe(false);

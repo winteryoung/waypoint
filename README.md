@@ -22,9 +22,11 @@ opencode
 
 1. `/plan-start hello-waypoint` creates `docs/plan/hello-waypoint.md` and `docs/memory/hello-waypoint.md`, with status `Discussing`. Open the plan in your editor: its `> Workflow status` line is where the task is. The task name may use letters and digits from any language, including Chinese, plus `.`, `_`, and `-`.
 2. Discuss the plan with the model until its requirements, approach, and scope are filled in.
-3. `/plan-review` reviews the plan; `--fast` runs a single round without a subagent. The status reads `Plan review` while it runs and `Plan approved` when it passes.
-4. `/code` implements the approved plan and advances the status to `Implementing`; the plan's `## Open decisions` must already read `- None`, and `--skip-plan-review` also starts coding from `Discussing` or `Plan review`. `/code-review` reviews the implementation, with `--fast` for the fast review and `--auto-fast-review` on `/code` to merge the two steps; it advances to `Implementation review`, and a passing review writes `Implementation approved`. After that, make a small change directly and run `/code-review` to re-open the review; `/code` stays stopped at that status.
+3. `/plan-review` reviews the plan in a single round without a subagent; it may read repository source when needed and treats fact verification as optional. The status reads `Plan review` while it runs and `Plan approved` when it passes.
+4. `/code` implements the approved plan and advances the status to `Implementing`; the plan's `## Open decisions` must already read `- None`, and `--skip-plan-review` also starts coding from `Discussing` or `Plan review`. `/code-review` reviews the implementation in the same single-round mode, and `--auto-review` on `/code` merges the two steps by entering implementation review after coding reports `ok`; it advances to `Implementation review`, and a passing review writes `Implementation approved`. After that, make a small change directly and run `/code-review` to re-open the review; `/code` stays stopped at that status.
 5. `/plan-close` deletes the plan and memory and closes the task. `--force` skips the status and git checks, for an abandoned task; the cleared sections are still required.
+
+Migration from earlier versions: `/plan-review` and `/code-review` no longer accept `--fast` (run them directly), and `/code --auto-fast-review` is removed in favor of `/code --auto-review`.
 
 ## Interaction language
 
@@ -44,7 +46,7 @@ The same task name can be used for consecutive rounds: `/plan-close` deletes the
 
 - OpenCode only; there is no adapter layer for other hosts.
 - One active task per session; use another session for another task.
-- Fast reviews are a single round and skip fact verification against the repository; use the full review when that matters.
+- Fast reviews are a single round without a subagent and may read repository source when needed; fact verification is optional.
 - Developed and tested only on DeepSeek; other models are untested but expected to work.
 
 ## License

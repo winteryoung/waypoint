@@ -20,10 +20,8 @@ export {
   CLOSE_COMMAND,
   FAST_COMPACT_COMMAND,
   CODE_AUTO_REVIEW_FLAG,
-  CODE_AUTO_FAST_REVIEW_FLAG,
   CODE_SKIP_PLAN_REVIEW_FLAG,
   CLOSE_FORCE_FLAG,
-  FAST_REVIEW_FLAG,
 } from "./commands-args.ts";
 export {
   rewriteStatusAfterReread,

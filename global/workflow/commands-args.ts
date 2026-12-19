@@ -12,10 +12,8 @@ export const CODE_REVIEW_COMMAND = "code-review";
 export const CLOSE_COMMAND = "plan-close";
 export const FAST_COMPACT_COMMAND = "fast-compact";
 export const CODE_AUTO_REVIEW_FLAG = "--auto-review";
-export const CODE_AUTO_FAST_REVIEW_FLAG = "--auto-fast-review";
 export const CODE_SKIP_PLAN_REVIEW_FLAG = "--skip-plan-review";
 export const CLOSE_FORCE_FLAG = "--force";
-export const FAST_REVIEW_FLAG = "--fast";
 
 /** Commands without switches accept no remaining text; the error points at `/plan-start`. */
 export function rejectTaskArgument(command: string, raw: string): void {
@@ -30,29 +28,23 @@ type CodeArguments =
   | {
       ok: true;
       autoReview: boolean;
-      autoFastReview: boolean;
       skipPlanReview: boolean;
     }
   | { ok: false; reason: string };
 
 /**
- * `/code` only accepts standalone `--auto-review`, `--auto-fast-review` and
- * `--skip-plan-review`; the auto flags cannot appear together. Other text or
- * unknown `--` arguments error out, and repeating the same switch counts once.
+ * `/code` only accepts standalone `--auto-review` and `--skip-plan-review`.
+ * Other text or unknown `--` arguments error out, and repeating the same switch
+ * counts once.
  */
 export function parseCodeArguments(raw: string): CodeArguments {
   const tokens = raw.match(/\S+/g) ?? [];
   let autoReview = false;
-  let autoFastReview = false;
   let skipPlanReview = false;
 
   for (const token of tokens) {
     if (token === CODE_AUTO_REVIEW_FLAG) {
       autoReview = true;
-      continue;
-    }
-    if (token === CODE_AUTO_FAST_REVIEW_FLAG) {
-      autoFastReview = true;
       continue;
     }
     if (token === CODE_SKIP_PLAN_REVIEW_FLAG) {
@@ -62,7 +54,7 @@ export function parseCodeArguments(raw: string): CodeArguments {
     if (token.startsWith("--")) {
       return {
         ok: false,
-        reason: `Unknown argument \`${token}\`; only \`${CODE_AUTO_REVIEW_FLAG}\`, \`${CODE_AUTO_FAST_REVIEW_FLAG}\` and \`${CODE_SKIP_PLAN_REVIEW_FLAG}\` are supported.`,
+        reason: `Unknown argument \`${token}\`; only \`${CODE_AUTO_REVIEW_FLAG}\` and \`${CODE_SKIP_PLAN_REVIEW_FLAG}\` are supported.`,
       };
     }
     return {
@@ -71,14 +63,7 @@ export function parseCodeArguments(raw: string): CodeArguments {
     };
   }
 
-  if (autoReview && autoFastReview) {
-    return {
-      ok: false,
-      reason: `\`${CODE_AUTO_REVIEW_FLAG}\` and \`${CODE_AUTO_FAST_REVIEW_FLAG}\` cannot be used together; pick one.`,
-    };
-  }
-
-  return { ok: true, autoReview, autoFastReview, skipPlanReview };
+  return { ok: true, autoReview, skipPlanReview };
 }
 
 type CloseArguments =
@@ -123,35 +108,4 @@ export function parseSingleFlag(raw: string, flag: string): SingleFlagArguments 
   }
 
   return { ok: true, enabled };
-}
-
-type FastArguments =
-  | { ok: true; fast: boolean }
-  | { ok: false; reason: string };
-
-/** `/plan-review` and `/code-review` only accept a standalone `--fast`; repeats count once. */
-export function parseFastArguments(raw: string): FastArguments {
-  const parsed = parseSingleFlag(raw, FAST_REVIEW_FLAG);
-  if (parsed.ok) return { ok: true, fast: parsed.enabled };
-  if (parsed.kind === "unknown") {
-    return {
-      ok: false,
-      reason: `Unknown argument \`${parsed.token}\`; only \`${FAST_REVIEW_FLAG}\` is supported.`,
-    };
-  }
-  return {
-    ok: false,
-    reason: `Does not accept a task argument (received \`${parsed.token}\`); it only uses the current session's active task.`,
-  };
-}
-
-/** Parse failures match the other commands: point at `/plan-start` and send no handoff. */
-export function parseFastArgumentsOrStop(command: string, raw: string): boolean {
-  const parsed = parseFastArguments(raw);
-  if (!parsed.ok) {
-    throw new StopError(
-      `\`/${command}\` ${parsed.reason} Run \`/plan-start <task>\` to activate a task, then run \`/${command}\`.`,
-    );
-  }
-  return parsed.fast;
 }

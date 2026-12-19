@@ -101,6 +101,22 @@ async function ensureReviewBaseline(
   }
 }
 
+async function writeAutoReviewMarker(
+  ctx: Plugin.Context,
+  sessionID: string,
+  task: string,
+): Promise<void> {
+  try {
+    await ctx.storage.set(autoReviewKey(sessionID), { task });
+  } catch (error) {
+    throw new StopError(
+      `Failed to write the auto review marker (session ${sessionID}): ${errorMessage(
+        error,
+      )}. Stopped; no coding handoff was sent.`,
+    );
+  }
+}
+
 export async function codeTask(
   ctx: Plugin.Context,
   input: CommandInput,
@@ -131,29 +147,17 @@ export async function codeTask(
     parsed.skipPlanReview,
   );
 
-  if (parsed.autoReview || parsed.autoFastReview) {
-    try {
-      await ctx.storage.set(autoReviewKey(input.sessionID), {
-        task: target.task,
-        fast: parsed.autoFastReview,
-      });
-    } catch (error) {
-      throw new StopError(
-        `Failed to write the auto review marker (session ${input.sessionID}): ${errorMessage(
-          error,
-        )}. Stopped; no coding handoff was sent.`,
-      );
-    }
+  if (parsed.autoReview) {
+    await writeAutoReviewMarker(ctx, input.sessionID, target.task);
   }
 
   try {
     await runTransitionCommand(ctx, input, {
       command: CODE_COMMAND,
       promptFile: "code.md",
-      appendPromptFiles:
-        parsed.autoReview || parsed.autoFastReview
-          ? ["code-size.md", "code-auto-review.md"]
-          : ["code-size.md"],
+      appendPromptFiles: parsed.autoReview
+        ? ["code-size.md", "code-auto-review.md"]
+        : ["code-size.md"],
       target,
       decide: (status) => decideCode(status, parsed.skipPlanReview),
       // Only the entry that never compacted before, Discussing, compacts here; every other
@@ -162,7 +166,7 @@ export async function codeTask(
     });
   } catch (error) {
     // The handoff was not established, so the marker must not stay and mislead the next report.
-    if (parsed.autoReview || parsed.autoFastReview) {
+    if (parsed.autoReview) {
       await clearAutoReviewMarker(ctx, input.sessionID);
     }
     throw error;

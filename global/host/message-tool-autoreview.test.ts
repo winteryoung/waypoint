@@ -169,9 +169,9 @@ describe("waypoint_message", () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it("advances to implementation review on ok through the existing gate without compacting", async () => {
-    const { tool, synthetic, compacted, order } = await makeHarness({
-      autoReview: { task: TASK, fast: false },
+  it("advances to implementation review on ok through the existing gate and compacts with the review prompt", async () => {
+    const { tool, synthetic, compacted, order, removed } = await makeHarness({
+      autoReview: { task: TASK },
     });
 
     const result = await tool.execute(
@@ -184,48 +184,31 @@ describe("waypoint_message", () => {
 
     expect(result.content).toContain("Implementation review");
     expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementation review"));
-    expect(compacted).toEqual([]);
-    expect(order).toEqual(["synthetic"]);
-    expect(synthetic).toHaveLength(1);
-    expect(synthetic[0].sessionID).toBe("ses_parent");
-    expect(synthetic[0].resume).toBe(true);
-    expect(synthetic[0].delivery).toBe("queue");
-    expect(synthetic[0].text).toContain(TASK);
-    expect(synthetic[0].text).toContain("Implementation review");
-  });
-
-  it("uses the fast review prompt and compacts when the auto review marker asks for it", async () => {
-    const { tool, synthetic, compacted, order, removed } = await makeHarness({
-      autoReview: { task: TASK, fast: true },
-    });
-
-    const result = await tool.execute(
-      {
-        topic: "auto-review.result",
-        payload: { status: "ok", task: TASK },
-      },
-      { sessionID: "ses_parent" },
-    );
-
-    expect(result.content).toContain("Implementation review");
     expect(compacted).toEqual([
       { sessionID: "ses_parent", delivery: "queue" },
     ]);
     expect(order).toEqual(["compact", "synthetic"]);
     expect(synthetic).toHaveLength(1);
+    expect(synthetic[0].sessionID).toBe("ses_parent");
+    expect(synthetic[0].resume).toBe(true);
+    expect(synthetic[0].delivery).toBe("queue");
+    expect(synthetic[0].text).toContain(TASK);
     expect(synthetic[0].text).toContain("Fast implementation review");
     expect(synthetic[0].text).toContain("F1 Scope/contract");
+    expect(synthetic[0].text).toContain("F4 Size");
+    expect(synthetic[0].text).toContain("F5 Security");
+    expect(synthetic[0].text).toContain("F6 Consistency with existing patterns");
+    expect(synthetic[0].text).toContain("F7 Resource cleanup");
     expect(synthetic[0].text).toContain("code-review.result");
     expect(synthetic[0].text).toContain("never edit the status line by hand");
     expect(synthetic[0].text).toContain(SHARED_CONCLUSION_MARKER);
     expect(synthetic[0].text).not.toContain("Start a read-only subagent");
     expect(removed).toEqual(["auto-review/ses_parent"]);
-    expect(fs.readFileSync(planPath, "utf8")).toBe(planText("Implementation review"));
   });
 
   it("rejects a marker for another task and clears it", async () => {
     const { tool, synthetic, removed } = await makeHarness({
-      autoReview: { task: "other", fast: true },
+      autoReview: { task: "other" },
     });
 
     await expect(
@@ -268,7 +251,7 @@ describe("waypoint_message", () => {
 
   it("clears the auto review marker on a fail report", async () => {
     const { tool, synthetic, removed } = await makeHarness({
-      autoReview: { task: TASK, fast: true },
+      autoReview: { task: TASK },
     });
 
     const result = await tool.execute(
@@ -287,7 +270,7 @@ describe("waypoint_message", () => {
   it("stops on ok when the existing gate rejects the status", async () => {
     fs.writeFileSync(planPath, planText("Plan approved"));
     const { tool, synthetic } = await makeHarness({
-      autoReview: { task: TASK, fast: false },
+      autoReview: { task: TASK },
     });
 
     await expect(
@@ -306,7 +289,7 @@ describe("waypoint_message", () => {
   it("accepts a single ok report and rejects a repeat", async () => {
     fs.writeFileSync(planPath, planText("Implementation review"));
     const { tool, synthetic } = await makeHarness({
-      autoReview: { task: TASK, fast: false },
+      autoReview: { task: TASK },
     });
 
     await expect(
@@ -343,7 +326,7 @@ describe("waypoint_message", () => {
     const second = { task: other, plan: otherPlan, memory: otherMemory };
     const { tool, synthetic } = await makeHarness({
       activeSequence: [first, second],
-      autoReview: { task: TASK, fast: false },
+      autoReview: { task: TASK },
     });
 
     const result = await tool.execute(

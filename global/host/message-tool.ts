@@ -10,7 +10,6 @@
 import type { Plugin } from "@opencode/plugin";
 import path from "node:path";
 import {
-  CODE_AUTO_FAST_REVIEW_FLAG,
   CODE_AUTO_REVIEW_FLAG,
   CODE_REVIEW_COMMAND,
   PLAN_REVIEW_COMMAND,
@@ -111,12 +110,11 @@ function parseAutoReviewPayload(
 
 /**
  * `auto-review.result`: validate the caller's own activation marker and payload,
- * then require the one-shot auto review marker written by `/code --auto-review`
- * or `/code --auto-fast-review`. A report without that marker is a tool error:
- * plain `/code` never advances, so a review cannot start unless it was asked for.
- * With the marker, `ok` reuses the existing implementation review gate to advance
- * the status (fast picks the prompt), and `fail` only clears the marker and
- * changes nothing.
+ * then require the one-shot auto review marker written by `/code --auto-review`.
+ * A report without that marker is a tool error: plain `/code` never advances, so
+ * a review cannot start unless it was asked for. With the marker, `ok` reuses the
+ * existing implementation review gate to advance the status, and `fail` only
+ * clears the marker and changes nothing.
  */
 async function handleAutoReviewResult(
   ctx: Plugin.Context,
@@ -133,7 +131,7 @@ async function handleAutoReviewResult(
   );
   if (marker === undefined) {
     throw new Error(
-      `No auto review was requested for \`${target.task}\`; \`${AUTO_REVIEW_TOPIC}\` is only accepted after \`/code ${CODE_AUTO_REVIEW_FLAG}\` or \`/code ${CODE_AUTO_FAST_REVIEW_FLAG}\`. No status was written.`,
+      `No auto review was requested for \`${target.task}\`; \`${AUTO_REVIEW_TOPIC}\` is only accepted after \`/code ${CODE_AUTO_REVIEW_FLAG}\`. No status was written.`,
     );
   }
 
@@ -150,7 +148,7 @@ async function handleAutoReviewResult(
         delivery: "queue",
       },
       {
-        ...codeReviewHandoff(marker.fast),
+        ...codeReviewHandoff(),
         target,
       },
     );
