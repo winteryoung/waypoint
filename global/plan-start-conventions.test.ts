@@ -61,24 +61,41 @@ describe("plan conventions", () => {
     expect(conventionSections()).toEqual(templateSections());
   });
 
-  it("routes decisions through the trigger rules", () => {
+  it("points to the on-demand decision-routing skill instead of restating its triggers", () => {
     const conventions = read("prompts/plan-start-conventions.md");
     const routing = sectionBody(conventions, "## Decision routing");
-    for (const trigger of ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8"]) {
-      expect(routing).toContain(`\`${trigger}\``);
+    const triggers = ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8"];
+
+    expect(routing).toContain("waypoint-plan-decision-routing");
+    expect(routing).toContain("`## Open decisions`");
+    expect(routing).toContain("`## Requirements`");
+    for (const trigger of triggers) {
+      expect(routing).not.toContain(`\`${trigger}\``);
     }
-    expect(routing).toContain("System-internal runtime state");
-    expect(routing).toContain("not a basis for any trigger");
-    expect(routing).toContain("added");
-    expect(routing).toContain("compatible");
-    expect(routing).toContain("close only this trigger item");
-    expect(routing).toContain("published or finalized");
-    expect(routing).toContain("not by directory");
-    expect(routing).toContain("trigger judgments and repo-checkable evidence in the memory file");
+    expect(routing).not.toContain("System-internal runtime state");
+
+    const skill = read("prompts/plan-decision-routing-skill.md");
+    for (const trigger of triggers) {
+      expect(skill).toContain(`\`${trigger}\``);
+    }
+    expect(skill).toContain("System-internal runtime state");
+    expect(skill).toContain("not a basis for any trigger");
+    expect(skill).toContain("added");
+    expect(skill).toContain("compatible");
+    expect(skill).toContain("close only this trigger item");
+    expect(skill).toContain("published or finalized");
+    expect(skill).toContain("not by directory");
+    expect(skill).toContain(
+      "trigger judgments and repo-checkable evidence in the task's memory file",
+    );
+    expect(
+      read("prompts/plan-decision-routing-skill-description.md").trim(),
+    ).toContain("T1–T8");
 
     const templateText = template();
     for (const field of ["tentative", "rollback", "reopen", "review"]) {
       expect(templateText).toContain(`${field}:`);
+      expect(skill).toContain(field);
     }
     expect(templateText).toContain("<human|not-needed>");
   });

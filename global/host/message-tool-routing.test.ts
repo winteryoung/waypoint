@@ -97,6 +97,7 @@ describe("waypoint_message", () => {
 
     const ctx = {
       command: { transform: async () => {} },
+      skill: { transform: async () => {} },
       tool: {
         transform: async (
           edit: (editor: { add: (definition: RegisteredTool) => void }) => void,

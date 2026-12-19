@@ -28,12 +28,28 @@ type RegisteredToolHook = {
   callback: unknown;
 };
 
+type RegisteredSkill = {
+  id: string;
+  name: string;
+  description?: string;
+  path: string;
+  content: string;
+};
+
 function makeSetupContext(
   commands: RegisteredCommand[],
   tools: RegisteredTool[] = [],
   toolHooks: RegisteredToolHook[] = [],
+  skills: RegisteredSkill[] = [],
 ): Parameters<typeof plugin.setup>[0] {
   return {
+    skill: {
+      transform: async (
+        edit: (editor: { add: (definition: RegisteredSkill) => void }) => void,
+      ) => {
+        edit({ add: (definition) => skills.push(definition) });
+      },
+    },
     command: {
       transform: async (
         edit: (editor: {
@@ -105,6 +121,23 @@ describe("plugin setup", () => {
     await plugin.setup(ctx);
 
     expect(toolHooks.map((hook) => hook.name)).toEqual(["execute.before"]);
+  });
+
+  it("registers the on-demand decision-routing skill", async () => {
+    const commands: RegisteredCommand[] = [];
+    const skills: RegisteredSkill[] = [];
+    const ctx = makeSetupContext(commands, [], [], skills);
+
+    await plugin.setup(ctx);
+
+    expect(skills.map((skill) => skill.name)).toEqual([
+      "waypoint-plan-decision-routing",
+    ]);
+    expect(skills[0].path).toBe(
+      path.join(HERE, "prompts", "plan-decision-routing-skill.md"),
+    );
+    expect(skills[0].description).toContain("T1–T8");
+    expect(skills[0].content).toContain("## Triggers");
   });
 
   it("uses each review prompt's first line as its command summary", async () => {

@@ -26,7 +26,7 @@ opencode
 4. `/code` implements the approved plan and advances the status to `Implementing`; the plan's `## Open decisions` must already read `- None`, and `--skip-plan-review` also starts coding from `Discussing` or `Plan review`. Auto review is enabled by default: after coding reports `ok`, `/code` enters implementation review automatically, advancing to `Implementation review`, and `/code --no-review` disables that behavior. `/code-review` reviews the implementation in the same single-round mode, and a passing review writes `Implementation approved`. After that, make a small change directly and run `/code-review` to re-open the review; `/code` stays stopped at that status.
 5. `/plan-close` deletes the plan and memory and closes the task. `--force` skips the status and git checks, for an abandoned task; the cleared sections are still required.
 
-Migration from earlier versions: `/plan-review` and `/code-review` no longer accept `--fast` (run them directly), and `/code --auto-fast-review` is removed. `/code --auto-review` is also removed because auto review is now the default; use `/code --no-review` to keep the previous behavior without auto review.
+Migration from earlier versions: `/plan-review` and `/code-review` no longer accept `--fast` (run them directly), and `/code --auto-fast-review` is removed. `/code --auto-review` is also removed because auto review is now the default; use `/code --no-review` to keep the previous behavior without auto review. The `cpb` plugin option and its compaction payback TUI badge are removed; delete `cpb` from the plugin options if it is set.
 
 ## Interaction language
 

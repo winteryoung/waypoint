@@ -39,6 +39,11 @@ When changing the heading structure of `global/templates/plan.md`, update the "S
 
 When adding a fixed plan section, extend the plan review criteria to cover it (F1); tests only check the section order of the template and conventions, and criteria coverage is found by review.
 
+## Where a rule lives
+
+- A constraint that must hold on every task goes in waypoint code or its resident prompts; a reusable multi-step method goes in an on-demand skill.
+- Do not grow resident prompts with situational craft: when adding a rule, name which layer it belongs to.
+
 ## Manual installation
 
 While working on this project, do not automatically write to the OpenCode global configuration. Run the install script only with the user's consent.

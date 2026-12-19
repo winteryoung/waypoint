@@ -26,6 +26,7 @@ import {
 } from "./host/idle-loop.ts";
 import { startTask } from "./workflow/tasks.ts";
 import { registerWriteGate } from "./host/write-gate.ts";
+import { registerDecisionRoutingSkill } from "./host/skills.ts";
 
 /**
  * waypoint: workflow start, plan review, coding, implementation review, and
@@ -41,6 +42,7 @@ export {
   planReviewTask,
   registerCompactionHook,
   registerContextHook,
+  registerDecisionRoutingSkill,
   registerIdleLoop,
   registerWriteGate,
   startIdleLoopWatch,
@@ -108,6 +110,7 @@ export default Plugin.define({
   async setup(ctx) {
     await registerCommands(ctx);
     await registerMessageTool(ctx);
+    await registerDecisionRoutingSkill(ctx);
 
     await registerContextHook(ctx);
     await registerCompactionHook(ctx);

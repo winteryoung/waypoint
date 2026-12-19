@@ -1,0 +1,1 @@
+Use when a Waypoint plan records a choice, default, or subitem and you must decide whether it stays in `## Open decisions` or closes by default into `## Requirements`. Contains the T1–T8 triggers, global routing rules, and the default-close annotation fields.

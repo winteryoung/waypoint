@@ -119,6 +119,7 @@ describe("startTask", () => {
         },
       },
       tool: { transform: async () => {}, hook: async () => {} },
+      skill: { transform: async () => {} },
       session: {
         hook: async () => {},
         get: async () => ({ location: { directory: root } }),
