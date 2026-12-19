@@ -265,6 +265,15 @@ describe("review prompts", () => {
     expect(planFast).toContain("the goal and requirements can be judged by observable results");
     expect(planFast).toContain("the scope introduces no out-of-scope behavior");
     expect(planFast).not.toContain("touch points cover the approach");
+
+    expect(planReview).toContain("any `yes`/`unknown` trigger answer or missing/unsupported evidence keeps that decision in `## Open decisions`");
+    expect(planReview).toContain("every closed decision in `## Requirements` carries its tentative, rollback, reopen, and review annotation");
+    expect(planReview).toContain("verify the evidence cited for every trigger judgment");
+    expect(planReview).toContain("added`/`compatible` as closing only the contract item");
+    expect(planFast).toContain("decisions are routed consistently between `## Open decisions` and annotated closed decisions in `## Requirements`");
+    expect(planFast).toContain("`added`/`compatible` closes only the contract item");
+    expect(planReview).not.toContain("`## Decision checks`");
+    expect(planFast).not.toContain("`## Decision checks`");
   });
 
   it("tells both reviews to read only what the plan or the criteria point to", () => {

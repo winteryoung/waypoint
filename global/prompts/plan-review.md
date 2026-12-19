@@ -35,12 +35,12 @@ Review the plan by the protocol below; the only conclusions are "pass" or "fail"
 
 Check each item; if any does not hold, the review fails:
 
-1. Goal and requirements are falsifiable: both the goal and the requirements can be judged by observable results, not broad descriptions.
+1. Goal, requirements, and decision routing are falsifiable: the goal and requirements can be judged by observable results, not broad descriptions; only decisions needing a human decision stay in `## Open decisions`, any `yes`/`unknown` trigger answer or missing/unsupported evidence keeps that decision in `## Open decisions`, and every closed decision in `## Requirements` carries its tentative, rollback, reopen, and review annotation.
 2. The approach is executable: it can land with the existing repository structure and tools, with no gaps between steps.
 3. Rollback cost: problems can be rolled back at an acceptable cost, and this is fully written down.
 4. Conflicts with existing rules: it does not violate `AGENTS.md`, the plan conventions, or existing external contracts.
 5. Scope and contracts are complete: contracts state compatibility and the migration or rollback path.
-6. Facts match the repository: cited files, commands, and behavior match the actual repository.
+6. Facts match the repository: cited files, commands, and behavior match the actual repository; verify the evidence cited for every trigger judgment, cross-check that changes touching default output, command parameters, automatic triggering mechanisms, forced delete or overwrite paths, or forced checks are matched by the corresponding trigger judgment, and treat `added`/`compatible` as closing only the contract item while every other trigger is still judged item by item.
 7. Internal consistency: no section contradicts itself or another section; when a contradiction is found, the blocker names both conflicting locations.
 
 ## Output

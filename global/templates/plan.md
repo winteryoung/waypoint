@@ -16,6 +16,7 @@
 ## Requirements
 
 - <an acceptance condition, one per line>
+- (tentative: <yes|no>; rollback: <how>; reopen: <when>; review: <human|not-needed>) <a decision closed by a default>
 
 ## Approach
 

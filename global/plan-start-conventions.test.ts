@@ -61,6 +61,28 @@ describe("plan conventions", () => {
     expect(conventionSections()).toEqual(templateSections());
   });
 
+  it("routes decisions through the trigger rules", () => {
+    const conventions = read("prompts/plan-start-conventions.md");
+    const routing = sectionBody(conventions, "## Decision routing");
+    for (const trigger of ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8"]) {
+      expect(routing).toContain(`\`${trigger}\``);
+    }
+    expect(routing).toContain("System-internal runtime state");
+    expect(routing).toContain("not a basis for any trigger");
+    expect(routing).toContain("added");
+    expect(routing).toContain("compatible");
+    expect(routing).toContain("close only this trigger item");
+    expect(routing).toContain("published or finalized");
+    expect(routing).toContain("not by directory");
+    expect(routing).toContain("trigger judgments and repo-checkable evidence in the memory file");
+
+    const templateText = template();
+    for (const field of ["tentative", "rollback", "reopen", "review"]) {
+      expect(templateText).toContain(`${field}:`);
+    }
+    expect(templateText).toContain("<human|not-needed>");
+  });
+
   it("says only that each scope part uses a table, and does not restate template headers", () => {
     const file = read("prompts/plan-start-conventions.md");
     expect(file).toContain("a table per part");
