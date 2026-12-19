@@ -39,7 +39,7 @@ Check each item; if any does not hold, the review fails:
 2. The approach is executable: it can land with the existing repository structure and tools, with no gaps between steps.
 3. Rollback cost: problems can be rolled back at an acceptable cost, and this is fully written down.
 4. Conflicts with existing rules: it does not violate `AGENTS.md`, the plan conventions, or existing external contracts.
-5. Scope and contracts are complete: contracts state compatibility and the migration or rollback path.
+5. Scope and contracts are complete: contracts state compatibility and the migration or rollback path. Every structured change the `## Approach` depends on (a fixed section, template structure, placeholder, external contract, data model, configuration, or protocol structure being added, modified, or removed) must be explicitly written in `## Requirements`, `## Scope`, or `## External contracts`; a mechanism described only in `## Approach` does not authorize it, missing provenance fails the review naming the structured change and where its provenance is missing, and a structured change with explicit provenance is not a blocker.
 6. Facts match the repository: cited files, commands, and behavior match the actual repository; verify the evidence cited for every trigger judgment, cross-check that changes touching default output, command parameters, automatic triggering mechanisms, forced delete or overwrite paths, or forced checks are matched by the corresponding trigger judgment, and treat `added`/`compatible` as closing only the contract item while every other trigger is still judged item by item.
 7. Internal consistency: no section contradicts itself or another section; when a contradiction is found, the blocker names both conflicting locations.
 

@@ -276,6 +276,44 @@ describe("review prompts", () => {
     expect(planFast).not.toContain("`## Decision checks`");
   });
 
+  it("requires explicit provenance for structured changes in both plan review modes", () => {
+    const read = (file: string): string =>
+      fs.readFileSync(path.join(HERE, "prompts", file), "utf8");
+    const modes: Array<[string, string]> = [
+      [
+        "plan-review.md",
+        "missing provenance fails the review naming the structured change and where its provenance is missing",
+      ],
+      [
+        "plan-review-fast.md",
+        "missing provenance is a blocker naming the structured change and where its provenance is missing",
+      ],
+    ];
+
+    for (const [file, missingProvenance] of modes) {
+      const content = read(file);
+      expect(content).toContain("structured change the `## Approach` depends on");
+      for (const shape of [
+        "fixed section",
+        "template structure",
+        "placeholder",
+        "external contract",
+        "data model",
+        "configuration",
+        "protocol structure",
+      ]) {
+        expect(content).toContain(shape);
+      }
+      expect(content).toContain("being added, modified, or removed");
+      expect(content).toContain(
+        "explicitly written in `## Requirements`, `## Scope`, or `## External contracts`",
+      );
+      expect(content).toContain("a mechanism described only in `## Approach` does not authorize it");
+      expect(content).toContain(missingProvenance);
+      expect(content).toContain("a structured change with explicit provenance is not a blocker");
+    }
+  });
+
   it("tells both reviews to read only what the plan or the criteria point to", () => {
     const planReview = fs.readFileSync(
       path.join(HERE, "prompts", "plan-review.md"),
