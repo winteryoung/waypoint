@@ -24,7 +24,7 @@ Load the `waypoint-plan-decision-routing` skill whenever a decision is proposed 
 
 ## Write gate before implementation
 
-- While the status is `Discussing`, `Plan review` or `Plan approved`, you may create or change only this task's plan and memory inside the session's workspace. The host rejects a `write`, `edit` or `patch` call that targets any other path inside that workspace, while paths outside the workspace are not gated; that call alone fails and the session continues. Shell commands are not gated.
+- While the status is `Discussing`, `Plan review` or `Plan approved`, you may create or change only this task's plan and memory and the project backlog file `docs/backlog.md` at the workspace root inside the session's workspace. The host rejects a `write`, `edit` or `patch` call that targets any other path inside that workspace, while paths outside the workspace are not gated; that call alone fails and the session continues. Shell commands are not gated.
 - Any file creation or modification counts as implementation, whatever the artifact: code, documentation, README, configuration, prompts, scripts and data are all gated the same way. Before approval, a request to write a file is not a start instruction; implementation starts only from `/code`. Once the status is `Implementation approved`, a small change is made directly, and `/code-review` re-opens the implementation review.
 - After a rejection, report the current status and the `/code` command to the user, and do not try another way to write the same path.
 - A subagent session has no activation marker of its own and is not gated; its writes pass through as before.

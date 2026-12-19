@@ -247,6 +247,68 @@ describe("write gate path exemption", () => {
   });
 });
 
+describe("write gate backlog exemption", () => {
+  const backlogAbsolute = (): string =>
+    path.join(root, "docs", "backlog.md");
+
+  it.each([
+    PLAN_DISCUSSION_STATUS,
+    PLAN_REVIEWING_STATUS,
+    PLAN_APPROVED_STATUS,
+  ])("allows writing the workspace backlog while %s", async (status) => {
+    await writePlan(status);
+    const hook = await makeHook();
+
+    await expect(
+      hook(event("write", { filePath: backlogAbsolute() })),
+    ).resolves.toBeUndefined();
+    await expect(
+      hook(event("edit", { filePath: "docs/backlog.md" })),
+    ).resolves.toBeUndefined();
+    await expect(
+      hook(
+        event("patch", {
+          patchText: [
+            "*** Begin Patch",
+            "*** Update File: docs/backlog.md",
+            "@@",
+            "-old",
+            "+new",
+            "*** End Patch",
+          ].join("\n"),
+        }),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it("rejects backlog paths outside the workspace root docs directory", async () => {
+    const hook = await makeHook();
+
+    await expect(
+      hook(event("write", { filePath: path.join(root, "notes", "docs", "backlog.md") })),
+    ).rejects.toThrow(/notes[/\\]docs[/\\]backlog\.md/);
+    await expect(
+      hook(event("write", { filePath: path.join(root, "backlog.md") })),
+    ).rejects.toThrow(/backlog\.md/);
+  });
+
+  it("still rejects a workspace path next to the backlog", async () => {
+    const hook = await makeHook();
+
+    await expect(
+      hook(event("write", { filePath: path.join(root, "docs", "guide.md") })),
+    ).rejects.toThrow(/docs[/\\]guide\.md/);
+  });
+
+  it("lists docs/backlog.md among writable paths in the rejection", async () => {
+    const hook = await makeHook();
+
+    await expect(
+      hook(event("write", { filePath: path.join(root, "README.md") })),
+    ).rejects.toThrow(/plan and memory and `docs\/backlog\.md`/);
+  });
+});
+
 describe("write gate patch paths", () => {
   it("collects every file named by a patch, including move destinations", () => {
     const patch = [

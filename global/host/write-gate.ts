@@ -1,7 +1,8 @@
 /**
  * Write gate before implementation: while the workflow is still discussing or
  * reviewing the plan, the main session may write only the active task's plan and
- * memory inside its workspace. Every other `write` / `edit` / `patch` call that
+ * memory and the project backlog (`docs/backlog.md`) inside its workspace. Every
+ * other `write` / `edit` / `patch` call that
  * targets a path inside the workspace is rejected for that call alone, so a
  * documentation task cannot slip past `/code` either; paths outside the workspace
  * are not gated.
@@ -33,6 +34,7 @@ export const GATED_STATUSES: readonly string[] = [
 
 const FILE_PATH_TOOLS = new Set(["write", "edit"]);
 const PATCH_TOOL = "patch";
+const BACKLOG_RELATIVE_PATH = path.join("docs", "backlog.md");
 
 /** Patch hunk headers that name a file; a `*** Move to:` line names the destination too. */
 const PATCH_HEADERS = [
@@ -135,7 +137,7 @@ function blockedMessage(
 ): string {
   const listed = blocked.map((absolute) => formatPath(projectRoot, absolute));
   return [
-    `The workflow status is \`${status}\`; before implementation only this task's plan and memory may be written inside this workspace.`,
+    `The workflow status is \`${status}\`; before implementation only this task's plan and memory and \`${BACKLOG_RELATIVE_PATH.replaceAll("\\", "/")}\` may be written inside this workspace.`,
     `Blocked path${blocked.length === 1 ? "" : "s"}: ${listed.join(", ")}.`,
     "Any file creation or modification counts as implementation, including documentation, README, configuration, prompts, scripts and data.",
     "Temporary research files may be written outside the workspace, or produced by a shell command.",
@@ -146,7 +148,8 @@ function blockedMessage(
 
 /**
  * `tool.execute.before` hook: reject a main-session write outside the active
- * task's plan and memory while the status is still before implementation.
+ * task's plan and memory and the project backlog while the status is still
+ * before implementation.
  * A rejection fails only the current call; every read failure allows it.
  */
 export async function registerWriteGate(ctx: Plugin.Context): Promise<void> {
@@ -202,11 +205,13 @@ export async function registerWriteGate(ctx: Plugin.Context): Promise<void> {
     );
     // Only workspace paths are gated; a write outside the workspace belongs to
     // another project or to the user's own notes and is not this task's business.
+    const backlogAbsolute = path.resolve(projectRoot, BACKLOG_RELATIVE_PATH);
     const blocked = absolutePaths.filter(
       (absolute) =>
         isInside(absolute, projectRoot) &&
         !equalsPath(absolute, target.planAbsolute) &&
-        !equalsPath(absolute, target.memoryAbsolute),
+        !equalsPath(absolute, target.memoryAbsolute) &&
+        !equalsPath(absolute, backlogAbsolute),
     );
     if (blocked.length === 0) return;
 

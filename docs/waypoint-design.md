@@ -17,7 +17,7 @@ Migration: `/plan-review` and `/code-review` no longer accept `--fast`; run them
 
 ## Write gate boundary
 
-Before implementation, the gate covers only paths inside the session workspace: this task's plan and memory stay writable, any other workspace path is rejected, and paths outside the workspace are not gated. Subagent sessions and sessions without an activation marker are not gated.
+Before implementation, the gate covers only paths inside the session workspace: this task's plan and memory and the workspace-root `docs/backlog.md` stay writable, any other workspace path is rejected, and paths outside the workspace are not gated. Subagent sessions and sessions without an activation marker are not gated.
 
 ## Review baseline
 

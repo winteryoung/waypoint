@@ -266,10 +266,11 @@ describe("write gate conventions", () => {
     );
   }
 
-  it("applies to the three statuses before implementation and exempts plan and memory", () => {
+  it("applies to the three statuses before implementation and exempts plan, memory and backlog", () => {
     const text = body();
     expect(text).toContain("`Discussing`, `Plan review` or `Plan approved`");
     expect(text).toContain("only this task's plan and memory");
+    expect(text).toContain("`docs/backlog.md`");
     expect(text).toContain("`write`, `edit` or `patch`");
     expect(text).toContain("that call alone fails and the session continues");
   });
