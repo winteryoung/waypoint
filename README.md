@@ -26,8 +26,6 @@ opencode
 4. `/code` implements the approved plan and advances the status to `Implementing`; the plan's `## Open decisions` must already read `- None`, and `--skip-plan-review` also starts coding from `Discussing` or `Plan review`. Auto review is enabled by default: after coding reports `ok`, `/code` enters implementation review automatically, advancing to `Implementation review`, and `/code --no-review` disables that behavior. `/code-review` reviews the implementation in the same single-round mode, and a passing review writes `Implementation approved`. After that, make a small change directly and run `/code-review` to re-open the review; `/code` stays stopped at that status.
 5. `/plan-close` deletes the plan and memory and closes the task. `--force` skips the status and git checks, for an abandoned task; the cleared sections are still required.
 
-Migration from earlier versions: `/plan-review` and `/code-review` no longer accept `--fast` (run them directly), and `/code --auto-fast-review` is removed. `/code --auto-review` is also removed because auto review is now the default; use `/code --no-review` to keep the previous behavior without auto review. The `cpb` plugin option and its compaction payback TUI badge are removed; delete `cpb` from the plugin options if it is set.
-
 ## Interaction language
 
 The assistant replies, and writes plan and memory body text, in English by default. To use another language the model supports:
@@ -40,7 +38,7 @@ Run the command without a language to print the current value. Headings, the sta
 
 ## Reusing a task name across rounds
 
-The same task name can be used for consecutive rounds: `/plan-close` deletes the plan and memory files, and starting the same task again creates fresh files from the template. A task still in progress loads the existing plan and memory as they are; `/plan-start` never overwrites them. Every round still walks the states in order. To compact the session mid-task, `/fast-compact` produces the same fixed handoff summary without a model call and leaves the status unchanged.
+The same task name can be used for consecutive rounds: `/plan-close` deletes the plan and memory files, and starting the same task again creates fresh files from the template. A task still in progress loads the existing plan and memory as they are; `/plan-start` never overwrites them. Every round still walks the states in order. To compact the session mid-task, `/fast-compact` produces the same fixed handoff summary without a model call and leaves the status unchanged. Review handoffs also compact the session with this fixed summary first, so the review runs in a context isolated from the implementation conversation.
 
 ## Limitations
 
